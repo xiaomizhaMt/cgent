@@ -59,7 +59,7 @@
     localBusy = false,
     planToken = null,
     lastSource = "",
-    sending = false;
+    sending = false, pendingQuestion = null;
   const narrow = window.matchMedia("(max-width: 700px)");
   let layoutMode = "full",
     layoutPending = false,
@@ -230,12 +230,12 @@
     if (r.thought) {
       const thought = make("details", undefined, "run-thought");
       thought.append(make("summary", "模型思考"),make("pre",r.thought));
-      thought.open = live;
+      thought.open = live && !r.thoughtDone;
       parent.append(thought);
     }
     if (r.steps?.length) {
       const d = make("details", undefined, "run-steps");
-      d.open = live;
+      d.open = false;
       d.append(make("summary",(live ? "执行中" : "执行记录") + " · " + r.steps.length + " 项"));
       for (const s of r.steps) {
         const row = make("div",undefined,"run-step");
@@ -257,13 +257,14 @@
     const near=root.scrollHeight-root.scrollTop-root.clientHeight<100;
     const article=make("article",undefined,"turn answer");
     article.id="liveTurn";
+    article.dataset.thoughtDone = String(!!r.thoughtDone);
     const col=make("div");
     if (r.text) col.append(make("div",r.text,"utterance"));
     if (!r.text && !r.thought && !r.steps?.length) col.append(make("div",r.label+"…","note"));
     displayRun(col,r,true);
     for (const cls of ["run-thought","run-steps"]) {
       const prev=old?.querySelector("."+cls), cur=col.querySelector("."+cls);
-      if (prev && cur) cur.open=prev.open;
+      if (prev && cur && !(cls==="run-thought" && r.thoughtDone && old.dataset.thoughtDone!=="true")) cur.open=prev.open;
     }
     article.append(make("span","助手","speaker"),col);
     if(old) old.replaceWith(article); else root.append(article);
@@ -507,7 +508,9 @@
       lastSource = s.source;
       chips();
     }
-    history(s.history);
+    if (pendingQuestion && s.history.some(m => m.id > pendingQuestion.base && m.kind === "user" && m.text === pendingQuestion.text))
+      pendingQuestion = null;
+    history(pendingQuestion && sending ? [...s.history,pendingQuestion] : s.history);
     liveView(s.liveRun);
     inbox(s.inbox);
   }
@@ -527,6 +530,8 @@
       $("prompt").value.trim() || (pics.length ? "请描述这些图片。" : "");
     if (!text) return;
     sending = true;
+    pendingQuestion = {kind:"user",text,base:state?.history?.at(-1)?.id || 0};
+    history([...(state?.history || []),pendingQuestion]);
     $("sendBtn").disabled = true;
     $("prompt").value = "";
     try {
@@ -554,6 +559,7 @@
       if (!$("prompt").value) $("prompt").value = text;
     } finally {
       sending = false;
+      pendingQuestion = null;
       await sync();
     }
   }

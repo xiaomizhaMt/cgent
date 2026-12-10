@@ -81,7 +81,7 @@ class Changes(unittest.IsolatedAsyncioTestCase):
     async def test_prompt_updates_model_and_survives_without_overwriting_private_cfg(self):
         path=self.path/"config.local.json"
         path.write_text(json.dumps({"untouched":"fixture"}),encoding="utf8")
-        b=AsyncMock(); b.info=ModelInfo("fixture",32000,450,False)
+        b=SimpleNamespace(info=ModelInfo("fixture",32000,450,False),generate=AsyncMock(),close=AsyncMock())
         b.generate.return_value=ModelReply("正文","",0)
         svc=ModelService(b,"旧提示",reply_persona=self.store.reply_persona)
         self.c.session.service=svc
@@ -90,7 +90,7 @@ class Changes(unittest.IsolatedAsyncioTestCase):
         for purpose,expected in [(None,"新的普通人设"),("message_reply","联系人专用人设"),("schedule_plan","定时任务")]:
             await svc.generate([{"role":"user","content":"样例"}],GenerationOptions(purpose=purpose))
             self.assertIn(expected,b.generate.await_args.args[0][0]["content"])
-        self.assertEqual(json.loads(path.read_text())["untouched"],"fixture")
+        self.assertEqual(json.loads(path.read_text(encoding="utf8"))["untouched"],"fixture")
         self.assertEqual(json.loads(path.read_text(encoding="utf8"))["SYSTEM_PROMPT"],"新的普通人设")
         self.assertEqual(self.c.snapshot()["systemPrompt"],"新的普通人设")
         with self.assertRaises(ValueError): await self.c.execute("system_preset",{"text":" "})

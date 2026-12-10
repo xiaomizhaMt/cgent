@@ -16,7 +16,8 @@ repeat（once、daily、weekdays、weekly 或 interval）、minutes（interval �
 def schedule_request(text):
     s = text.strip()
     if re.search(r"^(?:不要|不用|取消|删除|暂停)|怎么(?:设置|创建)|如何|[/]search", s): return False
-    return bool(re.search(r"^/定时\s|(?:创建|新建|添加|安排|设置|设个|定个).{0,10}(?:定时任务|定时提醒)|"
+    return bool(re.search(r"^/定时\s|^(?:请|请你|帮我|请帮我)?(?:持续|长期|定期)?(?:跟踪|追踪|监测)|"
+                          r"^(?:请|帮我)?(?:持续|长期|定期)关注|(?:创建|新建|添加|安排|设置|设个|定个).{0,10}(?:定时任务|定时提醒)|"
                           r"(?:每天|每日|每周|每个?工作日|每隔|定期|定时|分钟后|小时后|明[天早晚]).{0,32}"
                           r"(?:提醒我|通知我|帮我(?:查|看|整理|跟踪)|追踪|跟踪|检查|汇总|查看)",s))
 

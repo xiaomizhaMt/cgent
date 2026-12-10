@@ -22,7 +22,9 @@ class OutputParts:
                 i, mark = min(positions)
                 if i: emit(self.part, delta=buf[:i])
                 if mark == "<think>": self.part = "thought"
-                elif mark == "</think>": self.part = "text"
+                elif mark == "</think>":
+                    self.part = "text"
+                    emit("thought_end")
                 buf = buf[i+len(mark):]
             else:
                 keep = 0 if final else max((k for m in self.markers for k in range(1,len(m))

@@ -17,6 +17,13 @@
 .run-step small { color:var(--muted); }
 .run-step code,.run-thought pre { flex-basis:100%; white-space:pre-wrap; overflow-wrap:anywhere; }
 .run-thought pre { max-height:13em; overflow:auto; margin:4px 0 8px; }
+.schedule-list { display:grid; gap:6px; border-top:1px solid var(--line); }
+.schedule-list .mail-task { margin:0; padding:10px 2px; }
+.schedule-list p { margin:4px 0; }
+.schedule-list .bar { margin-bottom:0; }
+.schedule-list summary { cursor:pointer; }
+.schedule-list pre { white-space:pre-wrap; overflow-wrap:anywhere; }
+.modelgrid label { align-content:start; }
 .modelgrid input:not([hidden]) + select,.modelgrid select + input:not([hidden]) { margin-top:4px; }
 * {
   box-sizing: border-box;

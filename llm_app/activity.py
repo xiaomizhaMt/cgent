@@ -32,6 +32,7 @@ class RunActivity:
         self.started = time.monotonic()
         self.label = label
         self.model = self.text = self.thought = ""
+        self.thought_done = False
         self.status = "running"
         self.first = self.rate = self.tokens = None
         self.steps = []
@@ -49,7 +50,10 @@ class RunActivity:
             if event == "thought":
                 self.thought = (self.thought + p["delta"])[-32000:]
             else:
+                if self.thought and p["delta"].strip(): self.thought_done = True
                 self.text = (self.text + p["delta"])[-120000:]
+        elif event == "thought_end":
+            self.thought_done = True
         elif event == "count":
             n = p["tokens"]
             if type(n) is int and n >= 0:
@@ -80,5 +84,5 @@ class RunActivity:
                     seconds=round(self.elapsed if self.elapsed is not None else time.monotonic()-self.started, 2),
                     rate=round(self.rate, 1) if self.rate is not None else None, tokens=self.tokens,
                     steps=[{k:v for k,v in s.items() if k!="begin"} for s in self.steps])
-        if live: data.update(text=self.text, thought=self.thought)
+        if live: data.update(text=self.text, thought=self.thought, thoughtDone=self.thought_done)
         return data

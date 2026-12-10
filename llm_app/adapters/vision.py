@@ -1,6 +1,9 @@
 """本地图片附件与 llama.cpp 多模态 CLI。仅在本次推理期间创建临时图片。"""
 
 import asyncio
+from types import SimpleNamespace
+from ..activity import observer, emit, step
+from .output_stream import read_completion
 import base64
 from dataclasses import dataclass
 from io import BytesIO
@@ -133,7 +136,11 @@ class LocalVision:
                 proc = await asyncio.shield(spawn)
                 guard = ProcessGuard()
                 guard.attach(proc.pid)
-                stdout, _ = await asyncio.wait_for(proc.communicate(), 150)
+                emit("model",name=self.model.name)
+                with step("运行本地图像模型",Path(self.executable).name+" · "+self.model.name):
+                    stdout, _ = await asyncio.wait_for(
+                        read_completion(proc,SimpleNamespace(thinking=False,max_tokens=512 if q4 else 768))
+                        if observer.get() else proc.communicate(),150)
                 if proc.returncode:
                     raise ModelError(f"本地图像推理退出（{proc.returncode}），请检查模型和视觉组件是否匹配。")
                 result = stdout.decode("utf-8", errors="replace").strip()
