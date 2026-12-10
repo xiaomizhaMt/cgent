@@ -8,30 +8,60 @@
     if (cl) e.className = cl;
     return e;
   };
+  // 24px 原生矢量图标，中文名称与键盘操作独立保留。
   const icon = {
-    chat: '<path d="M3 4h18v13H9l-5 4v-4H3z"/>',
-    file: '<path d="M2.5 6h7l2 2h10v11h-19z"/><path d="M3 6V4h7l2 2"/>',
+    chat: '<path d="M7.3 4.8h9.4a4.1 4.1 0 0 1 4.1 4.1v4.9a4.1 4.1 0 0 1-4.1 4.1H10l-4.3 2.7.6-3a4 4 0 0 1-3.1-3.9V8.9a4.1 4.1 0 0 1 4.1-4.1Z"/><path d="M8 10h8m-8 3h5"/>',
+    file: '<path d="M3.4 9V7.1a2.4 2.4 0 0 1 2.4-2.4h3.8c.8 0 1.2.3 1.7.9l1.2 1.3h5.8a2.3 2.3 0 0 1 2.3 2.3v1"/><path d="M4 9.6h15.5c.9 0 1.5.7 1.4 1.5l-1 6.2a2.4 2.4 0 0 1-2.4 2H6.1a2.4 2.4 0 0 1-2.4-2.1l-.9-6.1A1.3 1.3 0 0 1 4 9.6Z"/>',
+    doc: '<path d="M7 3.5h6.3l4.8 4.8v10a2.3 2.3 0 0 1-2.3 2.3H7a2.3 2.3 0 0 1-2.3-2.3V5.8A2.3 2.3 0 0 1 7 3.5Z"/><path d="M13 3.8v3.3a1.4 1.4 0 0 0 1.4 1.4h3.3M8.5 12.3h5.9m-5.9 3.1h4"/>',
     desktop:
-      '<rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M3 8h18"/>',
-    messages: '<path d="M3 5h18v14H3zM3 6l9 7 9-7"/>',
-    schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 6v6l4 2"/>',
+      '<rect x="3.2" y="6.3" width="15.8" height="13.4" rx="2.7"/><path d="M7.4 3.8h10.9a2.6 2.6 0 0 1 2.6 2.6v9.1M3.8 10.4h14.5"/>',
+    messages:
+      '<rect x="3.1" y="5.3" width="17.8" height="13.4" rx="3.1"/><path d="m4.8 7.3 5.8 4.8a2.3 2.3 0 0 0 2.8 0l5.8-4.8"/>',
+    schedules:
+      '<circle cx="12" cy="12" r="8.4"/><path d="M12 7.2v4.2c0 .5.2.8.6 1.1l2.7 1.7"/>',
     settings:
-      '<path d="M3 7h18M3 17h18"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/>',
-    paper: '<path d="M8 14l7-7a3 3 0 1 1 4 4l-9 9a5 5 0 1 1-7-7l9-9"/>',
-    up: '<path d="M12 20V4m-7 7 7-7 7 7"/>',
-    dock: '<path d="M4 11V4h7M20 13v7h-7M14 4h6v6"/>',
-    expand: '<path d="M9 4H4v5m0-5 6 6m5 10h5v-5m0 5-6-6"/>',
-    rail: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
-    menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+      '<path d="M3.6 7.7h3m5.6 0h8.2m-16.8 8.6h8.1m5.7 0h3"/><circle cx="9.4" cy="7.7" r="2.6"/><circle cx="14.6" cy="16.3" r="2.6"/>',
+    image:
+      '<rect x="3.3" y="4.4" width="17.4" height="15.2" rx="3.3"/><circle cx="8.4" cy="9.2" r="1.3"/><path d="m5 17 4.3-4.2 2.4 2 4.4-4.2 3.8 3.8"/>',
+    paper:
+      '<path d="m8.3 12.4 6.1-6.2a3.1 3.1 0 0 1 4.4 4.4l-8 8a4.4 4.4 0 0 1-6.2-6.2l8-8m2 4.5-6.5 6.5a1.3 1.3 0 0 1-1.8-1.8l5.3-5.3"/>',
+    up: '<path d="M12 18.9V5.4m-5.5 5.4 5.1-5.1a.6.6 0 0 1 .8 0l5.1 5.1"/>',
+    dock: '<rect x="3.6" y="4.6" width="16.8" height="14.8" rx="3"/><rect x="11.6" y="11.3" width="6.2" height="5.3" rx="1.2"/>',
+    expand:
+      '<path d="M5.2 10V6.4c0-.7.5-1.2 1.2-1.2H10m4 13.6h3.6c.7 0 1.2-.5 1.2-1.2V14M6 6l4.8 4.8m7.2 7.2-4.8-4.8"/>',
+    rail: '<rect x="3.1" y="4.8" width="17.8" height="14.4" rx="3"/><path d="M9.1 5.2v13.6m6.3-9.5L13 12l2.4 2.7"/>',
+    railOpen:
+      '<rect x="3.1" y="4.8" width="17.8" height="14.4" rx="3"/><path d="M9.1 5.2v13.6m4.1-9.5 2.4 2.7-2.4 2.7"/>',
+    menu: '<path d="M4.8 6.8h14.4M4.8 12h11.6m-11.6 5.2h14.4"/>',
+    min: '<path d="M6.5 13h11"/>',
+    close: '<path d="m7.2 7.2 9.6 9.6m0-9.6-9.6 9.6"/>',
+    terminal:
+      '<rect x="3.2" y="4.8" width="17.6" height="14.4" rx="3"/><path d="m7.5 9.4 2.5 2.5-2.5 2.5m5.3 0h3.6"/>',
+    thought:
+      '<path d="m5 15 9.5-9.5a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L9 19l-5 1zM13.4 6.8l3.8 3.8"/>',
+    caret: '<path d="m9 6 6 6-6 6"/>',
   };
   function svg(k) {
-    return '<svg aria-hidden="true" viewBox="0 0 24 24">' + icon[k] + "</svg>";
+    return (
+      '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24">' +
+      icon[k] +
+      "</svg>"
+    );
+  }
+  function iconNode(k, cls = "") {
+    const t = make("template");
+    t.innerHTML = svg(k);
+    const el = t.content.firstElementChild;
+    if (cls) el.setAttribute("class", cls);
+    return el;
   }
   for (const [id, key] of [
     ["menu", "menu"],
     ["layoutBtn", "dock"],
-    ["attachBtn", "paper"],
-    ["attachFile", "file"],
+    ["attachBtn", "image"],
+    ["attachFile", "paper"],
+    ["minBtn", "min"],
+    ["closeBtn", "close"],
     ["sendBtn", "up"],
   ])
     $(id).innerHTML = svg(key);
@@ -59,7 +89,8 @@
     localBusy = false,
     planToken = null,
     lastSource = "",
-    sending = false, pendingQuestion = null;
+    sending = false,
+    pendingQuestion = null;
   const narrow = window.matchMedia("(max-width: 700px)");
   let layoutMode = "full",
     layoutPending = false,
@@ -76,7 +107,7 @@
     button.title = label;
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-expanded", String(open));
-    const glyph = narrow.matches ? "menu" : "rail";
+    const glyph = narrow.matches ? "menu" : open ? "rail" : "railOpen";
     if (button.dataset.glyph !== glyph) {
       button.innerHTML = svg(glyph);
       button.dataset.glyph = glyph;
@@ -119,6 +150,10 @@
   }
   function panel(id) {
     if (!names[id]) return;
+    if (area !== id) {
+      clearTimeout(toc);
+      $("toast").hidden = true;
+    }
     area = id;
     document
       .querySelectorAll(".pane")
@@ -190,7 +225,12 @@
     const e = $("contextRow");
     e.replaceChildren();
     if (lastSource) {
-      const c = make("button", "▱ " + lastSource + " ×", "chip");
+      const c = make("button", undefined, "chip");
+      c.append(
+        iconNode("doc"),
+        document.createTextNode(lastSource),
+        iconNode("close"),
+      );
       c.title = "移除对话材料";
       c.onclick = async () => {
         await run("detach");
@@ -202,7 +242,8 @@
       const image = make("img");
       image.src = p.preview;
       image.alt = p.name;
-      c.append(image, document.createTextNode(p.name + " ×"));
+      c.append(image, document.createTextNode(p.name), iconNode("close"));
+      c.setAttribute("aria-label", "移除图片 " + p.name);
       c.onclick = async () => {
         try {
           await call("remove_image", { index: i });
@@ -215,60 +256,37 @@
       e.append(c);
     });
   }
-  function clockText(s) {
-    if (s < 60) return (s < 10 ? s.toFixed(1) : Math.round(s)) + " 秒";
-    return Math.floor(s / 60) + " 分 " + Math.floor(s % 60) + " 秒";
-  }
-  function displayRun(parent, r, live = false) {
-    const flags = {running:"运行中",done:"完成",cancelled:"已取消",failed:"失败"};
-    const meta = make("div", undefined, "run-meta");
-    const values = [r.model, r.rate != null ? r.rate + " tok/s" : "", r.tokens != null ? r.tokens + " tokens" : "",
-      (live ? "已用 " : "用时 ") + clockText(r.seconds || 0)];
-    if (!live && r.status !== "done") values.push(flags[r.status]);
-    meta.textContent = values.filter(Boolean).join(" · ");
-    parent.append(meta);
-    if (r.thought) {
-      const thought = make("details", undefined, "run-thought");
-      thought.append(make("summary", "模型思考"),make("pre",r.thought));
-      thought.open = live && !r.thoughtDone;
-      parent.append(thought);
+  const activity = window.cgentActivity({
+    make,
+    iconNode,
+    timeline: () => $("timeline"),
+  });
+  const { disclosure, liveView } = activity;
+  function sourceLinks(node, text) {
+    if (!node || !/查看(?:事项|消息) #\d+ 原文/.test(text)) return;
+    const fragment = document.createDocumentFragment();
+    let pos = 0;
+    for (const mark of text.matchAll(
+      /查看(事项|消息) #(\d+) 原文(?=[^\S\n]*(?:\n|$))/g,
+    )) {
+      fragment.append(document.createTextNode(text.slice(pos, mark.index)));
+      const b = make("button", "原文 #" + mark[2], "source-link");
+      b.setAttribute("aria-label", mark[0]);
+      b.onclick = async () => {
+        try {
+          if (mark[1] === "消息") await board.original(Number(mark[2]));
+          else board.detail(await call("task_detail", { id: Number(mark[2]) }));
+        } catch (e) {
+          warn(e.message);
+        }
+      };
+      fragment.append(b);
+      pos = mark.index + mark[0].length;
     }
-    if (r.steps?.length) {
-      const d = make("details", undefined, "run-steps");
-      d.open = false;
-      d.append(make("summary",(live ? "执行中" : "执行记录") + " · " + r.steps.length + " 项"));
-      for (const s of r.steps) {
-        const row = make("div",undefined,"run-step");
-        row.append(make("span", s.label),make("small",(flags[s.status] || "") +
-          (s.seconds == null ? "" : " · "+clockText(s.seconds))));
-        if (s.detail) row.append(make("code",s.detail));
-        d.append(row);
-      }
-      parent.append(d);
+    if (pos) {
+      fragment.append(document.createTextNode(text.slice(pos)));
+      node.replaceChildren(fragment);
     }
-  }
-  let liveKey = "";
-  function liveView(r) {
-    const root = $("timeline"), old = $("liveTurn");
-    if (!r) { old?.remove(); liveKey = ""; return; }
-    const sig=JSON.stringify(r);
-    if (old && sig === liveKey) return;
-    liveKey=sig;
-    const near=root.scrollHeight-root.scrollTop-root.clientHeight<100;
-    const article=make("article",undefined,"turn answer");
-    article.id="liveTurn";
-    article.dataset.thoughtDone = String(!!r.thoughtDone);
-    const col=make("div");
-    if (r.text) col.append(make("div",r.text,"utterance"));
-    if (!r.text && !r.thought && !r.steps?.length) col.append(make("div",r.label+"…","note"));
-    displayRun(col,r,true);
-    for (const cls of ["run-thought","run-steps"]) {
-      const prev=old?.querySelector("."+cls), cur=col.querySelector("."+cls);
-      if (prev && cur && !(cls==="run-thought" && r.thoughtDone && old.dataset.thoughtDone!=="true")) cur.open=prev.open;
-    }
-    article.append(make("span","助手","speaker"),col);
-    if(old) old.replaceWith(article); else root.append(article);
-    if(near) root.scrollTop=root.scrollHeight;
   }
   function history(items) {
     const signature = JSON.stringify(items);
@@ -276,6 +294,12 @@
     cacheHist = signature;
     const root = $("timeline");
     const near = root.scrollHeight - root.clientHeight - root.scrollTop < 90;
+    const live = $("liveTurn");
+    const openRows = new Set(
+      [...root.querySelectorAll("article[data-entry] details[open]")].map(
+        (d) => d.closest("article").dataset.entry + ":" + d.dataset.part,
+      ),
+    );
     root.replaceChildren();
     lastDraft = "";
     if (!items.length) {
@@ -309,25 +333,30 @@
     }
     items.forEach((m) => {
       const line = make("article", undefined, "turn " + m.kind);
+      line.dataset.entry = String(m.id ?? "draft");
       const who =
         m.kind === "user" ? "你" : m.kind === "tool" ? "工具" : "助手";
-      line.append(make("span", who, "speaker"));
-      const col = make("div");
-      col.append(make("div", m.text, "utterance"));
-      if (m.run) displayRun(col,m.run);
+      line.setAttribute("aria-label", who);
+      const col = make("div", undefined, "turn-content");
+      if (m.run) {
+        const result =
+          m.kind === "tool" && m.run.steps?.length && m.text === m.run.label
+            ? ""
+            : m.text;
+        activity.pieces(col, m.run, result, false, m.kind);
+      } else if (m.kind === "tool" && !m.text.startsWith("定时任务 ·")) {
+        activity.legacyTool(col, m.text);
+      } else col.append(make("div", m.text, "utterance"));
+      for (const d of col.querySelectorAll("details")) {
+        if (openRows.has(line.dataset.entry + ":" + d.dataset.part))
+          d.open = true;
+      }
       if (m.kind === "tool")
-        for (const mark of m.text.matchAll(/查看(事项|消息) #(\d+) 原文/g)) {
-          const b = make("button", mark[0]);
-          b.onclick = async () => {
-            try {
-              if (mark[1] === "消息") await board.original(Number(mark[2]));
-              else board.detail(await call("task_detail", { id: Number(mark[2]) }));
-            } catch (e) {
-              warn(e.message);
-            }
-          };
-          col.append(b);
-        }
+        sourceLinks(
+          col.querySelector(".utterance") ||
+            col.querySelector(".fold-body pre"),
+          m.text,
+        );
       if (m.kind === "answer") {
         lastDraft = m.text;
         const bar = make("div", undefined, "toolsline");
@@ -356,6 +385,7 @@
       line.append(col);
       root.append(line);
     });
+    if (live && sending) root.append(live);
     if (near || sending) root.scrollTop = root.scrollHeight;
   }
   let chosenMail = null,
@@ -379,6 +409,7 @@
       panel("desktop");
     },
   });
+  activity.decorate(document.querySelectorAll(".toolpane details"));
   function inbox(items) {
     const sig = JSON.stringify(items);
     if (sig === cacheBox) return;
@@ -448,6 +479,12 @@
           .replace(/-UD-.*|-Q[0-9]_.*|\.gguf$/i, "")
       : "";
     $("qqState").textContent = s.qq;
+    $("qqIndicatorText").textContent = !s.qqEnabled
+      ? "QQ 未启用"
+      : s.qqConnected
+        ? "QQ 已连接"
+        : "QQ 未连接";
+    $("qqIndicator").dataset.online = String(!!s.qqConnected);
     $("wxState").textContent = s.wx
       ? "已绑定 · " + s.wx
       : "请在微信中双击联系人，打开独立聊天窗口。";
@@ -508,9 +545,19 @@
       lastSource = s.source;
       chips();
     }
-    if (pendingQuestion && s.history.some(m => m.id > pendingQuestion.base && m.kind === "user" && m.text === pendingQuestion.text))
+    if (
+      pendingQuestion &&
+      s.history.some(
+        (m) =>
+          m.id > pendingQuestion.base &&
+          m.kind === "user" &&
+          m.text === pendingQuestion.text,
+      )
+    )
       pendingQuestion = null;
-    history(pendingQuestion && sending ? [...s.history,pendingQuestion] : s.history);
+    history(
+      pendingQuestion && sending ? [...s.history, pendingQuestion] : s.history,
+    );
     liveView(s.liveRun);
     inbox(s.inbox);
   }
@@ -530,8 +577,12 @@
       $("prompt").value.trim() || (pics.length ? "请描述这些图片。" : "");
     if (!text) return;
     sending = true;
-    pendingQuestion = {kind:"user",text,base:state?.history?.at(-1)?.id || 0};
-    history([...(state?.history || []),pendingQuestion]);
+    pendingQuestion = {
+      kind: "user",
+      text,
+      base: state?.history?.at(-1)?.id || 0,
+    };
+    history([...(state?.history || []), pendingQuestion]);
     $("sendBtn").disabled = true;
     $("prompt").value = "";
     try {
@@ -759,7 +810,11 @@
     const box = $("entries");
     box.replaceChildren();
     v.entries.forEach((e) => {
-      const b = make("button", (e.dir ? "▸  " : "▫  ") + e.name);
+      const b = make("button");
+      b.append(
+        iconNode(e.dir ? "file" : "doc", "entry-icon"),
+        document.createTextNode(e.name),
+      );
       b.disabled = !e.dir && !e.editable;
       b.onclick = async () => {
         try {
@@ -898,14 +953,24 @@
     await run("switch_account", { index: $("qqAccount").selectedIndex });
     warn("已记住所选账号，正在连接。");
   });
+  $("qqIndicator").append(iconNode("caret", "fold-caret"));
+  clicks("qqIndicator", () => {
+    panel("messages");
+    $("qqAccount").focus();
+  });
   $("messageReplyPreset").oninput = () => {
     $("replyPresetState").textContent = "尚未保存";
   };
   clicks("readSelectedMail", () => board.original(chosenMail));
-  $("systemPrompt").oninput = () => { $("systemPromptState").textContent = "尚未保存"; };
+  $("systemPrompt").oninput = () => {
+    $("systemPromptState").textContent = "尚未保存";
+  };
   clicks("saveSystemPrompt", async () => {
-    $("systemPromptState").textContent = await run("system_preset", {text: $("systemPrompt").value});
-    $("systemPrompt").value = savedSystemPrompt = $("systemPrompt").value.trim();
+    $("systemPromptState").textContent = await run("system_preset", {
+      text: $("systemPrompt").value,
+    });
+    $("systemPrompt").value = savedSystemPrompt =
+      $("systemPrompt").value.trim();
   });
   clicks("goReplyPreset", () => {
     panel("messages");
@@ -1195,27 +1260,58 @@
   };
   let formProfile = {},
     selectedFolder = "";
-  const tokenWindows = [2048,4096,8192,16384,32768,65536,98304,131072,262144,524288,1048576];
-  const tokenOutputs = [128,256,512,1024,2048,4096,8192,16384,24576,32768,65536,131072];
-  const presets = {NUM_CTX: tokenWindows, NUM_PREDICT: tokenOutputs,
-    TEMPERATURE: [0,0.2,0.5,0.7,0.8,1,1.2,1.5,2], TOP_P: [0.5,0.8,0.9,0.95,1],
-    TOP_K: [0,10,20,40,64,100], MIN_P: [0,0.02,0.05,0.1,0.2],
-    GPU_LAYERS: ["auto",0,8,16,32,64], CPU_THREADS: ["",1,2,4,8,12,16,24,32]};
+  let catalogRead = null,
+    editSerial = 0;
+  const modelEdits = new Map();
+  const edited = (k) => modelEdits.set(k, ++editSerial);
+  const markField = (e) => {
+    const id = e.target.id;
+    if (id?.startsWith("pref")) edited(id.slice(4).replace(/Choices$/, ""));
+  };
+  $("modelFields").addEventListener("input", markField);
+  $("modelFields").addEventListener("change", markField);
+  $("modelsSelect").addEventListener("change", () => edited("MODEL_FILE"));
+  $("syncLlama").addEventListener("change", () => edited("sync"));
+  const tokenWindows = [
+    2048, 4096, 8192, 16384, 32768, 65536, 98304, 131072, 262144, 524288,
+    1048576,
+  ];
+  const tokenOutputs = [
+    128, 256, 512, 1024, 2048, 4096, 8192, 16384, 24576, 32768, 65536, 131072,
+  ];
+  const presets = {
+    NUM_CTX: tokenWindows,
+    NUM_PREDICT: tokenOutputs,
+    TEMPERATURE: [0, 0.2, 0.5, 0.7, 0.8, 1, 1.2, 1.5, 2],
+    TOP_P: [0.5, 0.8, 0.9, 0.95, 1],
+    TOP_K: [0, 10, 20, 40, 64, 100],
+    MIN_P: [0, 0.02, 0.05, 0.1, 0.2],
+    GPU_LAYERS: ["auto", 0, 8, 16, 32, 64],
+    CPU_THREADS: ["", 1, 2, 4, 8, 12, 16, 24, 32],
+  };
   function presetSelect(input, values, label) {
     const chooser = make("select");
     chooser.id = input.id + "Choices";
     chooser.setAttribute("aria-label", label + "常用值");
     input.setAttribute("aria-label", label + "自定义值");
-    for (const v of values) chooser.add(new Option(v === "" || v === "auto" ? "自动" : String(v), String(v)));
+    for (const v of values)
+      chooser.add(
+        new Option(v === "" || v === "auto" ? "自动" : String(v), String(v)),
+      );
     chooser.add(new Option("自定义…", "custom"));
     input.before(chooser);
     chooser.onchange = () => {
       input.hidden = chooser.value !== "custom";
       if (input.hidden) input.value = chooser.value;
-      else { input.focus(); input.select(); }
+      else {
+        input.focus();
+        input.select();
+      }
     };
     input.syncChoice = () => {
-      chooser.value = values.some(v => String(v) === input.value) ? input.value : "custom";
+      chooser.value = values.some((v) => String(v) === input.value)
+        ? input.value
+        : "custom";
       input.hidden = chooser.value !== "custom";
     };
     input.syncChoice();
@@ -1250,10 +1346,13 @@
     if (presets[k]) presetSelect(input, presets[k], title);
     $("modelFields").append(label);
   }
-  function fillParams(p) {
+  function fillParams(p, keepEdits = false) {
     for (const [k, v] of Object.entries(p)) {
       const e = $("pref" + k);
-      if (e) { e.value = v === null ? "" : String(v); e.syncChoice?.(); }
+      if (e && !(keepEdits && modelEdits.has(k))) {
+        e.value = v === null ? "" : String(v);
+        e.syncChoice?.();
+      }
     }
   }
   function catalog(v, which) {
@@ -1269,13 +1368,26 @@
     );
     if (v.models.includes(which)) sel.value = which;
   }
-  async function modelsRead() {
+  function modelsRead() {
+    if (!catalogRead)
+      catalogRead = loadModelForm().finally(() => {
+        catalogRead = null;
+      });
+    return catalogRead;
+  }
+  async function loadModelForm() {
     const s = await call("model_view");
     formProfile = s.saved;
-    catalog(s, s.saved.MODEL_FILE);
-    fillParams(s.saved);
-    $("syncLlama").checked = s.sync;
-    if (s.vision)
+    if (!modelEdits.has("MODELS_DIR"))
+      catalog(
+        s,
+        modelEdits.has("MODEL_FILE")
+          ? $("modelsSelect").value
+          : s.saved.MODEL_FILE,
+      );
+    fillParams(s.saved, true);
+    if (!modelEdits.has("sync")) $("syncLlama").checked = s.sync;
+    if (s.vision && !modelEdits.has("MODELS_DIR"))
       $("modelsPath").textContent = s.folder + "    ·    图片模型 " + s.vision;
     const r = s.runtime;
     $("modelApplied").textContent = r
@@ -1293,14 +1405,22 @@
         " 默认后端 " +
         s.executable;
   }
-  clicks("modelsRefresh", modelsRead);
+  clicks("modelsRefresh", () => {
+    modelEdits.clear();
+    return modelsRead();
+  });
   clicks("modelsFolder", async () => {
     const s = await call("pick_models");
-    if (s) catalog(s, formProfile.MODEL_FILE);
+    if (s) {
+      edited("MODELS_DIR");
+      edited("MODEL_FILE");
+      catalog(s, formProfile.MODEL_FILE);
+    }
   });
   clicks("readLlama", async () => {
     const v = await call("model_read_ui", { model: $("modelsSelect").value });
     fillParams(v);
+    for (const k of Object.keys(v)) edited(k);
     warn(
       Object.keys(v).length
         ? "已读入 Llama App 中已设置的参数。"
@@ -1308,6 +1428,9 @@
     );
   });
   clicks("applyModel", async () => {
+    if (catalogRead) await catalogRead;
+    if (!formProfile.MODEL_FILE) await modelsRead();
+    const submitted = new Map(modelEdits);
     const p = {
       ...formProfile,
       MODELS_DIR: selectedFolder,
@@ -1316,6 +1439,8 @@
     };
     for (const k of Object.keys(fields)) {
       const v = $("pref" + k).value;
+      if (v === "" && k !== "CPU_THREADS")
+        throw Error("请填写" + fields[k] + "，或选择一个常用值。");
       p[k] = ["THINK", "BOT_THINK"].includes(k)
         ? v === "true"
         : k === "FLASH_ATTN" || (k === "GPU_LAYERS" && v === "auto")
@@ -1325,6 +1450,8 @@
             : Number(v);
     }
     const s = await run("model_apply", p);
+    for (const [k, rev] of submitted)
+      if (modelEdits.get(k) === rev) modelEdits.delete(k);
     await modelsRead();
     warn(s);
   });
@@ -1334,43 +1461,126 @@
       modelsRead().catch((e) => warn(e.message)),
     );
   let scheduleSignature = "";
-  const timeLabel = (seconds) => seconds ? new Date(seconds*1000).toLocaleString("zh-CN",{hour12:false}) : "—";
+  const timeLabel = (seconds) =>
+    seconds
+      ? new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false })
+      : "—";
   function renderSchedules(data) {
-    const sig=JSON.stringify(data);
-    if(sig===scheduleSignature) return;
-    scheduleSignature=sig;
-    const jobs=$("scheduleJobs"), events=$("scheduleEvents");
-    jobs.replaceChildren(); events.replaceChildren();
-    const labels={active:"正在跟踪",running:"检查中",paused:"已暂停",done:"已完成",failed:"失败",unchanged:"无变化",
-      once:"仅一次",daily:"每天",weekdays:"工作日",weekly:"每周"};
-    if(!data.jobs.length) jobs.append(make("p","还没有定时任务。","note"));
-    for(const j of data.jobs) {
-      const card=make("div",undefined,"mail-task");
-      card.append(make("strong",j.title),make("p",j.instruction,"note"),
-        make("p",(j.running?labels.running:labels[j.status])+" · "+(labels[j.repeat]||("每 "+j.minutes+" 分钟"))+
-          (j.status==="active"?" · 下次 "+timeLabel(j.next):""),"note"));
-      const bar=make("div",undefined,"bar");
-      for(const [op,label] of [["now","立即检查"],[j.status==="active"?"pause":"resume",j.status==="active"?"暂停":"恢复"],["delete","移除"]]) {
-        const b=make("button",label);
-        b.onclick=async()=>{if(op==="delete" && !confirm("移除这个定时任务？"))return;
-          try {await run("schedule_action",{id:j.id,op});}catch(e){warn(e.message);} };
+    const sig = JSON.stringify(data);
+    if (sig === scheduleSignature) return;
+    scheduleSignature = sig;
+    const jobs = $("scheduleJobs"),
+      events = $("scheduleEvents");
+    jobs.replaceChildren();
+    events.replaceChildren();
+    const labels = {
+      active: "正在跟踪",
+      running: "检查中",
+      paused: "已暂停",
+      done: "已完成",
+      failed: "失败",
+      unchanged: "无变化",
+      once: "仅一次",
+      daily: "每天",
+      weekdays: "工作日",
+      weekly: "每周",
+    };
+    if (!data.jobs.length) jobs.append(make("p", "还没有定时任务。", "note"));
+    for (const j of data.jobs) {
+      const card = make("div", undefined, "mail-task");
+      card.append(
+        make("strong", j.title),
+        make("p", j.instruction, "note"),
+        make(
+          "p",
+          (j.running ? labels.running : labels[j.status]) +
+            " · " +
+            (labels[j.repeat] || "每 " + j.minutes + " 分钟") +
+            (j.status === "active" ? " · 下次 " + timeLabel(j.next) : ""),
+          "note",
+        ),
+      );
+      const bar = make("div", undefined, "bar");
+      for (const [op, label] of [
+        ["now", "立即检查"],
+        [
+          j.status === "active" ? "pause" : "resume",
+          j.status === "active" ? "暂停" : "恢复",
+        ],
+        ["delete", "移除"],
+      ]) {
+        const b = make("button", label);
+        b.onclick = async () => {
+          if (op === "delete" && !confirm("移除这个定时任务？")) return;
+          try {
+            await run("schedule_action", { id: j.id, op });
+          } catch (e) {
+            warn(e.message);
+          }
+        };
         bar.append(b);
       }
-      card.append(bar); jobs.append(card);
+      card.append(bar);
+      jobs.append(card);
     }
-    if(!data.events.length) events.append(make("p","首次运行后会在这里显示结果。","note"));
-    for(const e of data.events) {
-      const d=make("details",undefined,"mail-task");
-      d.append(make("summary",e.title+" · "+(labels[e.state]||e.state)),make("small",timeLabel(e.time)),
-        make("pre",e.result)); events.append(d);
+    if (!data.events.length)
+      events.append(make("p", "首次运行后会在这里显示结果。", "note"));
+    const today = new Date(),
+      yesterday = new Date();
+    yesterday.setDate(today.getDate() - 1);
+    let lastDay = "";
+    for (const e of data.events) {
+      const day = new Date(e.time * 1000).toLocaleDateString("zh-CN");
+      if (day !== lastDay) {
+        const caption =
+          day === today.toLocaleDateString("zh-CN")
+            ? "今天"
+            : day === yesterday.toLocaleDateString("zh-CN")
+              ? "昨天"
+              : day;
+        events.append(make("div", caption, "event-day"));
+        lastDay = day;
+      }
+      const d = make("details", undefined, "mail-task run-steps");
+      const body = make("div", undefined, "fold-body");
+      body.append(make("small", timeLabel(e.time)), make("pre", e.result));
+      d.append(
+        disclosure(e.title + " · " + (labels[e.state] || e.state), "schedule"),
+        body,
+      );
+      events.append(d);
+      if (e.more)
+        d.ontoggle = async () => {
+          if (!d.open || d.dataset.loaded) return;
+          try {
+            d.querySelector("pre").textContent = await call("schedule_result", {
+              id: e.id,
+              time: e.time,
+            });
+            d.dataset.loaded = "1";
+          } catch (err) {
+            warn(err.message);
+          }
+        };
     }
   }
-  clicks("scheduleCreate",async()=>{
-    const box=$("scheduleText"),btn=$("scheduleCreate"),status=$("scheduleStatus");
-    if(!box.value.trim())throw Error("请填写要跟踪的事和时间。");
-    btn.disabled=true;status.textContent="本地模型正在安排…";
-    try { const j=await run("schedule_create",{text:box.value});box.value="";status.textContent="已安排 · "+timeLabel(j.next); }
-    catch(e){status.textContent="未创建";throw e;} finally {btn.disabled=false;}
+  clicks("scheduleCreate", async () => {
+    const box = $("scheduleText"),
+      btn = $("scheduleCreate"),
+      status = $("scheduleStatus");
+    if (!box.value.trim()) throw Error("请填写要跟踪的事和时间。");
+    btn.disabled = true;
+    status.textContent = "本地模型正在安排…";
+    try {
+      const j = await run("schedule_create", { text: box.value });
+      box.value = "";
+      status.textContent = "已安排 · " + timeLabel(j.next);
+    } catch (e) {
+      status.textContent = "未创建";
+      throw e;
+    } finally {
+      btn.disabled = false;
+    }
   });
   let connected = false;
   let providerSignature = "";
@@ -1386,7 +1596,8 @@
     $("providerModel").value = p.model;
     $("providerCtx").value = p.context;
     $("providerLimit").value = p.limit;
-    $("providerCtx").syncChoice(); $("providerLimit").syncChoice();
+    $("providerCtx").syncChoice();
+    $("providerLimit").syncChoice();
     $("providerPrivate").checked = p.private;
     $("providerKey").value = "";
     $("providerState").textContent =
@@ -1433,8 +1644,13 @@
     setInterval(async () => {
       if (!sending || polling) return;
       polling = true;
-      try { const r=await call("run_progress"); if (sending && r) liveView(r); }
-      catch {} finally { polling=false; }
+      try {
+        const r = await call("run_progress");
+        if (sending && r) liveView(r);
+      } catch {
+      } finally {
+        polling = false;
+      }
     }, 220);
   }
   panel("chat");

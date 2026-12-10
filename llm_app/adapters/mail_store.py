@@ -101,9 +101,12 @@ class MailStore(TaskLedger):
     def recent(self, scopes):
         where, params = self.scope(scopes)
         with self.db() as db:
-            return [dict(r) for r in db.execute(
-                f"SELECT * FROM mail WHERE {where} ORDER BY stamp DESC,id DESC LIMIT 80",params
-            )][::-1]
+            return [
+                dict(r)
+                for r in db.execute(
+                    f"SELECT * FROM mail WHERE {where} ORDER BY stamp DESC,id DESC LIMIT 80", params
+                )
+            ][::-1]
 
     def inbox_lookup(self, scopes, interval, *, tasks, incoming, mine, follow, limit=12):
         # 时间按来源消息而非入库编号。改期也可以由当日的原文找回同一待办。

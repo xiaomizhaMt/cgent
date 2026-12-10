@@ -10,21 +10,124 @@
   --green: #6c8155;
   --mono: Consolas, "Microsoft YaHei UI", monospace;
 }
-.run-meta,.run-steps,.run-thought { color:var(--muted); font-size:12px; margin-top:5px; }
-.run-meta { font-variant-numeric:tabular-nums; }
-.run-steps summary,.run-thought summary { cursor:pointer; }
-.run-step { border-left:2px solid var(--line); padding:3px 10px; margin-left:4px; display:flex; flex-wrap:wrap; gap:8px; align-items:baseline; }
-.run-step small { color:var(--muted); }
-.run-step code,.run-thought pre { flex-basis:100%; white-space:pre-wrap; overflow-wrap:anywhere; }
-.run-thought pre { max-height:13em; overflow:auto; margin:4px 0 8px; }
-.schedule-list { display:grid; gap:6px; border-top:1px solid var(--line); }
-.schedule-list .mail-task { margin:0; padding:10px 2px; }
-.schedule-list p { margin:4px 0; }
-.schedule-list .bar { margin-bottom:0; }
-.schedule-list summary { cursor:pointer; }
-.schedule-list pre { white-space:pre-wrap; overflow-wrap:anywhere; }
-.modelgrid label { align-content:start; }
-.modelgrid input:not([hidden]) + select,.modelgrid select + input:not([hidden]) { margin-top:4px; }
+.run-meta,
+.run-steps,
+.run-thought {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 5px;
+}
+.run-meta {
+  font-variant-numeric: tabular-nums;
+}
+.run-steps summary,
+.run-thought summary {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 23px;
+  max-width: 100%;
+  list-style: none;
+  cursor: pointer;
+  font-weight: 400;
+  color: var(--muted);
+  border-radius: 3px;
+}
+.run-steps summary::-webkit-details-marker,
+.run-thought summary::-webkit-details-marker {
+  display: none;
+}
+.run-steps summary:hover,
+.run-thought summary:hover {
+  color: var(--ink);
+}
+.run-steps summary:focus-visible,
+.run-thought summary:focus-visible {
+  outline: 2px solid var(--rust);
+  outline-offset: 3px;
+}
+.fold-icon,
+.fold-caret {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fold-caret {
+  width: 11px;
+  height: 11px;
+  opacity: 0.75;
+  transition: transform 140ms ease;
+}
+details[open] > summary > .fold-caret {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold-caret {
+    transition: none;
+  }
+}
+.run-step {
+  border-left: 2px solid var(--line);
+  padding: 3px 10px;
+  margin-left: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+.run-step small {
+  color: var(--muted);
+}
+.run-step code,
+.run-thought pre {
+  flex-basis: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-thought pre {
+  max-height: 13em;
+  overflow: auto;
+  margin: 4px 0 8px 7px;
+  padding: 3px 10px;
+  border-left: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  font: inherit;
+}
+.schedule-list {
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+}
+.schedule-list .mail-task {
+  margin: 0;
+  padding: 10px 2px;
+}
+.schedule-list p {
+  margin: 4px 0;
+}
+.schedule-list .bar {
+  margin-bottom: 0;
+}
+.schedule-list summary {
+  cursor: pointer;
+}
+.schedule-list pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.modelgrid label {
+  align-content: start;
+}
+.modelgrid input:not([hidden]) + select,
+.modelgrid select + input:not([hidden]) {
+  margin-top: 4px;
+}
 * {
   box-sizing: border-box;
 }
@@ -141,6 +244,27 @@ textarea {
 .footrail {
   margin-top: auto;
   padding: 14px 6px 0;
+}
+.channel-state {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 23px;
+  padding: 0 2px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  font-size: 12px;
+}
+.channel-state[data-online="true"] {
+  color: #567047;
+}
+.channel-state:hover {
+  color: var(--ink);
+}
+.channel-state .fold-caret {
+  height: 10px;
+  width: 10px;
 }
 .local,
 .stat {
@@ -780,4 +904,197 @@ header {
 #foundFiles button {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* 桌面沿用纸色与陶土色。图标遵循相同的圆角线条，焦点不依赖颜色。 */
+.navbtn,
+.icon,
+.toolsline button {
+  border-radius: 8px;
+}
+.navbtn {
+  min-height: 39px;
+  gap: 11px;
+  padding-inline: 12px;
+}
+.navbtn svg,
+.icon svg,
+#sendBtn svg,
+.chip svg,
+.entry-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vertical-align: middle;
+}
+.navbtn:not(.active) svg,
+.composebar .icon {
+  color: #67675f;
+}
+.navbtn.active {
+  background: #ede1d6;
+}
+.navbtn.active::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--rust);
+}
+.navbtn:hover:not(.active),
+.icon:hover:not(.close) {
+  background: #e9e6df;
+}
+button:focus-visible,
+select:focus-visible,
+summary:focus-visible {
+  outline: 2px solid #99694c;
+  outline-offset: 2px;
+}
+.icon.close:hover {
+  background: #f3e1da;
+  color: #863c2c;
+}
+.chip svg,
+.entry-icon {
+  width: 14px;
+  height: 14px;
+}
+.entry-icon {
+  margin-right: 8px;
+  color: var(--muted);
+}
+.chip svg:last-child {
+  width: 11px;
+  height: 11px;
+}
+.toolpane h2 {
+  font-weight: 630;
+  letter-spacing: -0.035em;
+  margin: 0 0 17px;
+}
+.setting-group {
+  padding: 15px 0 12px;
+  border-top: 1px solid var(--line);
+}
+.setting-group h3,
+.schedule-compose h3 {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.setting-group > .note {
+  margin: 0 0 8px;
+}
+.setting-group input:not([type="checkbox"]),
+.setting-group select,
+.setting-group textarea {
+  border-radius: 7px;
+}
+.schedule-compose {
+  margin: 17px 0 23px;
+  padding: 16px 17px 10px;
+  background: #f5f2ec;
+  border: 1px solid #dfdbd1;
+  border-radius: 11px;
+}
+.schedule-list .mail-task .bar button {
+  margin-left: 0;
+}
+.schedule-list .mail-task {
+  border-top: none;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 2px;
+}
+.schedule-list .mail-task small {
+  color: var(--muted);
+}
+#scheduleEvents summary {
+  font-size: 14px;
+  color: var(--ink);
+}
+#scheduleEvents small {
+  display: block;
+  margin: 4px 0 4px 22px;
+}
+.event-day {
+  margin-top: 13px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+#scheduleEvents pre {
+  margin-left: 7px;
+  padding: 4px 15px;
+  border-left: 1px solid var(--line);
+  background: transparent;
+}
+.modelgrid {
+  align-items: start;
+}
+.modelgrid label {
+  align-content: start;
+  min-width: 0;
+}
+.turn {
+  margin-bottom: 26px;
+}
+.answer .speaker {
+  background: #eee1d6;
+  color: #87492d;
+}
+.tool .speaker {
+  color: var(--muted);
+  border: 0;
+  background: #eeece6;
+}
+.composer {
+  border: 1px solid #c6bfb2;
+  border-radius: 13px;
+  box-shadow: 0 2px 7px #46392209;
+}
+.composer:focus-within {
+  border-color: #ac917a;
+  box-shadow:
+    0 0 0 2px #ae795316,
+    0 2px 8px #49372409;
+}
+#sendBtn {
+  border-radius: 9px;
+  width: 34px;
+  height: 32px;
+}
+.toolsline button {
+  padding: 2px 3px;
+}
+.run-meta {
+  margin-top: 7px;
+  line-height: 1.6;
+}
+.run-step {
+  border-left-width: 1px;
+  margin-left: 7px;
+}
+.run-step code {
+  font-size: 11px;
+  line-height: 1.6;
+}
+@media (max-width: 700px) {
+  .toolpane h2 {
+    margin-bottom: 12px;
+  }
+  .setting-group {
+    padding-block: 12px;
+  }
+  .schedule-compose {
+    padding: 12px;
+  }
+  .turn {
+    margin-bottom: 19px;
+  }
 }

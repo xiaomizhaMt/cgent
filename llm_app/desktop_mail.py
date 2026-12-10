@@ -36,6 +36,12 @@ class MailDesk:
             n = r.chat.self_id
         return [("QQ", str(n) if n else ""), ("微信", self.wx_profile)]
 
+    def qq_connected(self):
+        r = self.app.session.qq
+        return bool(
+            r and r.chat and r.chat.connected and str(r.chat.self_id) == dict(self.scopes()).get("QQ")
+        )
+
     def refresh(self):
         scopes = self.scopes()
         self.items = [{**r, "text": r["text"][:600]} for r in self.db.recent(scopes)]
@@ -275,8 +281,12 @@ class MailDesk:
         if query.organize and query.tasks:
             await self.review(query.channel)
         total, pending, rows = self.db.inbox_lookup(
-            scopes, query.interval(), tasks=query.tasks, incoming=query.incoming,
-            mine=query.mine, follow=query.follow,
+            scopes,
+            query.interval(),
+            tasks=query.tasks,
+            incoming=query.incoming,
+            mine=query.mine,
+            follow=query.follow,
         )
         channels = {c for c, _ in scopes}
         scope = (query.period or "所有日期") + " · " + (query.channel or "QQ 和微信")
@@ -303,10 +313,10 @@ class MailDesk:
         if not self.collect:
             lines.append("已关闭「在本机保存来信」，目前只能查以前收录的记录。")
         if "QQ" in channels:
-            runtime = self.app.session.qq
-            if not (runtime and runtime.chat and runtime.chat.connected and
-                    str(runtime.chat.self_id) == dict(scopes).get("QQ")):
-                lines.append("所选 QQ 尚未连接。到「消息 → QQ」选择要查的账号，点「记住并连接」，再查看补收进度。")
+            if not self.qq_connected():
+                lines.append(
+                    "所选 QQ 尚未连接。到「消息 → QQ」选择要查的账号，点「记住并连接」，再查看补收进度。"
+                )
             else:
                 lines.append("QQ 只统计所选账号已收录的消息，完整性见「消息 → 关闭期间的消息 · 补收进度」。")
         if "微信" in channels:

@@ -1,0 +1,281 @@
+/* 对话、工作台和活动记录使用同一个展开控件。左侧轴线与图标中心对齐。 */
+:root {
+  --paper: #fcfbf8;
+  --rail: #f3f2ed;
+  --ink: #2a2b28;
+  --muted: #666963;
+  --line: #dddcd4;
+  --activity: #69716c;
+  --activity-line: #dedfd8;
+}
+#timeline {
+  padding: clamp(22px, 3.5vw, 42px) clamp(18px, 4.2vw, 54px);
+}
+#timeline .turn {
+  display: block;
+  max-width: 760px;
+  margin: 0 auto 25px;
+}
+.turn-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#timeline .turn.user .turn-content {
+  width: fit-content;
+  max-width: 83%;
+  margin-left: auto;
+  padding: 9px 15px;
+  background: #efede7;
+  border-radius: 15px 15px 5px 15px;
+}
+#timeline .utterance {
+  color: var(--ink);
+  line-height: 1.73;
+  padding: 0;
+  border: 0;
+}
+#timeline .turn.user .utterance {
+  font-size: 15px;
+}
+#timeline .turn.tool .utterance {
+  font-size: 14px;
+}
+#timeline details + .utterance {
+  margin-top: 10px;
+}
+#timeline .utterance + button {
+  margin-top: 8px;
+}
+#timeline .source-link {
+  display: inline;
+  padding: 0 3px;
+  border: 0;
+  background: transparent;
+  color: #825239;
+  font: inherit;
+  font-size: 0.9em;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #c9b4a2;
+}
+#timeline .source-link:hover {
+  color: var(--ink);
+}
+.run-meta {
+  display: inline-block;
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+#timeline .toolsline {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 6px 0 0;
+}
+#timeline .run-meta + .toolsline:before {
+  content: "";
+  height: 10px;
+  border-left: 1px solid var(--line);
+  margin: 0 0 0 10px;
+}
+#timeline .toolsline button {
+  padding: 2px 0;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+}
+#timeline .toolsline button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.run-steps,
+.run-thought {
+  margin: 0;
+  font-size: 13px;
+  color: var(--activity);
+}
+details > summary.fold-toggle,
+#messages details > summary.fold-toggle,
+#scheduleEvents details > summary.fold-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 25px;
+  padding: 1px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--activity);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.45;
+  list-style: none;
+  cursor: pointer;
+}
+summary.fold-toggle::-webkit-details-marker {
+  display: none;
+}
+summary.fold-toggle::marker {
+  content: "";
+}
+details > summary.fold-toggle:hover,
+#messages details > summary.fold-toggle:hover {
+  color: var(--ink);
+}
+summary.fold-toggle:focus-visible {
+  outline: 2px solid var(--rust);
+  outline-offset: 3px;
+}
+.fold-icon,
+.fold-caret {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.fold-icon {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.55;
+}
+.fold-caret {
+  width: 11px;
+  height: 11px;
+  stroke-width: 1.55;
+  opacity: 0.77;
+  transition: transform 0.14s ease;
+}
+details[open] > summary.fold-toggle > .fold-caret {
+  transform: rotate(90deg);
+}
+.fold-body {
+  margin: 3px 0 7px 7px;
+  padding: 2px 0 2px 15px;
+  border-left: 1px solid var(--activity-line);
+  min-width: 0;
+}
+.fold-body > :first-child {
+  margin-top: 0;
+}
+.fold-body > :last-child {
+  margin-bottom: 0;
+}
+.fold-body pre,
+.run-thought .fold-body pre {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font: inherit;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.run-thought .fold-body pre {
+  max-height: 12em;
+  overflow: auto;
+}
+.fold-note,
+.fold-body small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.fold-body .run-step {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.fold-body .run-step code {
+  display: block;
+  max-width: 100%;
+  font: 12px/1.6 var(--mono);
+  color: #4e554f;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.fold-gallery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 7px;
+}
+.fold-gallery img {
+  width: 108px;
+  height: 65px;
+  object-fit: contain;
+  background: #f3f2ed;
+  border: 1px solid #dedcd4;
+  border-radius: 7px;
+}
+.fold-gallery + .run-step {
+  margin-top: 4px;
+}
+#messages .panel-fold,
+.toolpane .panel-fold {
+  margin: 8px 0;
+  padding: 0;
+  border: none;
+}
+.panel-fold .fold-body {
+  padding: 4px 0 5px 15px;
+}
+.panel-fold .fold-body .bar {
+  margin: 6px 0;
+}
+.setting-group {
+  border-top-color: var(--line);
+}
+header .model-tag {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 0 2px;
+}
+.navbtn.active::after {
+  display: none;
+}
+.navbtn.active {
+  background: #eae4da;
+}
+#scheduleEvents .mail-task {
+  border-bottom: 0;
+  padding: 3px 0;
+}
+#scheduleEvents .fold-body small {
+  margin: 0 0 4px;
+}
+#scheduleEvents .fold-body pre {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@media (max-width: 700px) {
+  #timeline {
+    padding: 17px 15px;
+  }
+  #timeline .turn {
+    margin-bottom: 20px;
+  }
+  #timeline .turn.user .turn-content {
+    max-width: 90%;
+    padding: 7px 12px;
+  }
+  .fold-gallery img {
+    width: 80px;
+    height: 51px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold-caret {
+    transition: none;
+  }
+}

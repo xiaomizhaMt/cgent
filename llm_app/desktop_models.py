@@ -27,19 +27,27 @@ class ModelPanel:
         overlay_model_profile(values, model_profile(self.cfg))
         update_local_config(self.cfg.PROJECT_DIR, SYSTEM_PROMPT=text)
         self.cfg.SYSTEM_PROMPT = text
-        for key in ("WEB_SEARCH_BUDGET_OK", "WEB_SEARCH_PROMPT_CHARS", "WEB_SEARCH_CONTEXT_CHARS",
-                    "WEB_SEARCH_DECISION_CONTEXT_CHARS"):
+        for key in (
+            "WEB_SEARCH_BUDGET_OK",
+            "WEB_SEARCH_PROMPT_CHARS",
+            "WEB_SEARCH_CONTEXT_CHARS",
+            "WEB_SEARCH_DECISION_CONTEXT_CHARS",
+        ):
             setattr(self.cfg, key, values[key])
         session = self.owner.session
         for service in (session.service, session.owned_service):
             if service is not None:
                 service.system_prompt = text
         if session.started:
-            session.answerer = build_answerer(self.cfg, session.service or session.owned_service or session.client,
-                                              self.owner.log)
+            session.answerer = build_answerer(
+                self.cfg, session.service or session.owned_service or session.client, self.owner.log
+            )
         self.owner.rev += 1
-        return ("已保存。独立运行的 chat.py 服务需重启才能使用新提示词。" if session.external_context
-                else "已保存，下次普通对话生效。")
+        return (
+            "已保存。独立运行的 chat.py 服务需重启才能使用新提示词。"
+            if session.external_context
+            else "已保存，下次普通对话生效。"
+        )
 
     async def catalog(self, folder=None):
         self.folder = Path(folder or self.cfg.MODELS_DIR).expanduser().resolve()

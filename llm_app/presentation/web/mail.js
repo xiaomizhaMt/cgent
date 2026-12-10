@@ -91,7 +91,8 @@ window.cgentMail = function ({
     $("taskDialog").close();
   });
   let beforeMail = 0,
-    mailQuery = "", searchVersion = 0;
+    mailQuery = "",
+    searchVersion = 0;
   async function searchMail(more) {
     const version = ++searchVersion;
     if (!more) {
@@ -109,7 +110,13 @@ window.cgentMail = function ({
     for (const r of rows)
       $("mailMatches").append(
         btn(
-          stamp(r.stamp) + " · " + r.channel + " · " + (r.name || r.target) + " · " + r.preview,
+          stamp(r.stamp) +
+            " · " +
+            r.channel +
+            " · " +
+            (r.name || r.target) +
+            " · " +
+            r.preview,
           async () =>
             source(
               modal("聊天原文 #" + r.id),
@@ -123,7 +130,7 @@ window.cgentMail = function ({
   }
   clicks("searchMail", () => searchMail(false));
   $("mailArchive").addEventListener("toggle", () => {
-    if ($("mailArchive").open) searchMail(false).catch(e => warn(e.message));
+    if ($("mailArchive").open) searchMail(false).catch((e) => warn(e.message));
   });
   clicks("olderMail", () => searchMail(true));
   async function open(id) {
@@ -503,7 +510,9 @@ window.cgentMail = function ({
   return {
     update,
     detail,
-    async original(id) { source(modal("聊天原文 #" + id), await call("mail_source", {id}), ""); },
+    async original(id) {
+      source(modal("聊天原文 #" + id), await call("mail_source", { id }), "");
+    },
     delivery,
     filter: (name) => {
       $("taskFilter").value = name;

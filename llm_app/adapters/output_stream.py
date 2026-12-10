@@ -17,21 +17,29 @@ class OutputParts:
         buf = self.tail + delta
         self.tail = ""
         while buf:
-            positions = [(i,m) for m in self.markers if (i:=buf.find(m)) >= 0]
+            positions = [(i, m) for m in self.markers if (i := buf.find(m)) >= 0]
             if positions:
                 i, mark = min(positions)
-                if i: emit(self.part, delta=buf[:i])
-                if mark == "<think>": self.part = "thought"
+                if i:
+                    emit(self.part, delta=buf[:i])
+                if mark == "<think>":
+                    self.part = "thought"
                 elif mark == "</think>":
                     self.part = "text"
                     emit("thought_end")
-                buf = buf[i+len(mark):]
+                buf = buf[i + len(mark) :]
             else:
-                keep = 0 if final else max((k for m in self.markers for k in range(1,len(m))
-                                            if buf.endswith(m[:k])), default=0)
+                keep = (
+                    0
+                    if final
+                    else max(
+                        (k for m in self.markers for k in range(1, len(m)) if buf.endswith(m[:k])), default=0
+                    )
+                )
                 self.tail = buf[-keep:] if keep else ""
                 piece = buf[:-keep] if keep else buf
-                if piece: emit(self.part, delta=piece)
+                if piece:
+                    emit(self.part, delta=piece)
                 break
 
 
@@ -57,9 +65,11 @@ async def read_completion(process, settings):
             for line in lines:
                 count = re.search(rb"\bn_remain:\s*(\d+)\s*$", line)
                 if count:
-                    emit("count", tokens=settings.max_tokens-int(count[1]))
+                    emit("count", tokens=settings.max_tokens - int(count[1]))
                 match = re.search(rb":\s+eval time\s*=[^(]+\([^,]+,\s*([\d.]+) tokens per second", line)
-                if match: emit("rate", value=float(match[1]))
+                if match:
+                    emit("rate", value=float(match[1]))
+
     async with asyncio.TaskGroup() as tasks:
         stdout = tasks.create_task(output())
         tasks.create_task(diagnostics())

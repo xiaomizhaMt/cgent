@@ -33,7 +33,14 @@ class WorkTools:
     def plan(self, title, detail, execute):
         self.plans.clear()  # 只保留屏幕上最近一次预览，旧按钮无法执行。
         token = secrets.token_urlsafe(20)
-        self.plans[token] = execute
+
+        async def perform():
+            from .activity import step
+
+            with step(title):
+                return await execute()
+
+        self.plans[token] = perform
         return dict(plan=token, title=title, detail=detail)
 
     async def confirm(self, token):
@@ -45,13 +52,13 @@ class WorkTools:
     async def list_files(self, rel="", offset=0):
         return await asyncio.to_thread(self.files.listing, rel, offset)
 
-    async def find(self,query,scope="common"):
-        return await self.finder.search(query,scope,self.files.root)
+    async def find(self, query, scope="common"):
+        return await self.finder.search(query, scope, self.files.root)
 
-    async def open_hit(self,key):
-        path=self.finder.resolve_hit(key)
-        result=await self.open_file(path=path)
-        result["path"]=str(path)
+    async def open_hit(self, key):
+        path = self.finder.resolve_hit(key)
+        result = await self.open_file(path=path)
+        result["path"] = str(path)
         return result
 
     async def open_file(self, rel=None, path=None):

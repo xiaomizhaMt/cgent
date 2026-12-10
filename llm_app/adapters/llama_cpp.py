@@ -231,7 +231,11 @@ class LlamaCppBackend:
                     self._process = process
                     guard = ProcessGuard()
                     guard.attach(process.pid)
-                    with step("运行本地模型", f"{Path(self.executable).name} · {settings.model_path.name}"):
+                    shown = command.copy()
+                    shown[0] = Path(shown[0]).name
+                    shown[shown.index("-m")+1] = settings.model_path.name
+                    shown[shown.index("--file")+1] = "<本轮临时输入文件>"
+                    with step("运行本地模型", subprocess.list2cmdline(shown)):
                         stdout, stderr = await asyncio.wait_for(
                             read_completion(process, settings) if live else process.communicate(), timeout=settings.timeout
                         )

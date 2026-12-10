@@ -90,27 +90,27 @@ class CompatibleAPI:
                 for _ in range(3):
                     async with session.post(endpoint, json=body, allow_redirects=False) as r:
                         if r.status != 200:
-                            if r.status in (400,422) and body["stream"]:
+                            if r.status in (400, 422) and body["stream"]:
                                 issue = (await r.content.read(4096)).lower()
                                 if b"stream_options" in issue and "stream_options" in body:
                                     del body["stream_options"]
                                     continue
-                                if b"stream" in issue and any(w in issue for w in (b"support",b"unknown",b"allow")):
+                                if b"stream" in issue and any(
+                                    w in issue for w in (b"support", b"unknown", b"allow")
+                                ):
                                     body["stream"] = False
-                                    body.pop("stream_options",None)
+                                    body.pop("stream_options", None)
                                     continue
-                            raise ModelError(f"第三方 API 返回 HTTP {r.status}，请核对地址、模型、密钥或服务额度。")
+                            raise ModelError(
+                                f"第三方 API 返回 HTTP {r.status}，请核对地址、模型、密钥或服务额度。"
+                            )
                         if r.content_type == "text/event-stream":
                             return await self._stream(r, start)
                         payload = json.loads(await read_limited(r, 2 * 1024 * 1024))
                         break
-            answer = payload["choices"][0]["message"]["content"]
-            if not isinstance(answer, str) or not answer.strip():
-                raise ValueError()
             self._usage(payload)
-            message=payload["choices"][0]["message"]
-            thought=message.get("reasoning_content") or ""
-            return ModelReply(answer.strip(), thought if isinstance(thought,str) else "", time.monotonic() - start)
+            message = payload["choices"][0]["message"]
+            return self._reply(message["content"], message.get("reasoning_content"), start)
         except ModelError:
             raise
         except (aiohttp.ClientError, TimeoutError, OSError) as exc:
@@ -124,38 +124,55 @@ class CompatibleAPI:
     @staticmethod
     def _usage(packet):
         usage = packet.get("usage") or {}
-        if isinstance(usage,dict) and type(usage.get("completion_tokens")) is int:
+        if isinstance(usage, dict) and type(usage.get("completion_tokens")) is int:
             emit("count", tokens=usage["completion_tokens"])
+
+    @staticmethod
+    def _reply(answer, thought, start):
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError("缺少回答")
+        answer = answer.strip()
+        thought = thought if isinstance(thought, str) else ""
+        if answer.startswith("<think>") or "</think>" in answer:
+            prefix, end, answer = answer.removeprefix("<think>").partition("</think>")
+            if not end or not answer.strip():
+                raise ModelError("API 未返回思考后的正文。")
+            thought = thought or prefix
+        if "<think>" in answer:
+            raise ModelError("API 返回了未分离的思考文字。")
+        return ModelReply(answer.strip(), thought.strip(), time.monotonic() - start)
 
     async def _stream(self, response, start):
         text, thought, size, finished = [], [], 0, False
         parser = OutputParts()
         async for raw in response.content:
             size += len(raw)
-            if size > 2 * 1024 * 1024: raise ModelError("API 流式回复过长。")
-            if not raw.startswith(b"data:"): continue
+            if size > 2 * 1024 * 1024:
+                raise ModelError("API 流式回复过长。")
+            if not raw.startswith(b"data:"):
+                continue
             value = raw[5:].strip()
             if value == b"[DONE]":
                 finished = True
                 break
-            if not value: continue
+            if not value:
+                continue
             p = json.loads(value)
-            if p.get("error"): raise ModelError("API 流式回复中断。")
+            if p.get("error"):
+                raise ModelError("API 流式回复中断。")
             self._usage(p)
             for choice in (p.get("choices") or [])[:1]:
-                delta=choice.get("delta") or {}
-                if isinstance(delta.get("content"),str):
+                delta = choice.get("delta") or {}
+                if isinstance(delta.get("content"), str):
                     text.append(delta["content"])
                     parser.feed(delta["content"])
-                if isinstance(delta.get("reasoning_content"),str):
+                if isinstance(delta.get("reasoning_content"), str):
                     thought.append(delta["reasoning_content"])
-                    emit("thought",delta=delta["reasoning_content"])
-                if choice.get("finish_reason"): finished=True
-        parser.feed("",final=True)
-        ans="".join(text).strip()
-        if not finished or not ans: raise ModelError("API 未返回完整的流式回答。")
-        if ans.startswith("<think>"):
-            reasoning, end, ans = ans[7:].partition("</think>")
-            if not end or not ans.strip(): raise ModelError("API 未返回思考后的正文。")
-            thought.append(reasoning)
-        return ModelReply(ans.strip(),"".join(thought),time.monotonic()-start)
+                    emit("thought", delta=delta["reasoning_content"])
+                if choice.get("finish_reason"):
+                    finished = True
+        parser.feed("", final=True)
+        ans = "".join(text).strip()
+        if not finished or not ans:
+            raise ModelError("API 未返回完整的流式回答。")
+        return self._reply(ans, "".join(thought), start)

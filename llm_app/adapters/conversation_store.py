@@ -22,7 +22,9 @@ class ConversationJournal:
                 "CREATE TABLE IF NOT EXISTS memory (singleton INTEGER PRIMARY KEY CHECK(singleton=1), next_id INTEGER NOT NULL, offset INTEGER NOT NULL, notes TEXT NOT NULL, revision INTEGER NOT NULL, batches INTEGER NOT NULL)"
             )
             db.execute("CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY)")
-            db.execute("CREATE TABLE IF NOT EXISTS display_runs (message_id INTEGER PRIMARY KEY, summary TEXT NOT NULL)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS display_runs (message_id INTEGER PRIMARY KEY, summary TEXT NOT NULL)"
+            )
             db.execute("INSERT OR IGNORE INTO memory VALUES(1,1,0,'',0,0)")
             if not db.execute("SELECT 1 FROM metadata WHERE key='legacy_imported'").fetchone():
                 # 先校验旧的原文，再一次性提交导入标记；重启不会重复导入。
@@ -60,16 +62,27 @@ class ConversationJournal:
     def latest(self, limit=120):
         with self._db() as db:
             rows = db.execute(
-                "SELECT id,kind,text,time,summary FROM messages LEFT JOIN display_runs ON message_id=id ORDER BY id DESC LIMIT ?", (limit,)
+                "SELECT id,kind,text,time,summary FROM messages LEFT JOIN display_runs ON message_id=id ORDER BY id DESC LIMIT ?",
+                (limit,),
             ).fetchall()
-            return [dict(id=r["id"],kind=r["kind"],text=r["text"],time=r["time"],
-                         **({"run":json.loads(r["summary"])} if r["summary"] else {})) for r in reversed(rows)]
+            return [
+                dict(
+                    id=r["id"],
+                    kind=r["kind"],
+                    text=r["text"],
+                    time=r["time"],
+                    **({"run": json.loads(r["summary"])} if r["summary"] else {}),
+                )
+                for r in reversed(rows)
+            ]
 
     def save_run(self, message_id, meta):
         # 只存执行摘要和计量；流式草稿和思考文字不写入档案。
         with self._db() as db:
-            db.execute("INSERT OR REPLACE INTO display_runs VALUES(?,?)",
-                       (message_id, json.dumps(meta, ensure_ascii=False)))
+            db.execute(
+                "INSERT OR REPLACE INTO display_runs VALUES(?,?)",
+                (message_id, json.dumps(meta, ensure_ascii=False)),
+            )
 
     def checkpoint(self):
         with self._db() as db:

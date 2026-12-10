@@ -177,6 +177,8 @@ class Controller:
             started=self.session.started,
             model=model,
             qq=qq,
+            qqConnected=self.mail.qq_connected(),
+            qqEnabled=not self.no_qq,
             webui=url,
             account=str(self.account[0] or ""),
             accounts=[
@@ -261,13 +263,15 @@ class Controller:
                     raise ValueError("微信会话已变化，请重新核对。")
                 return await self.tools.wechat.send(msg.target, body)
 
-            result = await deliver()
+            with step("发送微信消息"):
+                result = await deliver()
             return f"微信 · {msg.target}\n{result}"
         box = self.session.outbox
         if box is None or self.session.identity() != identity:
             raise ValueError("发送前 QQ 身份已变化，请重新下达指令。")
         draft = box.prepare(msg.kind, msg.target, body)
-        receipt = await box.confirm(draft)
+        with step("预览 QQ 消息" if box.dry_run else "发送 QQ 消息"):
+            receipt = await box.confirm(draft)
         return (
             f"{'预览' if box.dry_run else '已发送'} · QQ {draft.account} → {draft.target}\n{body}\n{receipt}"
         )
@@ -279,8 +283,16 @@ class Controller:
         before = self.add("user", text)
         if self.tools.images:
             imgs = self.tools.images[:]
+            if self.live_run:
+                self.live_run.image_count = len(imgs)
+                self.live_run.images = [
+                    dict(name=i.name, preview=i.preview)
+                    for i in imgs
+                    if isinstance(getattr(i, "preview", None), str)
+                ]
             recall = await self._recall(before, text, vision=True)
-            answer = await self.tools.vision.describe(imgs, text, recall.history, memory=recall.summary)
+            with step("查看图片"):
+                answer = await self.tools.vision.describe(imgs, text, recall.history, memory=recall.summary)
             del self.tools.images[: len(imgs)]
             if self.session.started:
                 self.latest_draft = answer
@@ -306,17 +318,19 @@ class Controller:
         )
         if evidence:
             return {"panel": "messages", "task": self.mail.db.details(self.mail.scopes(), int(evidence[1]))}
-        if text in {"/定时","查看定时任务","我的定时任务"}:
-            return {"panel":"schedules"}
+        if text in {"/定时", "查看定时任务", "我的定时任务"}:
+            return {"panel": "schedules"}
         if schedule_request(text):
             with step("用本地模型安排定时任务"):
                 job = await self.schedules.create(text)
             result = f"已安排「{job['title']}」，下次运行于 {datetime.fromtimestamp(job['next']):%Y-%m-%d %H:%M}。可在「定时任务」查看或暂停。"
             self.add("tool", result)
-            return {"message":result}
+            return {"message": result}
         query = inbox_query(text)
         if query:
-            with step("查询本机收件记录", (query.channel or "QQ 和微信") + " · " + (query.period or "所有日期")):
+            with step(
+                "查询本机收件记录", (query.channel or "QQ 和微信") + " · " + (query.period or "所有日期")
+            ):
                 result = await self.mail.lookup(query)
             self.add("tool", result)
             return {"message": result}
@@ -478,6 +492,8 @@ class Controller:
     async def execute(self, name, d):
         if name == "run_progress":
             return self.live_run.view(live=True) if self.live_run else None
+        if name == "schedule_result":
+            return self.schedules.event_result(d.get("id"), d.get("time"))
         if name == "state":
             return self.snapshot()
         if name == "sidebar":
@@ -526,13 +542,32 @@ class Controller:
                 name, ""
             )
             t = self.tools
-            tool_names = {"find_files":"查找本机文件","open_file":"读取文件","open_hit":"读取选中文件",
-                          "browser_open":"打开网页","screenshot":"截取窗口","capture":"读取窗口",
-                          "confirm":"执行已确认的操作","review_tasks":"整理收件待办",
-                          "edit_draft":"拟写文档修改","mail_draft":"拟写消息","memory_compact":"整理对话记忆"}
-            trace = RunActivity(tool_names.get(name, "处理本轮请求")) if name == "turn" or name in tool_names else None
+            tool_names = {
+                "find_files": "查找本机文件",
+                "open_file": "读取文件",
+                "open_hit": "读取选中文件",
+                "schedule_create": "安排定时任务",
+                "pointer": "预览窗口操作",
+                "browser_act": "准备网页操作",
+                "suggest": "选择窗口控件",
+                "shot": "读取窗口截图",
+                "browser_open": "打开网页",
+                "screenshot": "截取窗口",
+                "capture": "读取窗口",
+                "confirm": "执行已确认的操作",
+                "review_tasks": "整理收件待办",
+                "edit_draft": "拟写文档修改",
+                "mail_draft": "拟写消息",
+                "memory_compact": "整理对话记忆",
+            }
+            trace = (
+                RunActivity(tool_names.get(name, "处理本轮请求"))
+                if name == "turn" or name in tool_names
+                else None
+            )
             token = observer.set(trace.event if trace else None)
-            if trace: self.live_run = trace
+            if trace:
+                self.live_run = trace
             start_id = self.history[-1]["id"] if self.history else 0
             status = "done"
             if name in tool_names:
@@ -544,7 +579,7 @@ class Controller:
                 if name == "schedule_create":
                     return await self.schedules.create(d.get("text"))
                 if name == "schedule_action":
-                    await self.schedules.action(d.get("id"),d.get("op"))
+                    await self.schedules.action(d.get("id"), d.get("op"))
                     return self.schedules.view()
                 if name == "provider_save":
                     result = self.providers.configure(d)
@@ -869,7 +904,8 @@ class Controller:
                 raise ValueError("未知的本地操作。")
             except asyncio.CancelledError:
                 status = "cancelled"
-                if name == "turn": self.add("tool", "已取消本轮。")
+                if name == "turn":
+                    self.add("tool", "已取消本轮。")
                 raise
             except Exception as exc:
                 status = "failed"
@@ -883,12 +919,18 @@ class Controller:
                     trace.finish(status)
                     if name in tool_names and (not self.history or self.history[-1]["id"] == start_id):
                         self.add("tool", tool_names[name])
-                    if self.history and self.history[-1]["id"] > start_id and self.history[-1]["kind"] != "user":
+                    if (
+                        self.history
+                        and self.history[-1]["id"] > start_id
+                        and self.history[-1]["kind"] != "user"
+                    ):
                         row = self.history[-1]
                         row["run"] = trace.view()
                         self.journal.save_run(row["id"], row["run"])
                         if trace.thought:
                             row["run"] = {**row["run"], "thought": trace.thought}
+                        if trace.images:
+                            row["run"] = {**row["run"], "images": trace.images}
                 self.active = None
                 self.active_action = ""
                 self.busy = ""

@@ -18,94 +18,136 @@ class ScheduleDesk:
         self.running = ""
 
     def save(self):
-        self.app.store.save("schedules",self.data)
+        self.app.store.save("schedules", self.data)
         self.app.rev += 1
         self.wake.set()
 
     def view(self):
-        return {"jobs":[{**j,"running":self.running==j["id"]} for j in self.data["jobs"]],
-                "events":self.data["events"][:60]}
+        keys = ("id", "title", "instruction", "kind", "repeat", "minutes", "status", "next")
+        return {
+            "jobs": [
+                {**{k: j[k] for k in keys}, "running": self.running == j["id"]} for j in self.data["jobs"]
+            ],
+            "events": [
+                {**e, "result": e["result"][:260], "more": len(e["result"]) > 260}
+                for e in self.data["events"][:60]
+            ],
+        }
 
-    async def create(self,text):
-        plan=await plan_schedule(self.app.mail.model(),text)
-        plan.update(id=uuid4().hex, status="active", scopes=dict(self.app.mail.scopes()), last="", request=text)
+    def event_result(self, job_id, stamp):
+        event = next((e for e in self.data["events"] if e["id"] == job_id and e["time"] == stamp), None)
+        if not event:
+            raise ValueError("这条活动已不在最近记录中。")
+        return event["result"]
+
+    async def create(self, text):
+        plan = await plan_schedule(self.app.mail.model(), text)
+        plan.update(
+            id=uuid4().hex, status="active", scopes=dict(self.app.mail.scopes()), last="", request=text
+        )
         self.data["jobs"].append(plan)
         self.save()
         return plan
 
     async def action(self, key, op):
-        job=next((j for j in self.data["jobs"] if j["id"]==key),None)
-        if not job: raise ValueError("任务不存在或已移除。")
-        if op not in {"pause","resume","now","delete"}: raise ValueError("未知任务操作。")
-        if self.running==key and self.active:
+        job = next((j for j in self.data["jobs"] if j["id"] == key), None)
+        if not job:
+            raise ValueError("任务不存在或已移除。")
+        if op not in {"pause", "resume", "now", "delete"}:
+            raise ValueError("未知任务操作。")
+        if self.running == key and self.active:
             self.active.cancel()
-            await asyncio.gather(self.active,return_exceptions=True)
-        if op=="delete": self.data["jobs"].remove(job)
-        elif op=="pause": job["status"]="paused"
+            await asyncio.gather(self.active, return_exceptions=True)
+        if op == "delete":
+            self.data["jobs"].remove(job)
+        elif op == "pause":
+            job["status"] = "paused"
         else:
-            job["status"]="active"
-            now=time.time()
-            job["next"]=now if op=="now" else (advance(job,now) or now)
+            job["status"] = "active"
+            now = time.time()
+            job["next"] = now if op == "now" else (advance(job, now) or now)
         self.save()
 
     def start(self):
-        if self.loop is None or self.loop.done(): self.loop=asyncio.create_task(self.worker())
+        if self.loop is None or self.loop.done():
+            self.loop = asyncio.create_task(self.worker())
 
     async def stop(self):
-        if self.loop: self.loop.cancel()
-        if self.active: self.active.cancel()
-        await asyncio.gather(*(t for t in (self.loop,self.active) if t),return_exceptions=True)
-        self.loop=self.active=None
-        self.running=""
+        if self.loop:
+            self.loop.cancel()
+        if self.active:
+            self.active.cancel()
+        await asyncio.gather(*(t for t in (self.loop, self.active) if t), return_exceptions=True)
+        self.loop = self.active = None
+        self.running = ""
 
     async def worker(self):
-        token=observer.set(None)
+        token = observer.set(None)
         try:
             while self.app.session.started and not self.app.closing:
                 self.wake.clear()
-                due=sorted((j for j in self.data["jobs"] if j["status"]=="active"),key=lambda j:j["next"])
-                if due and due[0]["next"]<=time.time() and not self.app.gate.locked():
-                    self.active=asyncio.create_task(self.run_job(due[0]))
-                    try: await asyncio.shield(self.active)
+                due = sorted(
+                    (j for j in self.data["jobs"] if j["status"] == "active"), key=lambda j: j["next"]
+                )
+                if due and due[0]["next"] <= time.time() and not self.app.gate.locked():
+                    self.active = asyncio.create_task(self.run_job(due[0]))
+                    try:
+                        await asyncio.shield(self.active)
                     except asyncio.CancelledError:
-                        if asyncio.current_task().cancelling(): raise
-                    finally: self.active=None
+                        if asyncio.current_task().cancelling():
+                            raise
+                    finally:
+                        self.active = None
                     continue
-                delay=max(.5,min(30,due[0]["next"]-time.time())) if due else 30
-                try: await asyncio.wait_for(self.wake.wait(),delay)
-                except TimeoutError: pass
-        finally: observer.reset(token)
+                delay = max(0.5, min(30, due[0]["next"] - time.time())) if due else 30
+                try:
+                    await asyncio.wait_for(self.wake.wait(), delay)
+                except TimeoutError:
+                    pass
+        finally:
+            observer.reset(token)
 
     async def run_job(self, job):
-        self.running=job["id"]
-        self.app.rev+=1
+        self.running = job["id"]
+        self.app.rev += 1
         try:
             try:
-                if job["kind"]=="reminder": result=job["instruction"]
-                elif job["kind"]=="inbox":
-                    channel=None if job["channel"]=="全部" else job["channel"]
-                    current=dict(self.app.mail.scopes())
-                    if any(current.get(c)!=job["scopes"].get(c) for c in ([channel] if channel else ["QQ","微信"])):
+                if job["kind"] == "reminder":
+                    result = job["instruction"]
+                elif job["kind"] == "inbox":
+                    channel = None if job["channel"] == "全部" else job["channel"]
+                    current = dict(self.app.mail.scopes())
+                    if any(
+                        current.get(c) != job["scopes"].get(c)
+                        for c in ([channel] if channel else ["QQ", "微信"])
+                    ):
                         raise ValueError("当前账号与创建任务时不同，未读取收件。")
-                    result=await self.app.mail.lookup(InboxQuery(True,channel,"今天",mine=True))
+                    result = await self.app.mail.lookup(InboxQuery(True, channel, "今天", mine=True))
                 else:
-                    query="/search "+job["instruction"]
-                    reply=await self.app.session.answerer.answer([{"role":"user","content":query}],text=query,
-                                      options=GenerationOptions(False,600,"schedule_report"))
-                    result=reply.text
-                state="unchanged" if result==job.get("last") and job["kind"]!="reminder" else "done"
-            except (RuntimeError,ValueError,OSError,TimeoutError) as exc:
-                state,result="failed",str(exc)[:350]
-            stamp=time.time()
-            upcoming=advance(job,stamp)
+                    query = "/search " + job["instruction"]
+                    reply = await self.app.session.answerer.answer(
+                        [{"role": "user", "content": query}],
+                        text=query,
+                        options=GenerationOptions(False, 600, "schedule_report"),
+                    )
+                    result = reply.text
+                state = "unchanged" if result == job.get("last") and job["kind"] != "reminder" else "done"
+            except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
+                state, result = "failed", str(exc)[:350]
+            stamp = time.time()
+            upcoming = advance(job, stamp)
             if upcoming is None:
-                job["status"]="failed" if state=="failed" else "done"
-            job["next"]=upcoming
-            if state!="failed": job["last"]=result[:12000]
-            self.data["events"]=[dict(id=job["id"],title=job["title"],time=stamp,state=state,result=result[:12000]),
-                                 *self.data["events"][:119]]
+                job["status"] = "failed" if state == "failed" else "done"
+            job["next"] = upcoming
+            if state != "failed":
+                job["last"] = result[:12000]
+            self.data["events"] = [
+                dict(id=job["id"], title=job["title"], time=stamp, state=state, result=result[:12000]),
+                *self.data["events"][:119],
+            ]
             self.save()
-            if state=="done": self.app.add("tool","定时任务 · "+job["title"]+"\n"+result[:3500])
+            if state == "done":
+                self.app.add("tool", "定时任务 · " + job["title"] + "\n" + result[:3500])
         finally:
-            self.running=""
-            self.app.rev+=1
+            self.running = ""
+            self.app.rev += 1
