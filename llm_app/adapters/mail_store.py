@@ -1,0 +1,333 @@
+"""来信及其待办的本地存储。账号、通道和目标均参与去重，避免跨账号串线。"""
+
+from contextlib import closing, contextmanager
+from pathlib import Path
+import sqlite3
+import time
+from .task_ledger import TaskLedger, upgrade
+
+
+class MailStore(TaskLedger):
+    def __init__(self, root):
+        Path(root).mkdir(parents=True, exist_ok=True)
+        self.file = Path(root) / "messages.sqlite3"
+        with self.db() as db:
+            db.executescript("""
+              CREATE TABLE IF NOT EXISTS mail(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, account TEXT NOT NULL, kind TEXT NOT NULL,
+                target TEXT NOT NULL, name TEXT NOT NULL, sender TEXT NOT NULL, remote_id TEXT NOT NULL,
+                text TEXT NOT NULL, stamp REAL NOT NULL, direction TEXT NOT NULL, addressed INTEGER NOT NULL,
+                processed INTEGER NOT NULL DEFAULT 0, UNIQUE(channel,account,kind,target,remote_id));
+              CREATE INDEX IF NOT EXISTS by_profile ON mail(channel,account,id);
+              CREATE INDEX IF NOT EXISTS by_conversation ON mail(channel,account,kind,target,stamp,id);
+              CREATE INDEX IF NOT EXISTS awaiting ON mail(processed,channel,account,id);
+              CREATE TABLE IF NOT EXISTS todos(
+                id INTEGER PRIMARY KEY, mail_id INTEGER NOT NULL REFERENCES mail(id) ON DELETE CASCADE,
+                title TEXT NOT NULL, quote TEXT NOT NULL, due TEXT NOT NULL, ownership TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open', UNIQUE(mail_id,title,quote));""")
+            upgrade(db)
+
+    @contextmanager
+    def db(self):
+        with closing(sqlite3.connect(self.file, timeout=4)) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys=ON")
+            with db:
+                yield db
+
+    @staticmethod
+    def scope(scopes):
+        clauses = []
+        params = []
+        for channel, account in scopes:
+            if account:
+                clauses.append("(channel=? AND account=?)")
+                params.extend((channel, str(account)))
+        return "(" + " OR ".join(clauses) + ")" if clauses else "(0)", params
+
+    def append(
+        self,
+        channel,
+        account,
+        kind,
+        target,
+        name,
+        sender,
+        remote_id,
+        text,
+        stamp,
+        direction,
+        addressed,
+        *,
+        origin="live",
+        author="",
+    ):
+        if direction not in {"incoming", "outgoing", "unknown"} or not text.strip() or not account:
+            return None
+        with self.db() as db:
+            c = db.execute(
+                """INSERT OR IGNORE INTO mail(channel,account,kind,target,name,sender,remote_id,text,
+                  stamp,direction,addressed,processed,origin,author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    channel,
+                    str(account),
+                    kind,
+                    str(target),
+                    name or "",
+                    str(sender),
+                    str(remote_id),
+                    text,
+                    stamp,
+                    direction,
+                    int(bool(addressed)),
+                    0,
+                    origin,
+                    author,
+                ),
+            )
+            return c.lastrowid if c.rowcount else None
+
+    def _list(self, scopes, tail, order, limit, *extra):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    f"SELECT * FROM mail WHERE {where} {tail} ORDER BY id {order} LIMIT ?",
+                    (*params, *extra, limit),
+                )
+            ]
+
+    def recent(self, scopes):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            return [dict(r) for r in db.execute(
+                f"SELECT * FROM mail WHERE {where} ORDER BY stamp DESC,id DESC LIMIT 80",params
+            )][::-1]
+
+    def inbox_lookup(self, scopes, interval, *, tasks, incoming, mine, follow, limit=12):
+        # 时间按来源消息而非入库编号。改期也可以由当日的原文找回同一待办。
+        where, params = self.scope(scopes)
+        if interval:
+            where += " AND m.stamp>=? AND m.stamp<?"
+            params.extend(interval)
+        if incoming:
+            where += " AND m.direction='incoming'"
+        with self.db() as db:
+            total, pending = db.execute(
+                f"SELECT count(*),coalesce(sum(m.processed=0),0) FROM mail m WHERE {where}", params
+            ).fetchone()
+            if tasks:
+                if follow:
+                    where += " AND t.follow=?"
+                    params.append(follow)
+                if mine:
+                    where += " AND t.follow!='等对方回复'"
+                sql = f"""WITH matches AS (
+                    SELECT t.id,t.title,t.ownership,t.follow,t.due,m.channel,m.name,m.target,m.stamp,
+                    e.quote,m.id AS source_id,row_number() OVER(PARTITION BY t.id
+                    ORDER BY m.stamp DESC,m.id DESC,e.id DESC) AS pos
+                    FROM task_events e JOIN todos t ON t.id=e.task_id JOIN mail m ON m.id=e.mail_id
+                    WHERE t.status='open' AND {where})
+                    SELECT *,count(*) OVER() AS matches FROM matches WHERE pos=1 ORDER BY stamp DESC,id DESC LIMIT ?"""
+            else:
+                sql = f"""SELECT m.id,m.name,m.target,m.author,m.channel,m.stamp,m.direction,
+                    substr(m.text,1,100) AS preview,count(*) OVER() AS matches
+                    FROM mail m WHERE {where} ORDER BY m.stamp DESC,m.id DESC LIMIT ?"""
+            rows = [dict(r) for r in db.execute(sql, (*params, limit))]
+        return total, pending, rows
+
+    def pending(self, scopes, size=4):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    f"SELECT * FROM mail WHERE {where} AND processed=0 AND retry_after<=? ORDER BY stamp,id LIMIT ?",
+                    (*params, time.time(), size),
+                )
+            ]
+
+    def unprocessed_count(self, scopes):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            return db.execute(f"SELECT count(*) FROM mail WHERE {where} AND processed=0", params).fetchone()[
+                0
+            ]
+
+    def defer(self, entry_id):
+        with self.db() as db:
+            db.execute(
+                "UPDATE mail SET retry_after=? WHERE id=? AND processed=0", (time.time() + 90, entry_id)
+            )
+
+    def retry_pending(self, scopes):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            db.execute(
+                f"UPDATE mail SET retry_after=0 WHERE {where} AND processed=0 AND retry_after>0", params
+            )
+
+    def commit(self, rows, tasks, followups=None):
+        with self.db() as db:
+            if followups is not None:
+                linked = [p for p in followups if p["for"] or p.get("candidates")]
+                tasks = [
+                    t
+                    for t in tasks
+                    if not any(
+                        p["source"] == t["source"] and (p["quote"] in t["quote"] or t["quote"] in p["quote"])
+                        for p in linked
+                    )
+                ]
+            self.ingest(db, rows, tasks)
+            if followups is not None:
+                for r in rows:
+                    if db.execute("SELECT processed FROM mail WHERE id=?", (r["id"],)).fetchone()[0] == 0:
+                        self.apply_followups(db, r, followups)
+            db.executemany("UPDATE mail SET processed=1 WHERE id=?", ((r["id"],) for r in rows))
+
+    def tasks(self, scopes, limit=80, active=True):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    f"""SELECT t.*,m.channel,m.account,m.kind,m.target,m.name,m.sender,m.stamp,m.remote_id
+                FROM todos t JOIN mail m ON t.mail_id=m.id WHERE {where} AND {("t.status='open'" if active else "1")}
+                ORDER BY t.id DESC LIMIT ?""",
+                    (*params, limit),
+                )
+            ]
+
+    def complete(self, scopes, task_id):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            if (
+                db.execute(
+                    f"""UPDATE todos SET status='done' WHERE status='open' AND id=? AND
+                      mail_id IN (SELECT id FROM mail WHERE {where})""",
+                    (task_id, *params),
+                ).rowcount
+                != 1
+            ):
+                raise ValueError("这项待办不存在或已完成。")
+
+    def source(self, scopes, entry_id):
+        rows = self._list(scopes, "AND id=?", "DESC", 1, entry_id)
+        if not rows:
+            raise ValueError("当前账号没有这条来信。")
+        return rows[0]
+
+    def target_history(self, scopes, channel, kind, target):
+        return self._list(
+            scopes,
+            "AND channel=? AND kind=? AND target=? AND direction!='outgoing'",
+            "DESC",
+            5,
+            channel,
+            kind,
+            str(target),
+        )[::-1]
+
+    def session_tail(self, channel, account, kind, target, limit=240):
+        return self._list([(channel, account)], "AND kind=? AND target=?", "DESC", limit, kind, str(target))[
+            ::-1
+        ]
+
+    def targets_named(self, scopes, name):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    f"""SELECT DISTINCT channel,kind,target FROM mail WHERE {where}
+                     AND (name=? COLLATE NOCASE OR target=?) LIMIT 12""",
+                    (*params, name, name),
+                )
+            ]
+
+    def clear(self, scopes):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute(f"DELETE FROM mail WHERE {where}", params)
+            db.execute(f"DELETE FROM sync_state WHERE {where}", params)
+            db.execute(f"DELETE FROM scan_pages WHERE {where}", params)
+
+    def search_mail(self, scopes, query="", before=0, limit=40):
+        where, params = self.scope(scopes)
+        if not isinstance(query, str) or len(query) > 200 or type(before) is not int or before < 0:
+            raise ValueError("查询参数无效。")
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    f"""SELECT id,channel,account,kind,target,name,author,stamp,origin,direction,
+                   substr(text,1,180) AS preview FROM mail WHERE {where} AND (?=0 OR id<?)
+                   AND (instr(text,?) OR instr(name,?) OR target=?) ORDER BY id DESC LIMIT ?""",
+                    (*params, before, before, query, query, query, limit),
+                )
+            ]
+
+    def scan_page(self, key):
+        with self.db() as db:
+            row = db.execute(
+                "SELECT * FROM scan_pages WHERE channel=? AND account=? AND kind=? AND target=?", key
+            ).fetchone()
+            return dict(row) if row else None
+
+    def finish_scan(self, key, name, baseline, anchor, note, page):
+        with self.db() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO sync_state VALUES(?,?,?,?,?,?,?,?,?)",
+                (*key, name, baseline, str(anchor), note, time.time()),
+            )
+            if page:
+                db.execute("INSERT OR REPLACE INTO scan_pages VALUES(?,?,?,?,?,?,?)", (*key, *page))
+            else:
+                db.execute(
+                    "DELETE FROM scan_pages WHERE channel=? AND account=? AND kind=? AND target=?", key
+                )
+
+    def cursor(self, channel, account, kind, target):
+        with self.db() as db:
+            row = db.execute(
+                "SELECT * FROM sync_state WHERE channel=? AND account=? AND kind=? AND target=?",
+                (channel, str(account), kind, str(target)),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def progress(self, channel, account, kind, target, name, baseline, anchor, note):
+        with self.db() as db:
+            db.execute(
+                """INSERT INTO sync_state VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(channel,account,kind,target)
+                 DO UPDATE SET name=excluded.name,baseline=excluded.baseline,anchor=excluded.anchor,note=excluded.note,checked=excluded.checked""",
+                (channel, str(account), kind, str(target), name, baseline, str(anchor), note, time.time()),
+            )
+
+    def coverage(self, scopes):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            return [
+                dict(r)
+                for r in db.execute(
+                    f"""SELECT s.*,(SELECT remote_id FROM mail m WHERE
+                 (m.channel,m.account,m.kind,m.target)=(s.channel,s.account,s.kind,s.target) ORDER BY m.stamp DESC,m.id DESC LIMIT 1) AS latest
+                 FROM sync_state s WHERE {where} ORDER BY checked DESC,target""",
+                    params,
+                )
+            ]
+
+    def match_contacts(self, scopes, who):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            fields = "channel,account,kind,target,name"
+            return [
+                dict(r)
+                for r in db.execute(
+                    f"""SELECT {fields} FROM sync_state WHERE {where} AND (target=? OR name=? COLLATE NOCASE)
+                UNION SELECT {fields} FROM mail WHERE {where} AND (target=? OR name=? COLLATE NOCASE)""",
+                    (*params, who, who, *params, who, who),
+                )
+            ]

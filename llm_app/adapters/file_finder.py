@@ -1,0 +1,282 @@
+"""按文件名进行有界的本机查找。不预建索引，不读取未被选择文件的内容。"""
+
+import asyncio
+import ctypes
+from dataclasses import dataclass
+import os
+from collections import deque
+from pathlib import Path
+import re
+import secrets
+import stat
+from threading import Event
+import time
+import unicodedata
+
+from .local_files import TEXT
+
+
+SKIP_DIRS = frozenset(
+    {
+        "node_modules",
+        "__pycache__",
+        "appdata",
+        "windows",
+        "program files",
+        "program files (x86)",
+        "programdata",
+        "system volume information",
+        "$recycle.bin",
+        "tools",
+        "models",
+        "site-packages",
+        "tencent files",
+        "xwechat_files",
+        "wechat files",
+        "anaconda3",
+        "miniconda3",
+    }
+)
+NAMES = {
+    "desktop": "桌面",
+    "documents": "文档",
+    "downloads": "下载",
+    "project": "当前项目",
+    "selected": "所选工作目录",
+    "home": "个人目录",
+    "all": "所有本地磁盘",
+}
+
+
+def standard_roots(project):
+    home = Path.home()
+    result = {
+        "desktop": home / "Desktop",
+        "documents": home / "Documents",
+        "downloads": home / "Downloads",
+        "project": Path(project),
+        "home": home,
+    }
+    if os.name == "nt":
+        import winreg
+
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
+            ) as key:
+                for scope, label in (
+                    ("desktop", "Desktop"),
+                    ("documents", "Personal"),
+                    ("downloads", "{374DE290-123F-4565-9164-39C4925E467B}"),
+                ):
+                    try:
+                        result[scope] = Path(os.path.expandvars(winreg.QueryValueEx(key, label)[0]))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return result
+
+
+def norm(name):
+    return unicodedata.normalize("NFKC", name).casefold().strip()
+
+
+def _linkish(s):
+    return stat.S_ISLNK(s.st_mode) or bool(getattr(s, "st_file_attributes", 0) & 0x400)
+
+
+def _local(path):
+    if not path.is_absolute() or str(path).startswith(("\\\\", "//")):
+        return False
+    return os.name != "nt" or ctypes.windll.kernel32.GetDriveTypeW(path.anchor) in {2, 3, 6}
+
+
+def can_read(path):
+    return path.suffix.lower() in TEXT | {".docx"} or not path.suffix
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: Path
+    root: Path
+    name: str
+    location: str
+    score: tuple
+
+
+class FileFinder:
+    def __init__(self, roots, *, max_entries=70000, timeout=5.0, limit=25):
+        self.roots = dict(roots)
+        self.max_entries, self.timeout, self.limit = max_entries, timeout, limit
+        self.hits = {}
+
+    def drives(self):
+        if os.name != "nt":
+            return []
+        mask = ctypes.windll.kernel32.GetLogicalDrives()
+        return [
+            letter
+            for i, letter in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+            if mask & (1 << i) and _local(Path(letter + ":/"))
+        ]
+
+    def _roots(self, scope, selected):
+        known = {**self.roots}
+        if selected:
+            known["selected"] = Path(selected)
+        if scope == "common":
+            keys = [k for k in ("selected", "project", "desktop", "documents", "downloads") if k in known]
+        elif scope == "all":
+            return [(drive + " 盘", Path(drive + ":/")) for drive in self.drives()]
+        elif scope in NAMES:
+            if scope not in known:
+                raise ValueError("还没有选定工作目录，可先使用常用位置。")
+            keys = [scope]
+        elif re.fullmatch(r"drive:[A-Z]", scope or "") and scope[-1] in self.drives():
+            return [(scope[-1] + " 盘", Path(scope[-1] + ":/"))]
+        else:
+            raise ValueError("该搜索位置不可用。")
+        dirs = []
+        for k in keys:
+            p = known[k]
+            try:
+                if _local(p) and p.is_dir() and not _linkish(p.lstat()):
+                    dirs.append((NAMES[k], p.resolve(strict=True)))
+            except OSError:
+                continue
+        if not dirs:
+            raise ValueError("该位置没有可读的本地目录。")
+        return dirs
+
+    def _scan(self, query, roots, stop):
+        needle = norm(query)
+        parts = needle.split()
+        if not needle or len(needle) > 180 or any(ch in query for ch in "\0\r\n"):
+            raise ValueError("请输入 1～180 个字符的文件名或关键词。")
+        queue = deque((r, r, label) for label, r in roots)
+        visited = set()
+        seen_files = set()
+        hits = []
+        examined = unreadable = 0
+        partial = False
+        deadline = time.monotonic() + self.timeout
+        while queue:
+            if stop.is_set() or time.monotonic() >= deadline or examined >= self.max_entries:
+                partial = True
+                break
+            folder, root, label = queue.popleft()
+            if folder in visited:
+                continue
+            visited.add(folder)
+            try:
+                if _linkish(folder.lstat()) or not folder.resolve(strict=True).is_relative_to(root):
+                    continue
+                with os.scandir(folder) as entries:
+                    for e in entries:
+                        if stop.is_set() or time.monotonic() >= deadline or examined >= self.max_entries:
+                            partial = True
+                            break
+                        examined += 1
+                        if e.name.startswith((".", "~$", "$")):
+                            continue
+                        try:
+                            entry_stat = e.stat(follow_symlinks=False)
+                            if _linkish(entry_stat):
+                                continue
+                            path = Path(e.path)
+                            if stat.S_ISDIR(entry_stat.st_mode):
+                                if e.name.casefold() not in SKIP_DIRS:
+                                    queue.append((path, root, label))
+                                continue
+                            if not stat.S_ISREG(entry_stat.st_mode) or path in seen_files:
+                                continue
+                            name = norm(e.name)
+                            stem = norm(path.stem)
+                            rank = (
+                                0
+                                if name == needle
+                                else 1
+                                if stem == needle
+                                else 2
+                                if needle in name
+                                else 3
+                                if all(p in name for p in parts)
+                                else None
+                            )
+                            if rank is None:
+                                continue
+                            seen_files.add(path)
+                            hits.append(
+                                Hit(path, root, e.name, label, (rank, len(name), str(path).casefold()))
+                            )
+                        except (OSError, ValueError):
+                            unreadable += 1
+                if partial:
+                    break
+            except (OSError, ValueError):
+                unreadable += 1
+        hits.sort(key=lambda hit: hit.score)
+        return hits[: self.limit], len(hits), partial, unreadable
+
+    async def search(self, query, scope="common", selected=None):
+        if not isinstance(query, str) or not isinstance(scope, str):
+            raise ValueError("查找参数无效。")
+        self.hits.clear()
+        roots = self._roots(scope, selected)
+        stop = Event()
+        try:
+            rows, total, partial, denied = await asyncio.to_thread(self._scan, query, roots, stop)
+        finally:
+            stop.set()
+        items = []
+        for row in rows:
+            key = secrets.token_hex(10)
+            self.hits[key] = row
+            items.append(
+                dict(
+                    key=key,
+                    name=row.name,
+                    path=str(row.path),
+                    location=row.location,
+                    readable=can_read(row.path),
+                )
+            )
+        return dict(
+            query=query,
+            scope=scope,
+            locations=[n for n, _ in roots],
+            items=items,
+            total=total,
+            partial=partial,
+            unreadable=denied,
+        )
+
+    def resolve_hit(self, key, *, readable=True):
+        hit = self.hits.get(key)
+        if not hit:
+            raise ValueError("搜索结果已过期，请重新查找。")
+        bound = hit.path.resolve(strict=True)
+        if (
+            bound != hit.path
+            or not bound.is_relative_to(hit.root)
+            or _linkish(hit.path.lstat())
+            or not bound.is_file()
+        ):
+            raise ValueError("文件位置已变化，请重新查找。")
+        if readable and not can_read(bound):
+            raise ValueError("已找到该文件，但当前无法读取这种格式。")
+        return bound
+
+    @staticmethod
+    def explicit_file(raw):
+        if not isinstance(raw, str) or not raw or raw.startswith(("\\\\", "//")) or "\0" in raw:
+            raise ValueError("请输入本机文件的完整路径。")
+        p = Path(raw).expanduser()
+        if not _local(p) or ":" in str(p)[len(p.anchor) :]:
+            raise ValueError("请输入本机文件的完整路径。")
+        p = p.resolve(strict=True)
+        if not _local(p) or not p.is_file():
+            raise ValueError("所给位置不是本地文件。")
+        return p

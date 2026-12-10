@@ -1,0 +1,84 @@
+"""请求内的桌面展示事件。没有观察者时后台任务、QQ 和普通终端保持原有行为。"""
+
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from uuid import uuid4
+
+observer = ContextVar("cgent_display_observer", default=None)
+
+
+def emit(event, **values):
+    callback = observer.get()
+    if callback:
+        callback(event, values)
+
+
+@contextmanager
+def step(label, detail=""):
+    key = uuid4().hex[:12]
+    emit("step", key=key, label=label, detail=detail)
+    try:
+        yield
+    except BaseException:
+        emit("ended", key=key, ok=False)
+        raise
+    else:
+        emit("ended", key=key, ok=True)
+
+
+class RunActivity:
+    def __init__(self, label):
+        self.started = time.monotonic()
+        self.label = label
+        self.model = self.text = self.thought = ""
+        self.status = "running"
+        self.first = self.rate = self.tokens = None
+        self.steps = []
+        self.elapsed = None
+
+    def event(self, event, p):
+        if self.status != "running":
+            return
+        now = time.monotonic()
+        if event == "model":
+            self.model = p["name"]
+        elif event in ("text", "thought"):
+            if p["delta"] and self.first is None:
+                self.first = now
+            if event == "thought":
+                self.thought = (self.thought + p["delta"])[-32000:]
+            else:
+                self.text = (self.text + p["delta"])[-120000:]
+        elif event == "count":
+            n = p["tokens"]
+            if type(n) is int and n >= 0:
+                self.tokens = n
+                if self.first is None: self.first = now
+                if n > 1 and now - self.first >= 0.1:
+                    self.rate = (n - 1) / (now - self.first)
+        elif event == "rate":
+            self.rate = p["value"]
+        elif event == "step" and len(self.steps) < 40:
+            self.steps.append(dict(key=p["key"], label=p["label"], detail=p.get("detail", ""),
+                                   begin=now, status="running"))
+        elif event == "ended":
+            for s in reversed(self.steps):
+                if s["key"] == p["key"] and s["status"] == "running":
+                    s.update(status="done" if p["ok"] else "failed", seconds=round(now-s["begin"], 2))
+                    break
+
+    def finish(self, status):
+        self.elapsed = time.monotonic() - self.started
+        self.status = status
+        for s in self.steps:
+            if s["status"] == "running":
+                s.update(status=status, seconds=round(time.monotonic()-s["begin"], 2))
+
+    def view(self, *, live=False):
+        data = dict(label=self.label, model=self.model, status=self.status,
+                    seconds=round(self.elapsed if self.elapsed is not None else time.monotonic()-self.started, 2),
+                    rate=round(self.rate, 1) if self.rate is not None else None, tokens=self.tokens,
+                    steps=[{k:v for k,v in s.items() if k!="begin"} for s in self.steps])
+        if live: data.update(text=self.text, thought=self.thought)
+        return data

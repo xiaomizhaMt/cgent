@@ -1,0 +1,9 @@
+# 安装到项目指定的 Conda llama 环境，不需要 PyTorch 或 llama-cpp-python。
+Jinja2==3.1.6
+websockets==17.1
+aiohttp==3.14.3
+python-docx==1.2.0
+comtypes==1.5.0; sys_platform == "win32"
+pywebview==6.2.1; sys_platform == "win32"
+playwright==1.65.3
+Pillow==13.0.0

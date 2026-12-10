@@ -1,0 +1,21 @@
+# 继承官方默认搜索引擎；后续可按实际联网情况调整。
+use_default_settings: true
+
+general:
+  debug: false
+  instance_name: "本地 LLM 搜索"
+
+search:
+  formats:
+    - html
+    - json  # Python 通过这个格式获取结构化结果。
+
+outgoing:
+  request_timeout: 8.0  # 等待上游搜索引擎；比 Python 的 12 秒请求上限短。
+  max_request_timeout: 10.0
+
+server:
+  # 密钥由 compose.yaml 从本机 .env 注入。
+  limiter: false  # 当前端口仅限本机，关闭限流组件，无需额外部署 Valkey。
+  public_instance: false
+  image_proxy: false

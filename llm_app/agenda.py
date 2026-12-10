@@ -1,0 +1,105 @@
+"""可溯源事项的匹配、时间解析与日历导出。只使用来信原话或主人的手动修订。"""
+
+from datetime import date, datetime, time, timedelta, timezone
+import re
+from uuid import uuid5, NAMESPACE_URL
+
+
+def appointment(text, stamp):
+    """只推导原文有日期和可辨认钟点的时间段；其他期限保留原话。"""
+    base = datetime.fromtimestamp(stamp).date()
+    day = None
+    m = re.search(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?", text)
+    if m:
+        try:
+            day = date(*map(int, m.groups()))
+        except ValueError:
+            return None
+    if day is None:
+        rel = re.search(r"今天|今日|明天|明日|后天|(?:(下下|下|本|这)?(?:周|星期)([一二三四五六日天]))", text)
+        if not rel:
+            return None
+        if rel[2]:
+            idx = "一二三四五六日".index(rel[2].replace("天", "日"))
+            n = {"下下": 2, "下": 1, "本": 0, "这": 0, None: 0}[rel[1]]
+            day = base + timedelta(days=idx - base.weekday() + 7 * n)
+            if not rel[1] and day < base:
+                day += timedelta(days=7)
+        else:
+            day = base + timedelta(days={"今天": 0, "今日": 0, "明天": 1, "明日": 1, "后天": 2}[rel[0]])
+    matches = list(
+        re.finditer(
+            r"(上午|下午|晚上|中午|早上)?\s*(?<!\d)(\d{1,2})(?:[:：](\d{2})|[点时](半|\d{1,2}分?)?)", text
+        )
+    )
+    if not matches:
+        return None
+    times = []
+    for i, m in enumerate(matches[:2]):
+        h = int(m[2])
+        n = int(m[3] or (30 if m[4] == "半" else (m[4] or "0").rstrip("分")))
+        if (m[1] or (matches[0][1] if i else "")) in ("下午", "晚上", "中午") and h < 12:
+            h += 12
+        if h >= 24 or n >= 60:
+            return None
+        times.append(datetime.combine(day, time(h, n)))
+    end = times[1] if len(times) > 1 else times[0] + timedelta(hours=1)
+    if end <= times[0]:
+        return None
+    return (times[0].isoformat(timespec="minutes"), end.isoformat(timespec="minutes"))
+
+
+def valid_interval(start, end):
+    try:
+        a, b = datetime.fromisoformat(start), datetime.fromisoformat(end)
+        if a.tzinfo or b.tzinfo or b <= a:
+            raise ValueError()
+    except (ValueError, TypeError):
+        raise ValueError("请确认本地开始和结束时间，结束须晚于开始。") from None
+    return a.isoformat(timespec="minutes"), b.isoformat(timespec="minutes")
+
+
+def calendar_file(items):
+    def esc(s):
+        return re.sub(
+            r"\r\n|\r|\n", r"\\n", str(s).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
+        )
+
+    def utc(s):
+        return datetime.fromisoformat(s).astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    def fold(s):
+        line = b""
+        parts = []
+        for char in s:
+            ch = char.encode()
+            if len(line) + len(ch) > 75:
+                parts.append(line)
+                line = b" "
+            line += ch
+        return b"\r\n".join([*parts, line])
+
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Cgent//Personal agenda//ZH-CN",
+        "CALSCALE:GREGORIAN",
+    ]
+    for r in items:
+        uid = uuid5(
+            NAMESPACE_URL,
+            "/".join(str(r[k]) for k in ("channel", "account", "kind", "target", "remote_id", "id")),
+        )
+        lines += [
+            "BEGIN:VEVENT",
+            "UID:" + str(uid) + "@cgent.local",
+            "DTSTAMP:" + stamp,
+            "DTSTART:" + utc(r["starts"]),
+            "DTEND:" + utc(r["ends"]),
+            "SUMMARY:" + esc(r["title"]),
+            "DESCRIPTION:"
+            + esc(f"{r['channel']} · {r['name'] or r['target']} · 原文 #{r['mail_id']}\n{r['quote']}"),
+            "END:VEVENT",
+        ]
+    return b"\r\n".join(fold(s) for s in [*lines, "END:VCALENDAR"]) + b"\r\n"

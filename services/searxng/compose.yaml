@@ -1,0 +1,23 @@
+name: llm-search
+
+services:
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    # 手动启停；Docker 重启后也由你决定何时启动搜索。
+    restart: "no"
+    ports:
+      # 左侧只开放给本机；右侧是容器内部端口。
+      - "127.0.0.1:8888:8080"
+    environment:
+      SEARXNG_BASE_URL: "http://127.0.0.1:8888/"
+      SEARXNG_PORT: "8080"
+      GRANIAN_HOST: "0.0.0.0"
+      SEARXNG_SECRET: "${SEARXNG_SECRET:?Missing SEARXNG_SECRET in the local .env file}"
+    volumes:
+      - ./config:/etc/searxng
+      - ./data:/var/cache/searxng
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
