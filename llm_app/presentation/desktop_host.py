@@ -9,7 +9,7 @@ import secrets
 from threading import Event, Lock, Thread
 
 PUBLIC = frozenset(
-    """state start stop cancel_job turn cancel_plan confirm switch_account auto_reply qq_retry work_targets work_choose work_action
+    """state start stop cancel_job turn cancel_plan confirm switch_account auto_reply qq_retry work_targets work_choose work_action work_file
 qq_preview files open_file paragraph edit_draft write detach image remove_image windows capture controls
 suggest act screenshot pointer browser_open browser_tabs browser_switch browser_act page_source wx_windows wx_bind
 wx_preview settings_read setting model_view model_read_ui model_apply clear archive archive_entry
@@ -33,7 +33,8 @@ def html_page(token):
         .replace(
             "__STYLE__",
             "\n".join(
-                (base / name).read_text(encoding="utf-8") for name in ("assistant.css", "activity.css","workspace.css","surfaces.css")
+                (base / name).read_text(encoding="utf-8")
+                for name in ("assistant.css", "activity.css", "workspace.css", "surfaces.css")
             ),
         )
         .replace("__WORK_UI__", (base / "workspace.js").read_text(encoding="utf-8"))

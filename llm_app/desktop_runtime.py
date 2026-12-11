@@ -105,14 +105,18 @@ class DesktopSession:
         while self.started:
             self.qq_error = "正在连接本机 QQ 接口…"
             await self._run_qq(account, auto_reply, auto_attach)
-            if self.demo or not self.started: return
+            if self.demo or not self.started:
+                return
             self.qq_error = (self.qq_error or "QQ 接入未就绪") + " · 稍后自动重试"
-            try: await asyncio.wait_for(self.qq_wake.wait(),15)
-            except TimeoutError: pass
+            try:
+                await asyncio.wait_for(self.qq_wake.wait(), 15)
+            except TimeoutError:
+                pass
             self.qq_wake.clear()
 
     async def _run_qq(self, account, auto_reply, auto_attach):
         cfg = self.cfg
+        verified_gateway = None
         try:
             lock = InstanceLock(cfg.PROJECT_DIR, "onebot")
             with lock:
@@ -120,7 +124,12 @@ class DesktopSession:
                 options = {key: value for key, value in vars(cfg).items() if key.isupper()}
                 options.update(EXPECTED_SELF_ID=uin, ONEBOT_WS_URL=url, AUTO_REPLY_ENABLED=auto_reply)
                 parsed = urlsplit(url)
-                if parsed.hostname and await listening(parsed.hostname, parsed.port or 80):
+                auto_discovery = self.configure_qq and cfg.ONEBOT_TOKEN_SOURCE == "snowluma" and not self.demo
+                if (
+                    not auto_discovery
+                    and parsed.hostname
+                    and await listening(parsed.hostname, parsed.port or 80)
+                ):
                     # 复用独立启动的 OneBot，不接管它的进程。
                     options["AUTO_START_SNOWLUMA"] = False
                 runtime = build_qq_runtime(
@@ -133,7 +142,7 @@ class DesktopSession:
                 self.qq = runtime
                 if runtime.chat:
                     if self.configure_qq and not self.demo:
-                        self.configure_qq(runtime)
+                        verified_gateway = self.configure_qq(runtime)
                     if self.owned_service:
                         from .adapters.provider_route import DesktopMessageModel
                         from .contracts import GenerationOptions
@@ -157,6 +166,8 @@ class DesktopSession:
                         limit=cfg.MAX_REPLY_CHARS,
                         dry_run=runtime.chat.policy.dry_run,
                     )
+                if runtime.bridge and verified_gateway and await verified_gateway.prime():
+                    runtime.bridge = None
                 await runtime.run()
                 if self.started:
                     self.qq_error = "QQ 服务已退出，详见运行记录"
@@ -164,13 +175,15 @@ class DesktopSession:
             self.qq_error = str(exc)
             self.log("QQ 未启动 · " + self.qq_error)
         finally:
+            if verified_gateway:
+                await verified_gateway.close()
             if self.outbox:
                 self.outbox.cancel()
             self.qq = self.outbox = None
 
     def _qq_log(self, line):
-        if line.startswith(("[连接中断]","[账号不符]")):
-            self.qq_error = line.split("]",1)[-1].strip()
+        if line.startswith(("[连接中断]", "[账号不符]")):
+            self.qq_error = line.split("]", 1)[-1].strip()
         elif line.startswith("[已连接]"):
             self.qq_error = ""
         # SnowLuma 的原始控制台可能含初始口令和未筛选的聊天；面板只转发项目状态。

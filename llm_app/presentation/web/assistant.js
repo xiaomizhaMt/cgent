@@ -10,9 +10,9 @@
   };
   // 24px 原生矢量图标，中文名称与键盘操作独立保留。
   const icon = {
-    foldRail:'<path d="M5.5 5.5v13M16.7 7.2l-5 4.8 5 4.8"/>',
-    unfoldRail:'<path d="M5.5 5.5v13m6-11.3 5 4.8-5 4.8"/>',
-    tools:'<path d="M12 5v14M5 12h14"/>',
+    foldRail: '<path d="M5.5 5.5v13M16.7 7.2l-5 4.8 5 4.8"/>',
+    unfoldRail: '<path d="M5.5 5.5v13m6-11.3 5 4.8-5 4.8"/>',
+    tools: '<path d="M12 5v14M5 12h14"/>',
     chat: '<path d="M7.3 4.8h9.4a4.1 4.1 0 0 1 4.1 4.1v4.9a4.1 4.1 0 0 1-4.1 4.1H10l-4.3 2.7.6-3a4 4 0 0 1-3.1-3.9V8.9a4.1 4.1 0 0 1 4.1-4.1Z"/><path d="M8 10h8m-8 3h5"/>',
     file: '<path d="M3.4 9V7.1a2.4 2.4 0 0 1 2.4-2.4h3.8c.8 0 1.2.3 1.7.9l1.2 1.3h5.8a2.3 2.3 0 0 1 2.3 2.3v1"/><path d="M4 9.6h15.5c.9 0 1.5.7 1.4 1.5l-1 6.2a2.4 2.4 0 0 1-2.4 2H6.1a2.4 2.4 0 0 1-2.4-2.1l-.9-6.1A1.3 1.3 0 0 1 4 9.6Z"/>',
     doc: '<path d="M7 3.5h6.3l4.8 4.8v10a2.3 2.3 0 0 1-2.3 2.3H7a2.3 2.3 0 0 1-2.3-2.3V5.8A2.3 2.3 0 0 1 7 3.5Z"/><path d="M13 3.8v3.3a1.4 1.4 0 0 0 1.4 1.4h3.3M8.5 12.3h5.9m-5.9 3.1h4"/>',
@@ -76,7 +76,7 @@
   };
   let state = null,
     area = "chat",
-    navRevision=0,
+    navRevision = 0,
     cacheHist = "",
     cacheBox = "",
     cacheAccounts = "",
@@ -97,42 +97,100 @@
     sidebarCollapsed = false,
     sidebarPending = false;
 
-  const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
-  let lastRailOpen=null, railMotion=null, titleMotion=null, iconMotion=null;
-  function stopRailMotion(){
-    for(const a of [railMotion,titleMotion,iconMotion])a?.cancel();
-    railMotion=titleMotion=iconMotion=null;$("rail").classList.remove("rail-leaving");
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let lastRailOpen = null,
+    railMotion = null,
+    titleMotion = null,
+    iconMotion = null;
+  function stopRailMotion() {
+    for (const a of [railMotion, titleMotion, iconMotion]) a?.cancel();
+    railMotion = titleMotion = iconMotion = null;
+    $("rail").classList.remove("rail-leaving");
   }
-  reducedMotion.addEventListener("change",()=>{if(reducedMotion.matches)stopRailMotion();});
+  reducedMotion.addEventListener("change", () => {
+    if (reducedMotion.matches) stopRailMotion();
+  });
   function updateMenu() {
-    const button=$("menu"),focused=document.activeElement===button;
-    const open=narrow.matches?document.body.classList.contains("menu-open"):!sidebarCollapsed;
-    const changed=lastRailOpen!==null && lastRailOpen!==open;
-    const animate=changed && !reducedMotion.matches && Boolean(button.animate);
-    const title=$("titleGroup"),rail=$("rail");
-    const from=animate?title.getBoundingClientRect().left:0;
-    if(changed)stopRailMotion();
-    if(animate && !open)rail.classList.add("rail-leaving");
-    const slot=open?$("railToggleSlot"):$("headerToggleSlot");
-    const moved=button.parentElement!==slot, previous=button.dataset.glyph;
-    if(moved)slot.append(button);
-    document.body.classList.toggle("sidebar-collapsed",sidebarCollapsed);
-    $("rail").inert=!open;
-    $("rail").setAttribute("aria-hidden",String(!open));
-    const label=open?"收起菜单栏":"展开菜单栏";
-    button.title=label;button.setAttribute("aria-label",label);button.setAttribute("aria-expanded",String(open));
-    const glyph=open?"foldRail":"unfoldRail";
-    if(previous!==glyph){button.innerHTML=svg(glyph);button.dataset.glyph=glyph;}
-    if(moved && focused)button.focus({preventScroll:true});
-    $("shell").dataset.railOpen=String(open);lastRailOpen=open;
-    if(animate){
-      const timing={duration:open?165:135,easing:"cubic-bezier(.2,.72,.3,1)"};
-      const offset=Math.max(-18,Math.min(18,from-title.getBoundingClientRect().left));
-      titleMotion=title.animate([{transform:"translateX("+offset+"px)",opacity:.65},{transform:"none",opacity:1}],timing);
-      iconMotion=button.firstElementChild.animate([{opacity:.45,transform:"translateX("+(open?"3":"-3")+"px)"},{opacity:1,transform:"none"}],timing);
-      const anim=rail.animate(open?[{opacity:.15,transform:"translateX(-12px)"},{opacity:1,transform:"none"}]:
-        [{opacity:1,transform:"none"},{opacity:0,transform:"translateX(-12px)"}],timing);
-      railMotion=anim;anim.onfinish=()=>{if(railMotion===anim){rail.classList.remove("rail-leaving");railMotion=null;}};
+    const button = $("menu"),
+      focused = document.activeElement === button;
+    const open = narrow.matches
+      ? document.body.classList.contains("menu-open")
+      : !sidebarCollapsed;
+    const changed = lastRailOpen !== null && lastRailOpen !== open;
+    const animate =
+      changed && !reducedMotion.matches && Boolean(button.animate);
+    const title = $("titleGroup"),
+      rail = $("rail");
+    const from = animate ? title.getBoundingClientRect().left : 0;
+    const fromButton = animate ? button.getBoundingClientRect().left : 0;
+    if (changed) stopRailMotion();
+    if (animate && !open) rail.classList.add("rail-leaving");
+    const slot = open ? $("railToggleSlot") : $("headerToggleSlot");
+    const moved = button.parentElement !== slot,
+      previous = button.dataset.glyph;
+    if (moved) slot.append(button);
+    document.body.classList.toggle("sidebar-collapsed", sidebarCollapsed);
+    $("rail").inert = !open;
+    $("rail").setAttribute("aria-hidden", String(!open));
+    const label = open ? "收起菜单栏" : "展开菜单栏";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-expanded", String(open));
+    const glyph = open ? "foldRail" : "unfoldRail";
+    if (previous !== glyph) {
+      button.innerHTML = svg(glyph);
+      button.dataset.glyph = glyph;
+    }
+    if (moved && focused) button.focus({ preventScroll: true });
+    $("shell").dataset.railOpen = String(open);
+    lastRailOpen = open;
+    if (animate) {
+      const timing = {
+        duration: open ? 180 : 155,
+        easing: "cubic-bezier(.2,.72,.3,1)",
+      };
+      // 先完成最终的排版，再在合成层补偿前后坐标。标题跟随侧栏边缘，避免和品牌文字相叠。
+      const width = rail.getBoundingClientRect().width;
+      const offset = from - title.getBoundingClientRect().left;
+      const glyphOffset = narrow.matches
+        ? 0
+        : fromButton - button.getBoundingClientRect().left + (open ? width : 0);
+      titleMotion = title.animate(
+        [
+          { transform: "translateX(" + offset + "px)", opacity: 0.87 },
+          { transform: "none", opacity: 1 },
+        ],
+        timing,
+      );
+      iconMotion = button.animate(
+        [
+          {
+            opacity: 0.8,
+            transform: "translateX(" + glyphOffset + "px)",
+          },
+          { opacity: 1, transform: "none" },
+        ],
+        timing,
+      );
+      const anim = rail.animate(
+        open
+          ? [
+              { opacity: 0.6, transform: "translateX(-100%)" },
+              { opacity: 1, transform: "none" },
+            ]
+          : [
+              { opacity: 1, transform: "none" },
+              { opacity: 0.2, transform: "translateX(-100%)" },
+            ],
+        timing,
+      );
+      railMotion = anim;
+      anim.onfinish = () => {
+        if (railMotion === anim) {
+          rail.classList.remove("rail-leaving");
+          railMotion = null;
+        }
+      };
     }
   }
   function updateLayout(mode) {
@@ -233,34 +291,47 @@
     call("cancel_plan").catch(() => {});
   });
   clicks("approve", async () => {
-    const navigation=navRevision, origin=area;
+    const navigation = navRevision,
+      origin = area;
     const id = planToken;
     planToken = null;
     $("dialog").close();
     if (!id) return;
     const ans = await run("confirm", { token: id });
-    if (ans?.page && navigation===navRevision && origin==="chat") work.web(ans.page);
-    else if (typeof ans === "string" && navigation===navRevision) warn(ans);
-    if (origin==="settings" && area === "settings" && navigation===navRevision) await settingsRead();
-
+    if (ans?.page && navigation === navRevision && origin === "chat")
+      work.web(ans.page);
+    else if (typeof ans === "string" && navigation === navRevision) warn(ans);
+    if (
+      origin === "settings" &&
+      area === "settings" &&
+      navigation === navRevision
+    )
+      await settingsRead();
   });
   function chips() {
     const e = $("contextRow");
     e.replaceChildren();
     if (lastSource) {
-      const c = make("button", undefined, "chip");
-      c.append(
-        iconNode("doc"),
-        document.createTextNode(lastSource),
-        iconNode("close"),
-      );
-      c.title = "移除对话材料";
-      c.onclick = async () => {
-        await run("detach");
+      const c = make("span", undefined, "chip source-chip");
+      c.append(iconNode("doc"), make("span", lastSource, "source-name"));
+      const remove = make("button", undefined, "chip-remove");
+      remove.append(iconNode("close"));
+      remove.type = "button";
+      remove.title = "移除对话材料";
+      remove.setAttribute("aria-label", "移除对话材料 " + lastSource);
+      remove.onclick = async () => {
+        try {
+          await run("detach");
+        } catch (e) {
+          warn(e.message);
+        }
       };
+      c.append(remove);
       e.append(c);
-      if(state?.sourceFile && work.hasFile()) {
-        const edit=make("button","编辑正文","chip");edit.onclick=()=>work.editor();e.append(edit);
+      if (state?.sourceFile && work.hasFile()) {
+        const edit = make("button", "编辑正文", "chip chip-edit");
+        edit.onclick = () => work.editor();
+        e.append(edit);
       }
     }
     pics.forEach((p, i) => {
@@ -315,7 +386,7 @@
     }
   }
   function history(items) {
-    $("chat").classList.toggle("fresh-chat",items.length===0);
+    $("chat").classList.toggle("fresh-chat", items.length === 0);
     const signature = JSON.stringify(items);
     if (signature === cacheHist) return;
     cacheHist = signature;
@@ -331,15 +402,31 @@
     lastDraft = "";
     if (!items.length) {
       const box = make("div", undefined, "empty");
-      const mark=make("div",undefined,"welcome-mark");mark.append(iconNode("chat"));
-      box.append(mark,make("h1","有什么想一起处理的？"), make("p","从一句话开始。文件、网页和电脑操作都可以在这里继续。","welcome-intro"));
+      const mark = make("div", undefined, "welcome-mark");
+      mark.append(iconNode("chat"));
+      box.append(
+        mark,
+        make("h1", "有什么想一起处理的？"),
+        make(
+          "p",
+          "从一句话开始。文件、网页和电脑操作都可以在这里继续。",
+          "welcome-intro",
+        ),
+      );
       const samples = make("div", undefined, "samples");
-      for (const [label,glyph,fn] of [
-        ["查找文件","file",()=>work.seed("帮我找 ")],
-        ["读取网页","desktop",()=>work.request("read")],
-        ["查看待办","schedules",()=>work.seed("今天有什么待办")],
-      ]){const b=make("button");b.append(iconNode(glyph,"suggest-icon"),document.createTextNode(label));
-         b.onclick=()=>Promise.resolve(fn()).catch(e=>warn(e.message));samples.append(b);}
+      for (const [label, glyph, fn] of [
+        ["查找文件", "file", () => work.seed("帮我找 ")],
+        ["读取网页", "desktop", () => work.request("read")],
+        ["查看待办", "schedules", () => work.seed("今天有什么待办")],
+      ]) {
+        const b = make("button");
+        b.append(
+          iconNode(glyph, "suggest-icon"),
+          document.createTextNode(label),
+        );
+        b.onclick = () => Promise.resolve(fn()).catch((e) => warn(e.message));
+        samples.append(b);
+      }
       box.append(samples);
       root.append(box);
       return;
@@ -370,9 +457,15 @@
             col.querySelector(".fold-body pre"),
           m.text,
         );
-      if(m.kind==="answer" && m.run?.references?.length){
-        const refs=make("div",undefined,"run-meta"); refs.append(document.createTextNode("历史依据 "));
-        for(const r of m.run.references){const b=make("button","原文 #"+r.id,"source-link");b.onclick=()=>personal.original(r.id).catch(e=>warn(e.message));refs.append(b);}
+      if (m.kind === "answer" && m.run?.references?.length) {
+        const refs = make("div", undefined, "run-meta");
+        refs.append(document.createTextNode("历史依据 "));
+        for (const r of m.run.references) {
+          const b = make("button", "原文 #" + r.id, "source-link");
+          b.onclick = () =>
+            personal.original(r.id).catch((e) => warn(e.message));
+          refs.append(b);
+        }
         col.append(refs);
       }
       if (m.kind === "answer") {
@@ -401,6 +494,7 @@
         col.append(bar);
       }
       line.append(col);
+      work.mountFile(m.id, col);
       root.append(line);
     });
     if (live && sending) root.append(live);
@@ -410,12 +504,44 @@
     savedPreset = null,
     savedSystemPrompt = null,
     storedWX = null;
-  const putPrompt=(value)=>{panel("chat");$("prompt").value=value;$("prompt").focus();$("prompt").setSelectionRange(value.length,value.length);};
-  const work=window.cgentWork({$,make,iconNode,run,call,warn,panel,putPrompt,onFile:chips,attachShot:async preview=>{
-    pics.push(await call("image",{name:"窗口截图.jpg",data:preview.split(",")[1]}));chips();}});
-  $("workMenu").innerHTML=svg("tools"); $("closeWork").innerHTML=svg("close");
-  clicks("workMenu",()=>work.menu(state||{}));
-  const personal=window.cgentPreferences({$,make,run,call,clicks,warn,showOriginal:r=>work.original(r)});
+  const putPrompt = (value) => {
+    panel("chat");
+    $("prompt").value = value;
+    $("prompt").focus();
+    $("prompt").setSelectionRange(value.length, value.length);
+  };
+  const work = window.cgentWork({
+    $,
+    make,
+    iconNode,
+    run,
+    call,
+    warn,
+    panel,
+    putPrompt,
+    onFile: chips,
+    attachShot: async (preview) => {
+      pics.push(
+        await call("image", {
+          name: "窗口截图.jpg",
+          data: preview.split(",")[1],
+        }),
+      );
+      chips();
+    },
+  });
+  $("workMenu").innerHTML = svg("tools");
+  $("closeWork").innerHTML = svg("close");
+  clicks("workMenu", () => work.menu(state || {}));
+  const personal = window.cgentPreferences({
+    $,
+    make,
+    run,
+    call,
+    clicks,
+    warn,
+    showOriginal: (r) => work.original(r),
+  });
   const board = window.cgentMail({
     $,
     make,
@@ -424,8 +550,14 @@
     clicks,
     warn,
     panel,
-    openFile: (v) => {panel("chat");work.file(v,true);},
-    openPage: (v) => {panel("chat");work.web(v);},
+    openFile: (v) => {
+      panel("chat");
+      work.file(v, true);
+    },
+    openPage: (v) => {
+      panel("chat");
+      work.web(v);
+    },
   });
   activity.decorate(document.querySelectorAll(".toolpane details"));
   function inbox(items) {
@@ -551,11 +683,18 @@
     }
     personal.update(s);
     $("logs").textContent = s.logs.join("\n");
-    const key = JSON.stringify([s.accounts,s.accountIndex,s.qqPinned]);
-    if(key!==cacheAccounts){cacheAccounts=key;const sel=$("qqAccount");
-      sel.replaceChildren(new Option("自动识别已登录账号","auto"));
-      s.accounts.forEach((a,i)=>sel.add(new Option("固定使用 "+a.account+" · "+a.port,String(i))));
-      sel.value=s.qqPinned?String(s.accountIndex):"auto";}
+    const key = JSON.stringify([s.accounts, s.accountIndex, s.qqPinned]);
+    if (key !== cacheAccounts) {
+      cacheAccounts = key;
+      const sel = $("qqAccount");
+      sel.replaceChildren(new Option("自动识别已登录账号", "auto"));
+      s.accounts.forEach((a, i) =>
+        sel.add(
+          new Option("固定使用 " + a.account + " · " + a.port, String(i)),
+        ),
+      );
+      sel.value = s.qqPinned ? String(s.accountIndex) : "auto";
+    }
     if (lastSource !== s.source) {
       lastSource = s.source;
       chips();
@@ -588,7 +727,7 @@
   }
   async function send() {
     if (sending || onlineBusy) return;
-    $("toast").hidden=true;
+    $("toast").hidden = true;
     const text =
       $("prompt").value.trim() || (pics.length ? "请描述这些图片。" : "");
     if (!text) return;
@@ -604,7 +743,7 @@
     try {
       const value = await run("turn", { text });
       await work.handle(value);
-      if(value?.openedFile)chips();
+      if (value?.openedFile) chips();
       if (value?.imagesConsumed) {
         pics = [];
         chips();
@@ -727,7 +866,8 @@
   async function power() {
     if (state?.started) {
       await run("stop");
-      pics = [];work.reset();
+      pics = [];
+      work.reset();
       chips();
     } else {
       await run("start");
@@ -739,7 +879,8 @@
   clicks("attachFile", async () => {
     const v = await run("pick_file");
     if (v) {
-      work.file(v);chips();
+      work.file(v);
+      chips();
     }
   });
   async function addImages(files) {
@@ -797,12 +938,15 @@
       }
     }
   });
-  clicks("useQQ",async()=>{
-    const v=$("qqAccount").value;
-    const result=await run("switch_account",v==="auto"?{automatic:true}:{index:Number(v)});
-    warn(result||"已指定账号，正在验证登录状态。");
+  clicks("useQQ", async () => {
+    const v = $("qqAccount").value;
+    const result = await run(
+      "switch_account",
+      v === "auto" ? { automatic: true } : { index: Number(v) },
+    );
+    warn(result || "已指定账号，正在验证登录状态。");
   });
-  clicks("qqRetry",async()=>warn(await run("qq_retry")));
+  clicks("qqRetry", async () => warn(await run("qq_retry")));
   $("qqIndicator").append(iconNode("caret", "fold-caret"));
   clicks("qqIndicator", () => {
     panel("messages");

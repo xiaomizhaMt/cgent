@@ -270,13 +270,27 @@ class FileFinder:
         return bound
 
     @staticmethod
-    def explicit_file(raw):
+    def _explicit_local(raw):
         if not isinstance(raw, str) or not raw or raw.startswith(("\\\\", "//")) or "\0" in raw:
             raise ValueError("请输入本机文件的完整路径。")
         p = Path(raw).expanduser()
         if not _local(p) or ":" in str(p)[len(p.anchor) :]:
             raise ValueError("请输入本机文件的完整路径。")
         p = p.resolve(strict=True)
-        if not _local(p) or not p.is_file():
+        if not _local(p):
+            raise ValueError("目标须位于本机磁盘。")
+        return p
+
+    @classmethod
+    def explicit_folder(cls, raw):
+        p = cls._explicit_local(raw)
+        if not p.is_dir():
+            raise ValueError("所给位置不是本机目录。")
+        return p
+
+    @classmethod
+    def explicit_file(cls, raw):
+        p = cls._explicit_local(raw)
+        if not p.is_file():
             raise ValueError("所给位置不是本地文件。")
         return p
