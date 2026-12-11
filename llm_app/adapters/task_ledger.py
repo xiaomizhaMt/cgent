@@ -1,6 +1,6 @@
 """事项与来源、变更、资料以及跟进状态均在同一个 SQLite 事务中维护。"""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import unicodedata
 from difflib import SequenceMatcher
@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from ..agenda import appointment, deadline_value, valid_interval
 from ..mail_materials import file_candidates
-from .task_groups import GROUP_VERSION, MEMBERS, install as install_groups, snapshot as group_snapshot, apply_groups
+from .task_groups import GROUP_VERSION, MEMBERS, install as install_groups, snapshot as group_snapshot, apply_groups, source_info
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS task_events(id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE,
@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS deadline_proposals(id INTEGER PRIMARY KEY AUTOINCREME
  mail_id INTEGER NOT NULL REFERENCES mail ON DELETE CASCADE, proposed TEXT NOT NULL, basis TEXT NOT NULL, quote TEXT NOT NULL,
  status TEXT NOT NULL DEFAULT 'pending', UNIQUE(task_id,mail_id,proposed));
 CREATE UNIQUE INDEX IF NOT EXISTS pending_deadline ON deadline_proposals(task_id) WHERE status='pending';
+CREATE TABLE IF NOT EXISTS task_time_changes(id INTEGER PRIMARY KEY,task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE,
+ mail_id INTEGER NOT NULL REFERENCES mail ON DELETE CASCADE,prior_source INTEGER NOT NULL REFERENCES mail ON DELETE CASCADE,
+ prior_quote TEXT NOT NULL,new_quote TEXT NOT NULL,previous_time TEXT NOT NULL,announced_time TEXT NOT NULL,kind TEXT NOT NULL,
+ UNIQUE(task_id,mail_id,prior_source,prior_quote));
 CREATE TABLE IF NOT EXISTS sync_state(channel TEXT,account TEXT,kind TEXT,target TEXT,name TEXT,
  baseline REAL NOT NULL, anchor TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', checked REAL NOT NULL DEFAULT 0,
  PRIMARY KEY(channel,account,kind,target));
@@ -56,6 +60,7 @@ def upgrade(db):
             "due": "TEXT NOT NULL DEFAULT ''",
         },
         "todos": {
+            "scheduled_for": "TEXT NOT NULL DEFAULT ''",
             "merged_into": "INTEGER REFERENCES todos(id)",
             "group_title": "TEXT NOT NULL DEFAULT ''",
             "deadline_at": "TEXT NOT NULL DEFAULT ''",
@@ -134,7 +139,8 @@ class TaskLedger:
         where, params = self.scope(scopes)
         with self.db() as db:
             keys = db.execute(f"""SELECT m.channel,m.account,m.kind,m.target FROM todos t JOIN mail m ON m.id=t.mail_id
-                WHERE {where} AND t.status='open' GROUP BY m.channel,m.account,m.kind,m.target HAVING count(*)>1
+                WHERE {where} AND t.merged_into IS NULL GROUP BY m.channel,m.account,m.kind,m.target
+                HAVING count(*)>1 AND sum(t.status='open')>0
                 AND NOT EXISTS (SELECT 1 FROM task_group_checks g WHERE (g.channel,g.account,g.kind,g.target)=
                 (m.channel,m.account,m.kind,m.target) AND g.digest LIKE ?)""",(*params,GROUP_VERSION+"%")).fetchall()
             batches = []
@@ -146,7 +152,62 @@ class TaskLedger:
     def group_if_current(self, key, digest, groups):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            return apply_groups(db,key,digest,groups)
+            return apply_groups(db,key,digest,groups,self.apply_notice_change)
+
+    def apply_notice_change(self, db, tid, change):
+        task = db.execute("SELECT t.*,m.channel,m.account,m.kind,m.target FROM todos t JOIN mail m ON m.id=t.mail_id WHERE t.id=? AND t.status='open'",(tid,)).fetchone()
+        if not task:
+            raise ValueError("被修改的待办已变化。")
+        key = tuple(task[k] for k in ("channel","account","kind","target"))
+        def original(mid):
+            return db.execute("SELECT * FROM mail WHERE id=? AND (channel,account,kind,target)=(?,?,?,?)",(mid,*key)).fetchone()
+        old, new = original(change["prior_source"]), original(change["source"])
+        if not old or not new or (new["stamp"],new["id"])<(old["stamp"],old["id"]) or not db.execute(
+                "SELECT 1 FROM grouped_task_events WHERE task_id=? AND mail_id=?",(tid,old["id"])).fetchone():
+            raise ValueError("被改通知与当前待办不匹配。")
+        if change["time_quote"] not in new["text"] or change["prior_quote"] not in old["text"]:
+            raise ValueError("新旧通知的引文已变化。")
+        at = deadline_value(change["at"])
+        newest = db.execute(f"""SELECT m.stamp,m.id FROM task_time_changes c JOIN mail m ON m.id=c.mail_id
+               WHERE c.task_id IN ({MEMBERS}) ORDER BY m.stamp DESC,m.id DESC LIMIT 1""",dict(tid=tid)).fetchone()
+        added = db.execute("""INSERT OR IGNORE INTO task_time_changes(task_id,mail_id,prior_source,prior_quote,new_quote,previous_time,announced_time,kind)
+                VALUES(?,?,?,?,?,?,?,?)""",(tid,new["id"],old["id"],change["prior_quote"],change["time_quote"],
+                task["scheduled_for"] or task["starts"] or task["due"],at,change["kind"])).rowcount
+        if not added or newest and (new["stamp"],new["id"])<tuple(newest):
+            return
+        db.execute("INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote,due) VALUES(?,?,'通知改期',?,?)",
+                   (tid,new["id"],change["time_quote"],at))
+        if change["kind"]=="deadline":
+            self.propose_deadline(db,tid,new["id"],at,"发布人后续通知变更截止时间",change["time_quote"])
+        else:
+            db.execute("UPDATE todos SET scheduled_for=?,group_title=?,due=? WHERE id=?",
+                       (at,change["title"],change["time_quote"],tid))
+            if not task["follow_locked"]:
+                start=end=""
+                if "T" in at:
+                    start=at
+                    duration=(datetime.fromisoformat(task["ends"])-datetime.fromisoformat(task["starts"])
+                              if task["starts"] and task["ends"] else timedelta(hours=1))
+                    end=(datetime.fromisoformat(start)+duration).isoformat(timespec="minutes")
+                db.execute("UPDATE todos SET starts=?,ends=?,remind='' WHERE id=?",(start,end,tid))
+            db.execute(f"""UPDATE deadline_proposals SET status='superseded' WHERE task_id IN ({MEMBERS})
+                        AND status='pending' AND mail_id IN (:old,:new)""",dict(tid=tid,old=old["id"],new=new["id"]))
+        # 若原文同时发布了其他独立安排，模型逐项指出原话。保留每一项及其原来的日期。
+        for retained in change["retained"]:
+            if retained["quote"] not in old["text"]:
+                raise ValueError("其他安排无法在被改原文中核对。")
+            if db.execute("SELECT 1 FROM todos WHERE mail_id=? AND quote=? AND id!=?",(old["id"],retained["quote"],tid)).fetchone():
+                continue
+            rest=next_task_id(db)
+            db.execute("""INSERT INTO todos(id,mail_id,title,quote,due,ownership,scheduled_for)
+                       VALUES(?,?,?,?,?,?,?)""",(rest,old["id"],retained["title"],retained["quote"],
+                       retained["time_quote"],task["ownership"],retained["at"]))
+            db.execute("INSERT INTO task_events(task_id,mail_id,action,quote,due) VALUES(?,?,'原通知保留安排',?,?)",
+                       (rest,old["id"],retained["quote"],retained["at"]))
+            if "T" in retained["at"]:
+                end=(datetime.fromisoformat(retained["at"])+timedelta(hours=1)).isoformat(timespec="minutes")
+                db.execute("UPDATE todos SET starts=?,ends=? WHERE id=?",(retained["at"],end,rest))
+        return True
 
     @staticmethod
     def propose_deadline(db, tid, mid, proposed, basis, quote):
@@ -284,6 +345,9 @@ class TaskLedger:
                 f"SELECT DISTINCT mail_id,name,kind FROM task_files WHERE task_id IN ({MEMBERS}) ORDER BY mail_id,name", dict(tid=tid))]
             pending = db.execute(f"SELECT * FROM deadline_proposals WHERE task_id IN ({MEMBERS}) AND status='pending'", dict(tid=tid)).fetchone()
             row["deadline_proposal"] = dict(pending) if pending else None
+            row["time_changes"] = [dict(r) for r in db.execute(f"""SELECT c.*,
+                m.stamp,m.author,m.sender FROM task_time_changes c JOIN mail m ON m.id=c.mail_id
+                WHERE c.task_id IN ({MEMBERS}) ORDER BY m.stamp,c.id""",dict(tid=tid))]
             row["suggested"] = self._related_work(db,row,{e["id"] for e in row["events"]})
             return row
 
@@ -418,7 +482,8 @@ class TaskLedger:
             tasks = [
                 dict(x)
                 for x in db.execute(
-                    """SELECT t.id,coalesce(nullif(t.group_title,''),t.title) AS title,t.quote,t.follow,t.due,t.follow_locked FROM todos t JOIN mail m ON m.id=t.mail_id WHERE
+                    """SELECT t.id,coalesce(nullif(t.group_title,''),t.title) AS title,t.mail_id,t.quote,t.follow,t.due,t.follow_locked,t.scheduled_for,
+                    m.text,m.stamp,m.sent_stamp,m.sender,m.author,m.remote_id,m.channel FROM todos t JOIN mail m ON m.id=t.mail_id WHERE
                (m.channel,m.account,m.kind,m.target)=(?,?,?,?) AND t.status='open' AND m.stamp<=? ORDER BY t.id DESC LIMIT 24""",
                     (*key, r["stamp"]),
                 )
@@ -426,11 +491,25 @@ class TaskLedger:
             messages = [
                 dict(x)
                 for x in db.execute(
-                    """SELECT id,direction,substr(text,1,500) AS text,file_names FROM mail WHERE
+                    """SELECT id,direction,substr(text,1,500) AS text,file_names,author,sender,remote_id,stamp,sent_stamp FROM mail WHERE
                 (channel,account,kind,target)=(?,?,?,?) AND processed<>2 AND (stamp<? OR stamp=? AND id<?) ORDER BY stamp DESC,id DESC LIMIT 6""",
                     (*key, r["stamp"], r["stamp"], r["id"]),
                 )
             ][::-1]
+            for task in tasks:
+                task["sources"] = [source_info(task,task["mail_id"],task["quote"])]
+                for k in ("text","sent_stamp","sender","author","remote_id","channel","stamp"):
+                    task.pop(k)
+            if tasks:
+                linked = {t["id"]:t["sources"] for t in tasks}
+                marks=",".join("?" for _ in linked)
+                for e in db.execute(f"""SELECT e.task_id,e.mail_id,e.quote,m.text,m.channel,m.remote_id,m.author,m.sender,m.stamp,m.sent_stamp
+                        FROM grouped_task_events e JOIN mail m ON m.id=e.mail_id WHERE e.task_id IN ({marks})
+                        AND (m.channel,m.account,m.kind,m.target)=(?,?,?,?) AND m.stamp<=? AND e.action!='关联资料'
+                        ORDER BY m.stamp DESC,m.id DESC,e.id DESC""",(*linked,*key,r["stamp"])):
+                    sources=linked[e["task_id"]]
+                    if len(sources)<3 and not any(s["id"]==e["mail_id"] for s in sources):
+                        sources.append(source_info(e,e["mail_id"],e["quote"]))
         return {"tasks": tasks, "messages": messages,
                 "file_sources": self.conversation_files(r, before=(r["stamp"], r["id"]))}
 

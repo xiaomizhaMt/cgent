@@ -72,14 +72,15 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
             str(b): dict(same_as=a, title="提交纸质作业", quote="首页请写学号", anchor_quote="提交纸质作业"),
             str(other): None,
         }
-        self.c.session.service.generate.return_value = ModelReply(
-            json.dumps({"assignments": assigned}, ensure_ascii=False), "", 0
-        )
+        def decide(messages, options):
+            result=assigned if options.purpose=="inbox_group" else {str(b):assigned[str(b)]}
+            return ModelReply(json.dumps({"assignments":result},ensure_ascii=False),"",0)
+        self.c.session.service.generate.side_effect=decide
         report = await self.mail.review()
-        self.assertEqual(self.c.session.service.generate.await_args.args[1].purpose, "inbox_group")
+        self.assertEqual(self.c.session.service.generate.await_args.args[1].purpose, "inbox_group_verify")
         self.assertEqual(len(report["tasks"]), 2)
         await self.mail.review()
-        self.assertEqual(self.c.session.service.generate.await_count, 1)
+        self.assertEqual(self.c.session.service.generate.await_count, 2)
         store = MailStore(self.root / "private")
         row = store.details(self.scopes, b)
         self.assertEqual((row["id"], row["title"], row["remind"]), (a, "提交纸质作业", "2026-12-18T09:00"))
@@ -116,9 +117,9 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         with self.assertRaises(ModelError):
             await group_tasks(model, items)
         with self.assertRaises(ValueError):
-            self.db.group_if_current(key, digest, [("非法合并", [a, 99])])
+            self.db.group_if_current(key, digest, [dict(title="非法合并",members=[a,99])])
         self.db.edit_task(self.scopes, b, follow="", starts="", ends="", remind="2026-12-20T09:00")
-        self.assertIsNone(self.db.group_if_current(key, digest, [("报告", [a, b])]))
+        self.assertIsNone(self.db.group_if_current(key, digest, [dict(title="报告",members=[a,b])]))
         for tid, mid, date, quote in [(a, s1, "2026-12-18", "提交报告"), (b, s2, "2026-12-20", "注明姓名")]:
             with self.db.db() as db:
                 self.db.propose_deadline(db, tid, mid, date, "已核对", quote)
@@ -126,7 +127,7 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
                 self.scopes, tid, self.db.details(self.scopes, tid)["deadline_proposal"]["id"], "accept"
             )
         ((key, items, digest),) = self.db.ungrouped_batches(self.scopes)
-        self.assertEqual(self.db.group_if_current(key, digest, [("报告", [a, b])]), 0)
+        self.assertEqual(self.db.group_if_current(key, digest, [dict(title="报告",members=[a,b])]), 0)
         self.assertEqual(len(self.db.tasks(self.scopes)), 2)
 
     async def test_same_batch_and_later_supplements_retain_all_sources(self):
@@ -245,3 +246,82 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         self.assertEqual(trace.view()["contextUsage"], dict(window=32768, input=4123, output=143))
         trace.event("model", {"name": "另一模型"})
         self.assertNotIn("contextUsage", trace.view())
+
+    async def test_model_moves_existing_schedule_and_preserves_other_action_and_all_sources(self):
+        # 旧通知后入库，主事项仍按模型选中的原通知定位，不能按较小的自增编号选择。
+        new_body="今天的集中交流改到下周一上午9点。"
+        later,duplicate=self.task(9,new_body)
+        old_body="本周五上午9点集中交流。下周五交项目报告。"
+        old,base=self.task(1,old_body)
+        (key,items,digest),=self.db.ungrouped_batches(self.scopes)
+        self.assertEqual(items[0]["id"],base)
+        engine=AsyncMock()
+        change=dict(kind="appointment",at="2026-12-14T09:00",time_quote="下周一上午9点",
+                    prior_source=old,prior_quote="本周五上午9点集中交流",retained=[
+                        dict(title="交项目报告",quote="下周五交项目报告",at="2026-12-18",time_quote="下周五")])
+        def route(messages,options):
+            data=json.loads(messages[-1]["content"])
+            if options.purpose=="inbox_group":
+                self.assertEqual(data[0]["chat"]["target"],"42000")
+                self.assertEqual(data[0]["sources"][0]["sender"],"44000")
+                self.assertTrue(data[0]["sources"][0]["time"] and data[0]["sources"][0]["weekday"])
+                decision={str(base):None,str(duplicate):"reschedule"}
+            else:
+                decision={str(duplicate):dict(same_as=base,title="集中交流",quote="改到下周一上午9点",
+                          anchor_quote="本周五上午9点集中交流",change=change)}
+            return ModelReply(json.dumps({"assignments":decision},ensure_ascii=False),"",0)
+        engine.generate.side_effect=route
+        groups=await group_tasks(engine,items)
+        self.assertEqual(self.db.group_if_current(key,digest,groups),1)
+        actual=self.db.details(self.scopes,duplicate)
+        self.assertEqual((actual["id"],actual["scheduled_for"],actual["starts"],actual["ends"]),
+                         (base,"2026-12-14T09:00","2026-12-14T09:00","2026-12-14T10:00"))
+        self.assertEqual(actual["time_changes"][0]["prior_source"],old)
+        self.assertEqual(actual["time_changes"][0]["mail_id"],later)
+        kept=next(x for x in self.db.tasks(self.scopes) if x["id"]!=base)
+        self.assertEqual((kept["quote"],kept["scheduled_for"]),("下周五交项目报告","2026-12-18"))
+        self.assertEqual(kept["starts"],"")
+        self.assertFalse(self.db.ungrouped_batches(self.scopes))
+
+    async def test_new_message_applies_date_only_change_and_human_confirms_deadline(self):
+        first,tid=self.task(1,"本周五检查项目")
+        mid=self.source(2,"改在下周一检查")
+        row=self.db.source(self.scopes,mid)
+        model=AsyncMock()
+        change=dict(kind="appointment",at="2026-12-14T09:00",time_quote="下周一",prior_source=first,
+                    prior_quote="本周五检查项目",retained=[])
+        action={"source":mid,"for":tid,"state":"revised","title":"检查项目","quote":"改在下周一检查","change":change}
+        model.generate.return_value=ModelReply(json.dumps({"seen":[mid],"actions":[action]},ensure_ascii=False),"",0)
+        self.db.commit_review([row],await review_batch(model,[row],self.db.follow_context(row)))
+        current=self.db.details(self.scopes,tid)
+        self.assertEqual((current["scheduled_for"],current["starts"]),("2026-12-14",""))
+        self.assertEqual(len(self.db.tasks(self.scopes)),1)
+        next_mid=self.source(3,"下周三截止")
+        row=self.db.source(self.scopes,next_mid)
+        change.update(kind="deadline",at="2026-12-16",time_quote="下周三截止")
+        action.update(source=next_mid,quote="下周三截止")
+        model.generate.return_value=ModelReply(json.dumps({"seen":[next_mid],"actions":[action]},ensure_ascii=False),"",0)
+        self.db.commit_review([row],await review_batch(model,[row],self.db.follow_context(row)))
+        current=self.db.details(self.scopes,tid)
+        self.assertEqual(current["scheduled_for"],"2026-12-14")
+        self.assertEqual(current["deadline_at"],"")
+        self.assertEqual(current["deadline_proposal"]["proposed"],"2026-12-16")
+
+    async def test_archived_correction_changes_open_task_without_reopening_notice(self):
+        old,base=self.task(1,"周五来现场检查作品")
+        new,archived=self.task(2,"今天免检，下周一检查")
+        self.db.complete(self.scopes,archived)
+        (key,items,digest),=self.db.ungrouped_batches(self.scopes)
+        self.assertEqual([r["status"] for r in items],["open","done"])
+        change=dict(kind="appointment",at="2026-12-14",time_quote="下周一检查",prior_source=old,
+                    prior_quote="周五来现场检查作品",retained=[])
+        model=AsyncMock()
+        decisions=[{str(base):None,str(archived):None},
+                   {str(archived):dict(same_as=base,title="现场检查作品",quote="下周一检查",
+                                       anchor_quote="周五来现场检查作品",change=change)}]
+        model.generate.side_effect=[ModelReply(json.dumps({"assignments":d},ensure_ascii=False),"",0) for d in decisions]
+        self.assertEqual(self.db.group_if_current(key,digest,await group_tasks(model,items)),1)
+        self.assertEqual(self.db.details(self.scopes,base)["scheduled_for"],"2026-12-14")
+        self.assertEqual(self.db.details(self.scopes,archived)["status"],"done")
+        self.assertEqual(self.db.details(self.scopes,base)["time_changes"][0]["mail_id"],new)
+        self.assertFalse(self.db.ungrouped_batches(self.scopes))

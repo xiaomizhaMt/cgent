@@ -319,7 +319,9 @@ class MailStore(TaskLedger):
                         tid = db.execute("SELECT coalesce(merged_into,id) FROM todos WHERE mail_id=? AND title=? AND quote=?",
                                          (rid, p["title"], p["quote"])).fetchone()[0]
                         p["for"] = tid
-                    if mode == "supplement":
+                    if p.get("change"):
+                        self.apply_notice_change(db,tid,p["change"])
+                    elif mode == "supplement":
                         db.execute("INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote) VALUES(?,?,'补充要求',?)",
                                    (tid,rid,p["quote"]))
                         db.execute("UPDATE todos SET group_title=? WHERE id=?", (p["title"],tid))
@@ -338,7 +340,7 @@ class MailStore(TaskLedger):
                     for file in p["files"]:
                         if self.attach_source_file(db, tid, file):
                             notes.append("关联" + file["kind"] + " · " + file["name"])
-                    if p["deadline"] and mode not in {"done", "cancelled", "link"} and self.propose_deadline(
+                    if p["deadline"] and not p.get("change") and mode not in {"done", "cancelled", "link"} and self.propose_deadline(
                             db, tid, rid, p["deadline"], p["basis"], p["quote"]):
                         notes.append("截止待确认 · " + p["deadline"])
                 db.execute("UPDATE mail SET processed=1,retry_after=0 WHERE id=?", (rid,))

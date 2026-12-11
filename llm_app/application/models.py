@@ -10,7 +10,7 @@ from .conversation_memory import MAX_SUMMARY_TOKENS, SUMMARY_PROMPT
 from .mail_assistant import TODO_PROMPT
 from .followup import FOLLOWUP_PROMPT
 from .inbox_review import REVIEW_PROMPT, review_schema
-from .task_grouping import GROUP_PROMPT, group_schema
+from .task_grouping import GROUP_PROMPT, VERIFY_PROMPT, group_schema
 from .chat_sources import FACT_PROMPT, TARGET_PROMPT, TOOL_PROMPT
 from ..activity import emit, metrics_only, step
 from .schedules import PLAN_PROMPT
@@ -86,8 +86,8 @@ class ModelService:
             elif options.purpose in ("inbox_tasks","inbox_followup"):
                 system_prompt=TODO_PROMPT if options.purpose=="inbox_tasks" else FOLLOWUP_PROMPT
                 inference_options=replace(inference_options,thinking=False,temperature=0.,max_tokens=min(options.max_tokens or 650,800))
-            elif options.purpose in ("inbox_review","inbox_group"):
-                system_prompt = GROUP_PROMPT if options.purpose=="inbox_group" else REVIEW_PROMPT
+            elif options.purpose in ("inbox_review","inbox_group","inbox_group_verify"):
+                system_prompt = {"inbox_group": GROUP_PROMPT, "inbox_group_verify": VERIFY_PROMPT, "inbox_review": REVIEW_PROMPT}[options.purpose]
                 inference_options = replace(inference_options, thinking=False, temperature=0.0,
                                             max_tokens=min(options.max_tokens or 1600, 1800))
             elif options.purpose in ("inbox_answer", "inbox_target", "chat_tool"):
@@ -132,12 +132,12 @@ class ModelService:
                       "inbox_tasks":"提取待办","inbox_followup":"判断跟进","schedule_plan":"规划定时任务",
                       "outbound_draft":"本地拟写消息","inbox_answer":"核对会话原文","inbox_target":"识别目标会话","chat_tool":"选择聊天工具"}
             emit("model", name=backend.info.model)
-            if options.purpose in ("inbox_review","inbox_group"):
+            if options.purpose in ("inbox_review","inbox_group","inbox_group_verify"):
                 # 批次的输入与校验结果由收件工作台记录，无需为同一次推理再加一个空折叠项。
                 with metrics_only():
                     if getattr(backend, "supports_json_schema", False) is True:
                         payload = json.loads(cleaned[-1]["content"])
-                        schema = group_schema(payload) if options.purpose=="inbox_group" else review_schema(payload)
+                        schema = review_schema(payload) if options.purpose=="inbox_review" else group_schema(payload)
                         return await backend.generate(cleaned, inference_options, json_schema=schema)
                     return await backend.generate(cleaned, inference_options)
             if internal:

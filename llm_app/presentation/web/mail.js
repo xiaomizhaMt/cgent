@@ -186,6 +186,13 @@ window.cgentMail = function ({
         t.channel + " · " + (t.name || t.target) + " · 事项 #" + t.id,
       );
     root.append(headline);
+    if (t.scheduled_for) root.append(make("strong","通知安排 · " + t.scheduled_for.replace("T"," ")));
+    for (const change of t.time_changes || []) {
+      const label = change.kind === "deadline" ? "截止建议" : "安排变更";
+      root.append(note(label + " · " + (change.author || change.sender || t.channel) + " · " + stamp(change.stamp)),
+        make("blockquote", "原通知：“" + change.prior_quote + "”\n后续通知：“" + change.new_quote +
+          "”\n" + change.announced_time.replace("T"," ")));
+    }
     deadline(root, t);
     root.append(make("h4", "来源与变更记录"));
     if (t.follow_origin)
@@ -378,8 +385,9 @@ window.cgentMail = function ({
             t.channel,
             t.name || t.target,
             t.source_count > 1 ? t.source_count + " 条原文" : "",
+            t.scheduled_for ? "安排 " + t.scheduled_for.replace("T"," ") : "",
             t.follow || (t.ownership === "mine" ? "我的待办" : "待核对"),
-            t.deadline_at ? "截止 " + t.deadline_at.replace("T", " ") : t.due ? "原文时间 " + t.due : "",
+            t.deadline_at ? "截止 " + t.deadline_at.replace("T", " ") : t.due && !t.scheduled_for ? "原文时间 " + t.due : "",
             t.suggested_deadline ? "截止待确认 " + t.suggested_deadline.replace("T", " ") : "",
             t.remind ? "提醒 " + t.remind.replace("T", " ") : "",
             t.follow_note?.includes("待核对") ? "跟进待核对" : "",

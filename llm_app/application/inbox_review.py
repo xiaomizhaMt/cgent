@@ -5,10 +5,11 @@ import json
 import re
 
 from ..agenda import deadline_value
-from ..mail_materials import file_candidates
+from ..mail_materials import file_candidates, source_fields
 from ..contracts import GenerationOptions, ModelError
 from .followup import _when
 from .mail_assistant import chunks
+from .notice_change import notice_schema, verified_change
 
 
 BATCH_SIZE = 8
@@ -49,6 +50,8 @@ incoming 是对方发给我：对方请我交报告是 mine，对方承诺发报
 不同日期、对象或可独立完成的交付物要分别保留。例如同一课程的作业提交和实验检查可以是不同事项。只有明确改期或引用同一安排时才能把两个时段关联。
 state 可选 mine、theirs、review（有实际待办但归属不清）、supplement（补充同一事项）、done、revised、cancelled、link（仅关联文件）。
 已有事项用可选字段 "for":事项编号；若指向本批前一条创建的事项，用 "previous":较早消息id。存在多个可能对象时用 review 和 candidates 编号列表。不要把确认收到当成完成。
+结合会话、发布人、发布时间和引用的 remote_id 判断后续通知是否更正已有安排。已能对应的时间变动用 revised，写回原事项，勿另建待办。
+改期时提供 change={"kind":"appointment或deadline","at":"YYYY-MM-DD 或 YYYY-MM-DDTHH:MM","time_quote":"本条改期的时间原话","prior_source":被改原文id,"prior_quote":"被改的行动原话","retained":[{"title":"同一旧通知里的其他有效行动","quote":"其连续原话","at":"其原定时间或空串","time_quote":"其中的原定时间措辞或空串"}]}。发布时间用于解析相对日期，未给钟点保留到日。不要把一次局部变更扩展到同一通知里的其他事项。
 日期根据消息时间判断，微信只有读取时间。需要截止的待办请提出合理建议，即使是推测也必须由本人确认。可选字段
 "deadline":"YYYY-MM-DD 或 YYYY-MM-DDTHH:MM","basis":"依据或推测理由"。保留仅到日的精度，不随意补时分。原文没有足够依据时留空。
 真实会议、课程等日程可用 "appointment":原文时间措辞。个人复查用独立的 "remind_at":"YYYY-MM-DDTHH:MM"，勿用尚待确认的截止时间冒充已确定提醒。
@@ -73,6 +76,8 @@ def review_schema(payload):
     if len(ids) > 1:
         fields["previous"] = {"enum": ids[:-1]}
     fields.update(deadline=text, basis=text, appointment=text, remind_at=text)
+    if options or len(ids)>1:
+        fields["change"] = notice_schema([*ids, *(s["id"] for t in payload["tasks"] for s in t.get("sources",[]))])
     if payload["files"]:
         fields["files"] = {"type": "array", "items": {"enum": list(payload["files"])}}
     return {
@@ -195,6 +200,13 @@ def _actions(raw, rows, context, files, now):
             files=[files[k] for k in dict.fromkeys(linked)],
         )
         plan["for"] = target
+        if action.get("change") is not None:
+            if state!="revised" or not (target or previous) or candidates:
+                raise ValueError("时间变更缺少唯一主事项。")
+            originals = ({s["id"]:s["quote"] for t in context["tasks"] if t["id"]==target for s in t.get("sources",[])}
+                         if target else {previous:sources[previous]["text"]})
+            plan["change"] = verified_change(action["change"],row["id"],row["text"],originals)
+            plan["change"]["title"] = title.strip()
         if due and (plan["remind_at"] == due or len(due) == 10 and plan["remind_at"][:10] == due):
             plan["remind_at"] = ""
         plan["remind_at"] = _when(plan, row, now) if plan["remind_at"] else ""
@@ -220,12 +232,14 @@ async def review_batch(model, rows, context, *, budget=1600, focus=None):
             files=files,
             channel=rows[0]["channel"],
             kind=rows[0]["kind"],
+            conversation=rows[0].get("name") or rows[0]["target"],
+            target=rows[0]["target"],
             messages=[
                 dict(
                     id=r["id"],
                     direction=r["direction"],
                     addressed=bool(r["addressed"]),
-                    time=datetime.fromtimestamp(r["stamp"]).isoformat(timespec="minutes"),
+                    **source_fields(r),
                     text=r["text"],
                 )
                 for r in subset

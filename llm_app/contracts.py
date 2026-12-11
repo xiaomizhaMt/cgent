@@ -49,7 +49,7 @@ def validate_messages(messages: list[Message]) -> list[Message]:
 
 GenerationPurpose = Literal[
     "chat", "search_decision", "desktop_edit", "desktop_pick", "conversation_summary", "memory_edit",
-    "message_reply", "outbound_draft", "message_search_decision", "inbox_tasks", "inbox_followup", "inbox_review", "inbox_group",
+    "message_reply", "outbound_draft", "message_search_decision", "inbox_tasks", "inbox_followup", "inbox_review", "inbox_group", "inbox_group_verify",
     "schedule_plan", "schedule_report", "computer_step", "fault_repair", "repair_expectation", "inbox_target", "inbox_answer", "chat_tool",
 ]
 _PURPOSES = get_args(GenerationPurpose)

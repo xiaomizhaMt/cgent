@@ -698,7 +698,9 @@
     $("contextLeft").textContent = "剩余约 " + fmt(left) + " token";
     $("contextUsed").textContent = "已用约 " + fmt(used) + " / " + fmt(budget.window) + " token";
     $("contextReserve").textContent = "预留输出 " + fmt(budget.output) + "，可继续输入约 " + fmt(Math.max(0,left-budget.output));
-    $("contextMethod").textContent = budget.vision ? "文本估算 · 图像 token 尚未计入" : "草稿按 UTF-8 字节及消息格式估算，检索材料另计";
+    const compact = state?.provider?.active==="api" && !budget.vision ? "API 历史按预算裁剪" :
+      !state?.memory?.enabled ? "自动压缩已关闭" : state.memory.strategy==="classic" ? "自动压缩 · 按轮数与长度" : "自动压缩 · 按历史预算";
+    $("contextMethod").textContent = (budget.vision ? "文本估算 · 图像 token 尚未计入" : "草稿按 UTF-8 估算，检索材料另计") + " · " + compact;
     $("contextActual").textContent = actualUsage;
     contextButton.setAttribute("aria-label","查看上下文窗口，估算已用 " + percent);
   }
