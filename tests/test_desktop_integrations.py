@@ -11,6 +11,7 @@ from llm_app.adapters.assistant_store import DesktopStore
 from llm_app.adapters.file_finder import FileFinder
 from llm_app.adapters.provider_vault import ProviderVault
 from llm_app.adapters.provider_route import ProviderRoute
+from llm_app.application.desktop import ConfirmedOutbox
 from llm_app.application.desktop_intent import dispatch
 from llm_app.application.file_lookup import file_query
 from llm_app.application.models import ModelService
@@ -29,6 +30,50 @@ class Integrations(IsolatedAsyncioTestCase):
 
     def controller(self):
         return Controller(self.cfg, store=DesktopStore(self.p / "store"), no_qq=True)
+
+    async def test_owner_chat_sends_verbatim_or_drafts_locally_for_qq_and_wechat(self):
+        c = self.controller()
+        self.addAsyncCleanup(c.stop)
+        c.cfg.DRY_RUN = False
+        c.session.started = True
+        c.account = (12000, "ws://127.0.0.1:1")
+        c.session.identity = lambda: (12000, 1)
+        c.session.send = AsyncMock(return_value="测试回执")
+        c.session.outbox = ConfirmedOutbox(c.session, lambda t: t.number == 42000, limit=500, dry_run=False)
+        local, remote = AsyncMock(), AsyncMock()
+        local.info = ModelInfo("local", 8192, 512, False)
+        local.generate.side_effect = [
+            ModelReply("祝你生日快乐！", "", 0), ModelReply("我会带上报告。", "", 0), ModelReply("早上好！", "", 0),
+        ]
+        c.session.service = ModelService(
+            ProviderRoute(local, SimpleNamespace(remote=remote, allow_private=True)), "普通人设",
+            reply_persona=lambda: "简洁的联络助理",
+        )
+        direct = await c.execute("turn", {"text": "发给 QQ 42000：明天见"})
+        self.assertIn("测试回执", direct["message"])
+        self.assertEqual(c.session.send.await_args.args[1], "明天见")
+        local.generate.assert_not_awaited()
+        await c.execute("turn", {"text": "写一条生日祝福并发给 QQ 42000"})
+        self.assertEqual(c.session.send.await_count, 2)
+        target, sent = c.session.send.await_args.args
+        self.assertEqual((target.kind, target.number, sent), ("private", 42000, "祝你生日快乐！"))
+        self.assertIn("简洁的联络助理", local.generate.await_args.args[0][0]["content"])
+        c.mail.db.append("QQ", "12000", "private", "42000", "测试联系人", "42000", "test-1",
+                         "开会请带上报告。", 1_700_000_000, "incoming", True)
+        await c.execute("turn", {"text": "帮我回复 QQ 42000"})
+        self.assertIn("开会请带上报告", local.generate.await_args.args[0][-1]["content"])
+        self.assertEqual(c.session.send.await_args.args[1], "我会带上报告。")
+        wx = c.tools.wechat
+        wx.target, wx.window = "测试会话", Window(10, 20, "测试会话", "Weixin.exe")
+        wx.send = AsyncMock(return_value="测试回执")
+        await c.execute("turn", {"text": "写一句问候并发给微信「测试会话」"})
+        wx.send.assert_awaited_once_with("测试会话", "早上好！")
+        self.assertEqual(local.generate.await_count, 3)
+        remote.generate.assert_not_awaited()
+        with self.assertRaisesRegex(ValueError, "绑定"):
+            await c.execute("turn", {"text": "写一句问候并发给微信「另一会话」"})
+        self.assertEqual(wx.send.await_count, 1)
+        self.assertIsNone(dispatch("只拟一条生日祝福，不要发给 QQ 42000"))
 
     async def test_restore_wechat_per_chat_without_switching_the_sending_window(self):
         c = self.controller()
@@ -99,6 +144,7 @@ class Integrations(IsolatedAsyncioTestCase):
         self.assertEqual(captured[0][1]["max_tokens"], 400)
         for purpose in [
             "message_reply",
+            "outbound_draft",
             "message_search_decision",
             "inbox_tasks",
             "inbox_followup",

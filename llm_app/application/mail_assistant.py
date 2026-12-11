@@ -29,7 +29,7 @@ def chunks(text, size=2100, overlap=160):
     return [text[start : start + size] for start in range(0, max(1, len(text) - overlap), size - overlap)]
 
 
-async def draft_reply(model, instruction, rows=(), max_tokens=600):
+async def draft_reply(model, instruction, rows=(), max_tokens=600, *, local_only=False):
     # 不提交本机桌面对话、长期记忆或其他会话，只提交用户指定的会话。
     payload = {"本人要求": instruction[:1800], "该会话最近消息": safe_history(rows)}
     prompt = (
@@ -37,7 +37,8 @@ async def draft_reply(model, instruction, rows=(), max_tokens=600):
         + json.dumps(payload, ensure_ascii=False)
     )
     reply = await model.generate(
-        [{"role": "user", "content": prompt}], GenerationOptions(False, max_tokens, "message_reply")
+        [{"role": "user", "content": prompt}],
+        GenerationOptions(False, max_tokens, "outbound_draft" if local_only else "message_reply"),
     )
     return reply.text
 

@@ -83,7 +83,6 @@
     page = null,
     pics = [],
     toc = 0,
-    lastDraft = "",
     onlineBusy = false,
     localBusy = false,
     planToken = null,
@@ -392,7 +391,6 @@
       ),
     );
     root.replaceChildren();
-    lastDraft = "";
     if (!items.length) {
       const box = make("div", undefined, "empty");
       const mark = make("div", undefined, "welcome-mark");
@@ -462,28 +460,10 @@
         col.append(refs);
       }
       if (m.kind === "answer") {
-        lastDraft = m.text;
         const bar = make("div", undefined, "toolsline");
-        for (const [label, fn] of [
-          ["保存文档", () => run("pick_save", { text: m.text, edit: false })],
-          [
-            "拟为消息",
-            () => {
-              panel("messages");
-              $("outgoing").value = m.text;
-            },
-          ],
-        ]) {
-          const b = make("button", label);
-          b.onclick = async () => {
-            try {
-              await fn();
-            } catch (e) {
-              warn(e.message);
-            }
-          };
-          bar.append(b);
-        }
+        const save = make("button", "保存文档");
+        save.onclick = () => run("pick_save", { text: m.text, edit: false }).catch(e => warn(e.message));
+        bar.append(save);
         col.append(bar);
       }
       line.append(col);
@@ -581,9 +561,6 @@
         $("readSelectedMail").disabled = false;
         for (const it of list.children) it.removeAttribute("aria-current");
         b.setAttribute("aria-current", "true");
-        $("channel").value = m.channel === "微信" ? "wechat" : m.kind;
-        $("target").value = m.target;
-        $("outgoing").value = "";
       };
       list.append(b);
     });
@@ -749,8 +726,6 @@
       if (value?.panel) panel(value.panel);
       if (value?.task) board.detail(value.task);
       if (value?.taskFilter) board.filter(value.taskFilter);
-      if (value?.delivery)
-        board.delivery(value.delivery, value.who, value.query);
     } catch (e) {
       warn(e.message);
       if (!$("prompt").value) $("prompt").value = text;
@@ -1042,14 +1017,6 @@
     warn(result.note);
   });
   clicks("clearMail", () => run("clear_mail"));
-  clicks("draftIncoming", async () => {
-    if (chosenMail == null) throw Error("请先选择要回复的来信。");
-    const source = chosenMail,
-      draft = await run("mail_draft", { id: source });
-    if (chosenMail !== source) throw Error("所选来信已变化，请重新拟稿。");
-    $("outgoing").value = draft;
-    warn("草稿已生成，尚未发送。");
-  });
   $("qqReply").onchange = async () => {
     try {
       await run("auto_reply", { enabled: $("qqReply").checked });
@@ -1067,13 +1034,6 @@
     run("wx_bind", {
       index: $("wxWindows").selectedIndex,
       profile: $("wxProfileName").value,
-    }),
-  );
-  clicks("previewSend", () =>
-    run($("channel").value === "wechat" ? "wx_preview" : "qq_preview", {
-      kind: $("channel").value,
-      target: $("target").value,
-      text: $("outgoing").value,
     }),
   );
   let archiveCursor = null,

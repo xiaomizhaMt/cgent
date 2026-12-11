@@ -133,9 +133,10 @@ class MailDesk:
             raise ValueError("请先启动本地模型。")
         return obj
 
-    async def draft(self, instruction, rows):
+    async def draft(self, instruction, rows, *, local_only=False):
         return await draft_reply(
-            self.model(), instruction, rows, max_tokens=min(650, self.app.cfg.BOT_MAX_TOKENS)
+            self.model(), instruction, rows, max_tokens=min(650, self.app.cfg.BOT_MAX_TOKENS),
+            local_only=local_only,
         )
 
     async def set_wechat_auto(self, enabled):

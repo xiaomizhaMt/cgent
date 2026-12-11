@@ -50,7 +50,15 @@ class Delivery:
             or "?" in text
         ):
             return None
-        return m[2].strip("「」“” "), m[3].strip("「」“”。 "), m[1] or ""
+        channel = (m[1] or "").upper()
+        who = m[3].strip().removesuffix("。")
+        explicit = re.fullmatch(r"(QQ|微信)\s*(?:[「“]([^」”]+)[」”]|([1-9]\d{4,11}))", who, re.I)
+        if explicit:
+            destination = explicit[1].upper()
+            if channel and channel != destination:
+                raise ValueError("指令中的发送通道不一致，请指定 QQ 或微信。")
+            channel, who = destination, explicit[2] or explicit[3]
+        return m[2].strip("「」“” "), who.strip("「」“” "), channel
 
     def recipients(self, who, channel):
         a = self.app

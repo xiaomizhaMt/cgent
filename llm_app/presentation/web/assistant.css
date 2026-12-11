@@ -635,8 +635,7 @@ dialog::backdrop {
   border-bottom: 1px solid var(--line);
 }
 .source-event p,
-#taskContent button,
-#deliverFiles {
+#taskContent button {
   overflow-wrap: anywhere;
   max-width: 100%;
 }
@@ -654,8 +653,7 @@ dialog::backdrop {
   gap: 8px;
   margin: 10px 0;
 }
-.agenda-edit label,
-#deliveryBox label {
+.agenda-edit label {
   display: grid;
   gap: 3px;
 }

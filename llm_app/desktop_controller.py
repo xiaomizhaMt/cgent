@@ -418,7 +418,7 @@ class Controller:
             )
             if "以对方最近来信为依据" in body and not rows:
                 raise ValueError("没有该会话的来信上下文。请指明要回复的内容。")
-            body = await self.mail.draft(body, rows)
+            body = await self.mail.draft(body, rows, local_only=True)
         if msg.channel == "wechat":
             if wx.generation != wx_generation:
                 raise ValueError("微信绑定已变化，本次未发送。")
@@ -514,8 +514,8 @@ class Controller:
         if attachment:
             query, who, channel = attachment
             choices = await self.delivery.candidates(who, query, channel)
-            self.add("tool", "请在消息页核对发件账号、收件人和附件。")
-            return {"panel": "messages", "delivery": choices, "who": who, "query": query}
+            self.add("tool", "已查找附件和收件人。", contextual=False)
+            return {"delivery": choices, "who": who, "query": query, "channel": channel, "instruction": text}
         sent = await self._send(text)
         if sent is not None:
             if isinstance(sent, dict):
@@ -848,7 +848,6 @@ class Controller:
                 "confirm": "执行已确认的操作",
                 "review_tasks": "整理收件待办",
                 "edit_draft": "拟写文档修改",
-                "mail_draft": "拟写消息",
                 "memory_compact": "整理对话记忆",
             }
             trace = (
@@ -1149,7 +1148,7 @@ class Controller:
                     return t.plan(
                         "导出日历文件", f"{obj['title']}\n{obj['starts']} ～ {obj['ends']}\n{file}", export
                     )
-                if name in ("delivery_find", "delivery_pick"):
+                if name == "delivery_pick":
                     return await self.delivery.candidates(
                         d["who"], d.get("query", ""), d.get("channel", ""), d.get("path")
                     )
@@ -1159,9 +1158,6 @@ class Controller:
                     self.mail.db.complete(self.mail.scopes(), d["id"])
                     self.mail.refresh()
                     return None
-                if name == "mail_draft":
-                    row = self.mail.db.source(self.mail.scopes(), d["id"])
-                    return await self.mail.draft("请对所选这条来信拟一条回复。", [row])
                 if name == "clear_mail":
                     scopes = self.mail.scopes()
 
@@ -1178,19 +1174,6 @@ class Controller:
                 if name == "wx_auto":
                     await self.mail.set_wechat_auto(d.get("enabled") is True)
                     return None
-                if name == "qq_preview":
-                    box = self.session.outbox
-                    if box is None:
-                        raise ValueError("QQ 尚未连接。")
-                    draft = box.prepare(d["kind"], d["target"], d["text"])
-
-                    async def confirm():
-                        result = await box.confirm(draft)
-                        return f"QQ {draft.account} → {draft.target} · {result}"
-
-                    return t.plan(
-                        "确认 QQ 消息", f"从 {draft.account} 发给 {draft.target}\n\n{draft.text}", confirm
-                    )
                 if name == "new_root":
                     return await asyncio.to_thread(t.files.select, d["path"])
                 if name == "find_locations":
@@ -1264,23 +1247,6 @@ class Controller:
                         t.item(t.wechat_windows, d["index"]), d.get("profile", self.mail.wx_profile)
                     )
                     return None
-                if name == "wx_preview":
-                    target = t.wechat.target
-                    body = d["text"]
-                    if not target:
-                        raise ValueError("请先绑定微信聊天窗口。")
-                    if d.get("target") and d["target"] != target:
-                        raise ValueError("收件人与当前绑定的微信会话不一致，未创建发送预览。")
-                    gen = t.wechat.generation
-
-                    async def wx_send():
-                        if t.wechat.generation != gen:
-                            raise ValueError("微信绑定已变化，请重新预览。")
-                        if self.cfg.DRY_RUN:
-                            return "微信仅预览，未发送。"
-                        return await t.wechat.send(target, body)
-
-                    return t.plan("确认微信消息", target + "\n\n" + body, wx_send)
                 if name == "settings_read":
                     return [
                         dict(key=k, name=v[0], min=v[1], max=v[2], value=t.settings.read(k))

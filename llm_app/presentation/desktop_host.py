@@ -10,12 +10,12 @@ from threading import Event, Lock, Thread
 
 PUBLIC = frozenset(
     """state start stop cancel_job turn cancel_plan confirm switch_account auto_reply qq_retry work_targets work_choose work_action work_file computer_start computer_command repair_log open_repair_folder
-qq_preview files open_file paragraph edit_draft write detach image remove_image windows capture controls
+files open_file paragraph edit_draft write detach image remove_image windows capture controls
 suggest act screenshot pointer browser_open browser_tabs browser_switch browser_act page_source wx_windows wx_bind
-wx_preview settings_read setting model_view model_read_ui model_apply clear archive archive_entry
+settings_read setting model_view model_read_ui model_apply clear archive archive_entry
 memory_compact memory_toggle memory_options memory_note prompt_library archive_use sidebar find_locations find_files open_hit message_preset system_preset run_progress schedule_create schedule_action schedule_result
-collect_mail auto_tasks review_tasks complete_task clear_mail mail_draft wx_auto provider_save provider_test
-retry_sync resolve_change task_detail task_listing task_edit task_auto task_url task_opened task_open_resource task_link_mail matched_resources task_link_hit mail_source mail_search delivery_find delivery_preview""".split()
+collect_mail auto_tasks review_tasks complete_task clear_mail wx_auto provider_save provider_test
+retry_sync resolve_change task_detail task_listing task_edit task_auto task_url task_opened task_open_resource task_link_mail matched_resources task_link_hit mail_source mail_search delivery_preview""".split()
 )
 
 

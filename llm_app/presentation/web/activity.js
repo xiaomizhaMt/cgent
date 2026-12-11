@@ -227,7 +227,6 @@ window.cgentActivity = function ({ make, iconNode, timeline }) {
         {
           syncInfo: "schedules",
           mailArchive: "messages",
-          deliveryBox: "paper",
           archiveDetail: "doc",
         }[d.id] || "thought";
       const heading = disclosure(original.textContent, glyph);

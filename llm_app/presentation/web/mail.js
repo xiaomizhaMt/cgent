@@ -13,10 +13,8 @@ window.cgentMail = function ({
   let state = {},
     signature = "",
     archive = [],
-    chosenBatch = "",
     openId = null,
     alertSig = "";
-  $("messages").append($("deliveryTemplate").content.cloneNode(true));
   const btn = (label, action) => {
     const b = make("button", label);
     b.onclick = async () => {
@@ -453,67 +451,12 @@ window.cgentMail = function ({
     }
   }
   clicks("retrySync", async () => warn(await run("retry_sync")));
-  function delivery(v, who, query) {
-    $("deliveryBox").open = true;
-    if (who) $("deliverWho").value = who;
-    if (query) $("deliverQuery").value = query;
-    chosenBatch = v.batch;
-    const people = $("deliverPeople"),
-      files = $("deliverFiles");
-    people.replaceChildren();
-    files.replaceChildren();
-    for (const [i, p] of v.people.entries())
-      people.append(
-        opt(
-          p.channel +
-            " " +
-            p.account +
-            " → " +
-            (p.name || p.target) +
-            "（" +
-            p.target +
-            "）",
-          i,
-        ),
-      );
-    for (const [i, f] of v.files.entries())
-      files.append(
-        opt(f.path + " · " + f.modified + " · " + f.size + " 字节", i),
-      );
-    people.selectedIndex = v.people.length === 1 ? 0 : -1;
-    files.selectedIndex = v.files.length === 1 ? 0 : -1;
-    $("deliverNote").textContent =
-      "找到 " +
-      v.people.length +
-      " 个发件账号／收件人组合、" +
-      v.files.length +
-      " 个文件。多个候选请自行选定。" +
-      (v.partial ? "有位置未搜完，可直接选文件。" : "");
-  }
-  for (const [id, action] of [
-    ["deliverFind", "delivery_find"],
-    ["deliverPick", "pick_delivery"],
-  ])
-    clicks(id, async () => {
-      const v = await run(action, {
-        who: $("deliverWho").value.trim(),
-        query: $("deliverQuery").value.trim(),
-      });
-      if (v) delivery(v);
-    });
-  clicks("deliverPreview", async () => {
-    const person = $("deliverPeople").selectedIndex,
-      file = $("deliverFiles").selectedIndex;
-    if (person < 0 || file < 0) throw Error("请先选择发件账号、收件人和附件。");
-    await run("delivery_preview", { batch: chosenBatch, person, file });
-  });
   return {
     update,
     detail,
     async original(id) {
       source(modal("聊天原文 #" + id), await call("mail_source", { id }), "");
     },
-    delivery,
     filter: (name) => {
       $("taskFilter").value = name;
       listing();

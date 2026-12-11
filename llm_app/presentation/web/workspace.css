@@ -284,6 +284,12 @@ header #heading {
   min-width: 110px;
   flex: 1;
 }
+.delivery-choice {
+  display: grid;
+  gap: 4px;
+  margin-block: 8px;
+}
+.delivery-choice select { min-width: 0; width: 100%; }
 .work-editor {
   width: 100%;
   resize: vertical;

@@ -25,11 +25,14 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
         with TemporaryDirectory() as temp:
             cfg = SimpleNamespace(**{k: v for k, v in vars(config).items() if k.isupper()})
             cfg.DRY_RUN = True
+            cfg.PROJECT_DIR, cfg.SNOWLUMA_DIR = Path(temp), Path(temp) / "unused"
+            cfg.ALLOWED_PRIVATE_IDS = (42000,)
             c = Controller(cfg, store=DesktopStore(Path(temp) / "private"), no_qq=True)
             c.account = (12000, "ws://localhost:3/")
             c.choices = [c.account]
             c.session.started = True
             c.start = AsyncMock()
+            c.add("answer", "演示回答", contextual=False)
             db = c.mail.db
             sc = c.mail.scopes()
             ts = datetime(2026, 12, 7, 8).timestamp()
@@ -93,7 +96,14 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                     )
                     await page.goto("http://cgent.test/")
                     self.assertEqual(await page.title(), "桌面助手")
+                    self.assertEqual(await page.get_by_role("button", name="拟为消息", exact=True).count(), 0)
                     await page.locator('[data-page="messages"]').click()
+                    self.assertEqual(await page.locator("#outgoing,#channel,#target,#draftIncoming,#previewSend,#deliveryBox").count(), 0)
+                    self.assertEqual(await page.get_by_role("heading", name="拟写消息", exact=True).count(), 0)
+                    await page.locator("#inbox button").first.click()
+                    await page.locator("#readSelectedMail").click()
+                    await page.locator("#taskContent").get_by_text("请带上材料。", exact=False).first.wait_for()
+                    await page.locator("#closeTask").click()
                     await page.locator("#agendaAlerts").get_by_text("日程冲突").wait_for()
                     await page.get_by_label("消息回复预设提示词", exact=True).fill("简洁的测试助理")
                     await page.get_by_role("button", name="保存提示词", exact=True).click()
@@ -123,6 +133,35 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                     await page.set_viewport_size({"width": 488, "height": 640})
                     self.assertLessEqual(await page.evaluate("document.documentElement.scrollWidth"), 489)
                     await page.screenshot(path=str(report / "小窗消息.png"))
+                    await page.set_viewport_size({"width": 1120, "height": 760})
+                    await page.locator("#clearMail").scroll_into_view_if_needed()
+                    await page.screenshot(path=str(report / "消息页-最近消息.png"), animations="disabled")
+                    await page.locator('[data-page="chat"]').click()
+                    files = []
+                    for name in ("报告初稿.txt", "报告终稿.txt"):
+                        path = Path(temp) / name
+                        path.write_text("附件测试", encoding="utf8")
+                        files.append({"path": str(path)})
+                    c.tools.find = AsyncMock(return_value={"items": files, "partial": False, "unreadable": 0})
+                    await page.locator("#prompt").fill("把报告发给 QQ 42000")
+                    await page.locator("#sendBtn").click()
+                    await page.get_by_role("heading", name="核对附件").wait_for()
+                    self.assertTrue(await page.locator("#chat").is_visible())
+                    preview = page.get_by_role("button", name="查看发送预览")
+                    self.assertFalse(await preview.is_enabled())
+                    await page.get_by_label("附件路径与版本").select_option("1")
+                    await preview.click()
+                    await page.locator("#detail").get_by_text("报告终稿.txt", exact=False).wait_for()
+                    await page.locator("#dismiss").click()
+                    self.assertTrue(await page.locator("#workTray").is_hidden())
+                    self.assertFalse(c.tools.plans)
+                    c.tools.find.return_value = {"items": files[:1], "partial": False, "unreadable": 0}
+                    await page.locator("#prompt").fill("把报告初稿发给 QQ 42000")
+                    await page.locator("#sendBtn").click()
+                    await page.locator("#detail").get_by_text("报告初稿.txt", exact=False).wait_for()
+                    self.assertTrue(await page.locator("#workTray").is_hidden())
+                    await page.locator("#approve").click()
+                    await page.locator("#toast").get_by_text("仅预览，未发送附件。", exact=True).wait_for()
                     self.assertFalse(errors, errors)
                 finally:
                     await browser.close()

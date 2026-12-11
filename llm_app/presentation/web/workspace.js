@@ -610,8 +610,54 @@ window.cgentWork = function ({
         note(p.text.slice(0, 320) + (p.text.length > 320 ? "…" : "")),
       );
   }
+  async function reviewAttachment(request) {
+    const { delivery, who, query, channel, instruction } = request;
+    const preview = (person, file) => run("delivery_preview", { batch: delivery.batch, person, file });
+    if (delivery.people.length === 1 && delivery.files.length === 1 && !delivery.partial) {
+      await preview(0, 0);
+      hide(false);
+      return;
+    }
+    const ver = show("delivery", "核对附件", instruction);
+    const edit = button("修改请求", () => seed(instruction));
+    if (!delivery.people.length) {
+      body.append(note("未找到收件人，请写明 QQ 号或已绑定的微信会话名。"), actions(edit));
+      return;
+    }
+    const pickFile = button("选择本地文件", async () => {
+      const picked = await run("pick_delivery", { who, query, channel });
+      if (picked && ver === version) await reviewAttachment({ ...request, delivery: picked });
+    });
+    if (!delivery.files.length) {
+      body.append(note("未找到匹配的附件。"), actions(pickFile, edit));
+      return;
+    }
+    function choice(label, items) {
+      const wrap = make("label", label, "delivery-choice");
+      const select = make("select");
+      items.forEach((text, i) => select.add(new Option(text, String(i))));
+      select.selectedIndex = items.length === 1 ? 0 : -1;
+      wrap.append(select);
+      body.append(wrap);
+      return select;
+    }
+    const people = choice("发件账号与收件人", delivery.people.map(p =>
+      p.channel + " " + p.account + " → " + (p.name ? p.name + "（" + p.target + "）" : p.target)
+    ));
+    const files = choice("附件路径与版本", delivery.files.map(f => f.path + " · " + f.modified + " · " + f.size + " 字节"));
+    if (delivery.partial) body.append(note("部分位置尚未搜完，也可以直接选择文件。"));
+    const confirm = button("查看发送预览", async () => {
+      await preview(people.selectedIndex, files.selectedIndex);
+      if (ver === version) hide(false);
+    }, true);
+    const update = () => { confirm.disabled = people.selectedIndex < 0 || files.selectedIndex < 0; };
+    people.onchange = files.onchange = update;
+    update();
+    body.append(actions(confirm, pickFile, edit));
+  }
   async function handle(result) {
     if (!result) return;
+    if (result.delivery) return reviewAttachment(result);
     if (result.plan) {
       hide(false);
       return;

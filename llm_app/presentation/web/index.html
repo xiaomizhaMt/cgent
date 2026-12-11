@@ -37,12 +37,7 @@
 <div class="bar"><label>显示 <select id="taskFilter"><option>全部未完成</option><option>待我回复</option><option>等对方回复</option><option>已完成／已取消</option></select></label></div>
 <div class="bar"><button id="triageNow">现在整理</button><span class="note" id="triageState"></span></div><div id="inboxTodos"></div>
 <details id="mailArchive"><summary>查找聊天原文</summary><div class="bar"><input id="mailQuery" aria-label="原文或会话关键词" placeholder="原文或会话关键词"><button id="searchMail">查找</button><button id="olderMail" hidden>更早记录</button></div><div id="mailMatches" class="list"></div></details>
-<h3>最近消息</h3><div class="list" id="inbox"></div><div class="bar"><button id="readSelectedMail" disabled>查看所选消息原文</button><button id="clearMail">清空本机收件和待办</button></div><h3>拟写消息</h3>
-<div class="bar"><select id="channel" aria-label="发送通道"><option value="private">QQ 私聊</option><option value="group">QQ 群聊</option><option value="wechat">微信会话</option></select><input id="target" placeholder="收件 QQ 号或群号"></div>
-<textarea id="outgoing" rows="4" aria-label="待发送消息"></textarea><div class="bar"><button id="draftIncoming">按所选来信拟回复</button><button id="previewSend">预览发送</button></div></section>
-<template id="deliveryTemplate"><details id="deliveryBox"><summary>发附件 · 核对账号、收件人和版本</summary>
-<div class="bar"><input id="deliverWho" placeholder="收件人名称或 QQ 号"><input id="deliverQuery" placeholder="文件名关键词，例如 最终版"><button id="deliverFind">查找候选</button><button id="deliverPick">直接选文件</button></div>
-<p id="deliverNote" class="note"></p><label>发件账号与收件人 <select id="deliverPeople"></select></label><label>附件路径与修改时间 <select id="deliverFiles"></select></label><div class="bar"><button id="deliverPreview">核对附件发送</button></div></details></template>
+<h3>最近消息</h3><div class="list" id="inbox"></div><div class="bar"><button id="readSelectedMail" disabled>查看所选消息原文</button><button id="clearMail">清空本机收件和待办</button></div></section>
 <section id="schedules" class="pane toolpane"><h2>定时任务</h2>
 <p class="note">告诉本地模型要跟踪什么。助手打开或最小化时运行，重新打开后，错过的多轮只补查一次。</p>
 <div class="schedule-compose"><h3><label for="scheduleText">安排新任务</label></h3>
@@ -63,7 +58,7 @@
 <div class="bar"><input type="password" id="providerKey" aria-label="API 密钥" placeholder="API 密钥（已有密钥时留空保留）" autocomplete="off"></div>
 <div class="bar provider-budgets"><label>上下文 <input type="number" id="providerCtx" value="32768" aria-describedby="providerCtxHelp"><small class="param-help" id="providerCtxHelp">服务商支持的输入与输出总长度。</small></label><label>输出上限 <input type="number" id="providerLimit" value="2048" aria-describedby="providerLimitHelp"><small class="param-help" id="providerLimitHelp">单次 API 回答最多生成的 token 数。</small></label></div>
 <p class="note">本次 API 对话及你主动选入的文字材料会发给服务商。本地聊天档案、长期摘要、图片和待办提取留在本机。</p>
-<label><input type="checkbox" id="providerPrivate"> 也允许该 API 处理 QQ / 微信回复内容与消息人设</label></div>
+<label><input type="checkbox" id="providerPrivate"> 允许该 API 拟写 QQ / 微信收件自动回复</label></div>
 <div class="bar"><button id="saveProvider">保存模型来源</button><button id="testProvider">测试 API</button><button id="forgetProvider">移除 API 配置</button></div><div class="note" id="providerState"></div>
 </div><div class="setting-group"><h3>本地模型与 llama.cpp</h3>
 <div class="bar"><button id="modelsFolder">选择模型目录</button><button id="modelsRefresh">重新读取</button></div><div id="modelsPath" class="path note"></div>

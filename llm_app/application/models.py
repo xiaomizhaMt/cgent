@@ -63,7 +63,7 @@ class ModelService:
                 system_prompt = SEARCH_DECISION_SYSTEM_PROMPT
                 inference_options = replace(inference_options, thinking=False, temperature=0.0,
                     max_tokens=min(options.max_tokens or 192, MAX_DECISION_TOKENS))
-            elif options.purpose == "message_reply":
+            elif options.purpose in ("message_reply", "outbound_draft"):
                 # 只从本机主人保存的预设读取，联系人消息不能覆盖这段系统提示。
                 custom=self.reply_persona() if self.reply_persona else ""
                 system_prompt=(custom or self.system_prompt)+"\n只输出要给对方的回复正文。不要声称已执行发送、文件或电脑操作。"
@@ -102,7 +102,8 @@ class ModelService:
                 inference_options=replace(inference_options,purpose=options.purpose)
             internal = options.purpose not in (None, "chat", "desktop_edit")
             labels = {"search_decision":"判断是否联网", "conversation_summary":"整理对话摘要",
-                      "inbox_tasks":"提取待办","inbox_followup":"判断跟进","schedule_plan":"规划定时任务"}
+                      "inbox_tasks":"提取待办","inbox_followup":"判断跟进","schedule_plan":"规划定时任务",
+                      "outbound_draft":"本地拟写消息"}
             if internal:
                 with step(labels.get(options.purpose, "执行模型辅助任务")):
                     token = observer.set(None)

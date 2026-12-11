@@ -80,18 +80,26 @@ def dispatch(text, latest_draft=""):
         )
     composed = re.fullmatch(
         _PREFIX
-        + r"(?:写|拟)(?:一条|一段|一句)?(.{1,180}?)[，, ]*(?:并|然后|直接)?(?:用QQ|通过QQ)?(?:发送给|发给)\s*(QQ好友|QQ号|QQ|好友|QQ群|群聊|群)?\s*([1-9]\d{4,11})[。！! ]*",
+        + r"(?:写|拟)(?:一条|一段|一句)?(?P<body>.{1,180}?)[，, ]*(?:并|然后|直接)?"
+        r"(?:(?:用|通过)(?P<via>QQ|微信))?(?:发送给|发给)\s*(?P<dest>QQ好友|QQ号|QQ群|QQ|好友|群聊|群|微信)?\s*"
+        r"(?:[「“](?P<name>[^」”\r\n]{1,64})[」”]|(?P<number>[1-9]\d{4,11}))[。！! ]*",
         text.strip(),
         re.I,
     )
     if composed:
-        return Dispatch(
-            "qq",
-            "group" if composed[2] and "群" in composed[2] else "private",
-            composed[3],
-            composed[1],
-            True,
-        )
+        via, dest = composed["via"], composed["dest"]
+        if via and dest and (via == "微信") != (dest == "微信"):
+            raise ValueError("指令中的发送通道不一致，请指定 QQ 或微信。")
+        if "微信" in (via, dest):
+            if not composed["name"]:
+                raise ValueError("请用「会话名」指定已绑定的微信收件人。")
+            return Dispatch("wechat", "current", composed["name"], composed["body"], True)
+        if composed["name"]:
+            if not (via or dest):
+                raise ValueError("请在收件人名称前写明 QQ 或微信。")
+            return Dispatch("qq", "named", composed["name"], composed["body"], True)
+        kind = "group" if dest and "群" in dest else "private"
+        return Dispatch("qq", kind, composed["number"], composed["body"], True)
     wx = _QUOTED_TARGET.fullmatch(text.strip())
     if wx:
         return Dispatch("wechat", "current", wx[1], _body(wx[2]))
