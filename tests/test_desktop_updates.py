@@ -167,7 +167,7 @@ class Changes(unittest.IsolatedAsyncioTestCase):
             await client.generate(q, GenerationOptions(purpose="search_decision"))
         finally:
             observer.reset(token)
-        self.assertEqual((cap.text, cap.tokens, cap.model), ("片段", 3, "fixture"))
+        self.assertEqual((cap.text, cap.tokens, cap.model), ("片段", 6, "fixture"))
 
     async def test_stream_api_uses_reported_tokens_not_chunk_counts(self):
         seen = []

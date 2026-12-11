@@ -117,6 +117,8 @@ class WorkTools:
         if len(self.images) >= 3:
             raise ValueError("本轮最多选择三张图片。")
         image = await asyncio.to_thread(decode_image, name, encoded)
+        if len(self.images) >= 3:
+            raise ValueError("本轮最多选择三张图片。")
         self.images.append(image)
         return dict(name=image.name, preview=image.preview)
 

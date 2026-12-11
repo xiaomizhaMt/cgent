@@ -445,3 +445,23 @@ dialog button:not(.primary) {
 .modelgrid { row-gap: 13px; }
 .param-help { display: block; font-size: 11px; font-weight: 400; line-height: 1.45; color: var(--muted, #746e65); overflow-wrap: anywhere; }
 #statePill.local-ready { color: #356247; background: #e6efe6; }
+#turnQueue { margin: 0 3px 5px; padding: 0 4px 3px; border-radius: 13px; }
+.queue-head, .queued-turn { display: flex; align-items: center; gap: 8px; }
+.queue-head { color: var(--muted); font-size: 11px; justify-content: space-between; margin: 0 9px 3px; }
+#queueItems { max-height: min(18vh, 140px); overflow: auto; }
+.queued-turn { min-width: 0; gap: 5px; padding: 3px 7px 3px 10px; border-radius: 10px; background: #f4f1ec; }
+.queued-turn + .queued-turn { margin-top: 2px; }
+.queued-turn:hover, .queued-turn:focus-within { background: #f0ede7; }
+.queued-text { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.queued-turn .queue-action, #resumeQueue { display: inline-flex; align-items: center; justify-content: center; gap: 3px; background: transparent; border: 0; box-shadow: none; font-size: 11px; color: var(--muted); padding: 4px; min-width: 24px; min-height: 24px; }
+.queue-mark, .queue-action svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.queue-mark { color: var(--muted); margin-right: 4px; }
+.queued-turn .queue-action:hover:not(:disabled), #resumeQueue:hover { background: #e8e3dc; color: var(--ink); }
+#queueMenu { position: fixed; inset: auto; margin: 0; padding: 4px; min-width: 100px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); box-shadow: 0 5px 18px #30251b16; }
+#queueMenu:popover-open { display: grid; }
+#queueMenu button { text-align: left; padding: 6px 10px; background: transparent; border: 0; box-shadow: none; }
+#queueMenu button:hover:not(:disabled) { background: var(--wash); }
+#memoryDialog { width: min(640px, calc(100vw - 32px)); max-height: 82vh; padding: 0; }
+#memoryDialog .dialoginside { display: grid; grid-template-rows: auto minmax(0, 1fr); padding: 16px 20px; max-height: 80vh; }
+#memoryDialog textarea { width: 100%; resize: vertical; }
+#memoryDialog details { margin-top: 14px; }

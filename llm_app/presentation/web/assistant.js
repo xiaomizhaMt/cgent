@@ -43,6 +43,10 @@
     thought:
       '<path d="m5 15 9.5-9.5a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L9 19l-5 1zM13.4 6.8l3.8 3.8"/>',
     caret: '<path d="m9 6 6 6-6 6"/>',
+    queue: '<path d="M5 5v11a2 2 0 0 0 2 2h8m-3-3 3 3-3 3M10 6h9m-9 4h6"/>',
+    steer: '<path d="M4 6v4a3 3 0 0 0 3 3h12m-5-5 5 5-5 5"/>',
+    trash: '<path d="M4.5 7.5h15m-12.7.3.8 11a1.5 1.5 0 0 0 1.5 1.3h5.8a1.5 1.5 0 0 0 1.5-1.3l.8-11M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7m-4.5 4v5m3-5v5"/>',
+    more: '<circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/>',
   };
   function svg(k) {
     return (
@@ -83,8 +87,6 @@
     page = null,
     pics = [],
     toc = 0,
-    onlineBusy = false,
-    localBusy = false,
     planToken = null,
     lastSource = "",
     sending = false,
@@ -296,6 +298,10 @@
     $("dialog").close();
     if (!id) return;
     const ans = await run("confirm", { token: id });
+    if ($("memoryDialog").open && ans === "记忆已更新。") {
+      $("memoryInstruction").value = "";
+      $("memoryEditStatus").textContent = ans;
+    }
     if (ans?.page && navigation === navRevision && origin === "chat")
       work.web(ans.page);
     else if (typeof ans === "string" && navigation === navRevision) warn(ans);
@@ -334,12 +340,18 @@
       c.append(image, document.createTextNode(p.name), iconNode("close"));
       c.setAttribute("aria-label", "移除图片 " + p.name);
       c.onclick = async () => {
+        if (submitting || imageReads) return;
+        imageReads++;
+        updateSendButton();
         try {
           await call("remove_image", { index: i });
           pics.splice(i, 1);
           chips();
         } catch (e) {
           warn(e.message);
+        } finally {
+          imageReads--;
+          updateSendButton();
         }
       };
       e.append(c);
@@ -494,13 +506,16 @@
     putPrompt,
     onFile: chips,
     attachShot: async (preview) => {
-      pics.push(
-        await call("image", {
-          name: "窗口截图.jpg",
-          data: preview.split(",")[1],
-        }),
-      );
-      chips();
+      if (submitting) return;
+      imageReads++;
+      updateSendButton();
+      try {
+        pics.push(await call("image", { name: "窗口截图.jpg", data: preview.split(",")[1] }));
+        chips();
+      } finally {
+        imageReads--;
+        updateSendButton();
+      }
     },
   });
   $("workMenu").innerHTML = svg("tools");
@@ -532,7 +547,7 @@
       work.web(v);
     },
   });
-  activity.decorate(document.querySelectorAll(".toolpane details"));
+  activity.decorate(document.querySelectorAll(".toolpane details, #memoryDialog details"));
   function inbox(items) {
     const sig = JSON.stringify(items);
     if (sig === cacheBox) return;
@@ -567,11 +582,26 @@
   }
   function updateSendButton() {
     const offlineRequest = /修复|修好|自检|检查|诊断|排查|恢复|处理/.test($("prompt").value);
-    $("sendBtn").disabled = onlineBusy || sending || (!state?.started && !offlineRequest);
+    const hasDraft = !!$("prompt").value.trim() || pics.length > 0;
+    const running = sending || queue.active || ["turn", "schedule_create", "memory_adjust", "memory_compact"].includes(state?.activeAction);
+    const action = !hasDraft && queue.paused ? "resume" : !hasDraft && running ? "pause" : "send";
+    const b = $("sendBtn");
+    const label = action === "pause" ? "暂停本轮和队列" : action === "resume" ? "继续队列"
+      : running || queue.items.length || queue.paused ? (queue.mode === "steer" && queue.canGuide && !pics.length ? "引导本轮"
+        : queue.mode === "interrupt" && !queue.paused ? "停止本轮，优先发送" : "加入队列") : "发送提问";
+    if (b.dataset.action !== action) {
+      b.innerHTML = action === "pause" ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12m6-12v12" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>'
+        : action === "resume" ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z" fill="currentColor"/></svg>' : svg("up");
+      b.dataset.action = action;
+    }
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    b.disabled = submitting || imageReads > 0 || (action === "send" && (!hasDraft || (!state?.started && !offlineRequest)));
   }
   function render(s) {
     if (state && Number.isInteger(s.rev) && s.rev < state.rev) return;
     state = s;
+    renderQueue(s.chatQueue);
     if (!formProfile.MODEL_FILE && s.modelDefaults?.saved) {
       const defaults = s.modelDefaults;
       formProfile = defaults.saved;
@@ -586,7 +616,6 @@
     if (!sidebarPending) sidebarCollapsed = s.sidebarCollapsed === true;
     updateMenu();
     if (!layoutPending) updateLayout(s.mode);
-    onlineBusy = !!s.busy;
     $("lamp").className = s.started ? "on" : "";
     $("localState").textContent = s.started ? "本机在线" : "已停止";
     $("modelSmall").textContent = s.started
@@ -649,6 +678,7 @@
       const m = s.memory;
       $("memoryEnabled").checked = m.enabled;
       $("compactMemory").disabled = !s.started || !m.enabled || !!s.busy;
+      $("adjustMemory").disabled = !s.started || !!s.busy;
       $("memoryStatus").textContent =
         "本机已保存 " +
         m.total +
@@ -693,6 +723,7 @@
     );
     liveView(s.liveRun);
     inbox(s.inbox);
+    queueMicrotask(drainQueue);
   }
   let refreshing = false;
   async function sync() {
@@ -704,12 +735,114 @@
       refreshing = false;
     }
   }
-  async function send() {
-    if (sending || onlineBusy) return;
+  let queue = { rev: -1, items: [], paused: false, mode: "queue" }, queueSignature = "";
+  let submitting = false, imageReads = 0, nextQueueCheck = 0;
+  let editingQueuedId = "", dispatchId = "";
+  async function queueAction(op, extra = {}) {
+    renderQueue(await call("queue_action", { op, ...extra }));
+    await sync();
+  }
+  function renderQueue(q) {
+    if (!q || q.rev < queue.rev) return;
+    queue = q;
+    $("sendMode").value = q.mode;
+    $("turnQueue").hidden = !q.items.length && !q.paused;
+    $("resumeQueue").hidden = !q.paused;
+    $("queueTitle").textContent = (q.paused ? "队列已暂停" : "待发送") + (q.items.length ? " · " + q.items.length : "");
+    updateSendButton();
+    const sig = JSON.stringify([q.items, q.active]);
+    if (sig === queueSignature) return;
+    queueSignature = sig;
+    const list = $("queueItems");
+    list.replaceChildren();
+    for (const item of q.items) {
+      const row = make("div", undefined, "queued-turn");
+      const value = make("span", item.text, "queued-text");
+      value.title = [item.text, ...item.images, item.source].filter(Boolean).join("\n");
+      const action = (glyph, label, title = label) => {
+        const b = make("button", undefined, "queue-action");
+        b.type = "button";
+        b.title = title;
+        b.setAttribute("aria-label", label);
+        b.append(iconNode(glyph));
+        return b;
+      };
+      const guide = action("steer", item.canGuide ? "引导本轮" : "移到队首",
+        item.canGuide ? "把这条消息插入当前回复" : "安排为下一条消息");
+      guide.append(document.createTextNode(item.canGuide ? "引导" : "下一条"));
+      guide.disabled = !item.canGuide && item.id === q.items[0].id;
+      guide.onclick = () => queueAction(item.canGuide ? "guide" : "first", { id: item.id, active: q.active }).catch(e => warn(e.message));
+      const remove = action("trash", "移除排队消息");
+      remove.onclick = () => queueAction("remove", { id: item.id }).catch(e => warn(e.message));
+      const more = action("more", "更多操作");
+      more.setAttribute("aria-haspopup", "true");
+      more.setAttribute("aria-controls", "queueMenu");
+      more.onclick = () => {
+        editingQueuedId = item.id;
+        const menu = $("queueMenu");
+        menu.showPopover();
+        const at = more.getBoundingClientRect();
+        menu.style.left = Math.max(6, Math.min(innerWidth - menu.offsetWidth - 6, at.right - menu.offsetWidth)) + "px";
+        menu.style.top = (at.bottom + menu.offsetHeight + 6 < innerHeight ? at.bottom + 3 : at.top - menu.offsetHeight - 3) + "px";
+        $("queueFirst").disabled = q.items[0].id === item.id;
+        ($("queueFirst").disabled ? $("queueEdit") : $("queueFirst")).focus();
+      };
+      row.append(iconNode("queue", "queue-mark"), value);
+      if (item.images.length) row.append(make("small", item.images.length + " 张图", "note"));
+      row.append(guide, remove, more);
+      list.append(row);
+    }
+  }
+  $("sendMode").onchange = () => queueAction("mode", { mode: $("sendMode").value }).catch(e => warn(e.message));
+  clicks("resumeQueue", () => queueAction("resume"));
+  clicks("queueFirst", async () => {
+    $("queueMenu").hidePopover();
+    await queueAction("first", { id: editingQueuedId });
+  });
+  clicks("queueEdit", () => {
+    $("queueMenu").hidePopover();
+    const item = queue.items.find(i => i.id === editingQueuedId);
+    if (!item) return;
+    $("queueEditText").value = item.text;
+    $("queueEditDialog").showModal();
+    $("queueEditText").focus();
+  });
+  clicks("queueEditCancel", () => $("queueEditDialog").close());
+  clicks("queueEditSave", async () => {
+    await queueAction("edit", { id: editingQueuedId, text: $("queueEditText").value });
+    $("queueEditDialog").close();
+  });
+  async function send(fromKeyboard = false) {
+    if (submitting || imageReads) return;
     $("toast").hidden = true;
     const text =
       $("prompt").value.trim() || (pics.length ? "请描述这些图片。" : "");
-    if (!text) return;
+    if (!text) {
+      if (!fromKeyboard && ["pause", "resume"].includes($("sendBtn").dataset.action))
+        await queueAction($("sendBtn").dataset.action, { active: queue.active || dispatchId });
+      return;
+    }
+    const draft = $("prompt").value;
+    submitting = true;
+    updateSendButton();
+    try {
+      const q = await call("queue_submit", { id: crypto.getRandomValues(new Uint32Array(4)).join("-"), text });
+      if ($("prompt").value === draft) $("prompt").value = "";
+      pics = [];
+      chips();
+      renderQueue(q);
+    } finally {
+      submitting = false;
+      updateSendButton();
+    }
+    await drainQueue();
+  }
+  async function drainQueue() {
+    if (submitting || sending || queue.paused || queue.active || !queue.items.length || state?.activeAction
+        || document.querySelector("#dialog[open], #queueEditDialog[open], #queueMenu:popover-open") || performance.now() < nextQueueCheck) return;
+    const item = queue.items[0];
+    const text = item.text;
+    dispatchId = item.id;
     sending = true;
     pendingQuestion = {
       kind: "user",
@@ -717,29 +850,26 @@
       base: state?.history?.at(-1)?.id || 0,
     };
     history([...(state?.history || []), pendingQuestion]);
-    $("sendBtn").disabled = true;
-    $("prompt").value = "";
+    updateSendButton();
     try {
-      const value = await run("turn", { text });
+      const value = await run("turn", { queued: item.id });
+      if (value?.queueWaiting) { nextQueueCheck = performance.now() + 500; return; }
+      if (value?.cancelled) return;
       await work.handle(value);
       if (value?.openedFile) chips();
-      if (value?.imagesConsumed) {
-        pics = [];
-        chips();
-      }
       if (value?.panel) panel(value.panel);
       if (value?.task) board.detail(value.task);
       if (value?.taskFilter) board.filter(value.taskFilter);
     } catch (e) {
       warn(e.message);
-      if (!$("prompt").value) $("prompt").value = text;
     } finally {
       sending = false;
+      dispatchId = "";
       pendingQuestion = null;
       await sync();
     }
   }
-  clicks("sendBtn", send);
+  clicks("sendBtn", () => send());
   $("prompt").addEventListener("input", updateSendButton);
   $("prompt").addEventListener("keydown", (e) => {
     if (
@@ -749,7 +879,7 @@
       e.keyCode !== 229
     ) {
       e.preventDefault();
-      send().catch((x) => warn(x.message));
+      send(true).catch((x) => warn(x.message));
     }
   });
   clicks("menu", async () => {
@@ -911,20 +1041,25 @@
     }
   });
   async function addImages(files) {
-    for (const file of files) {
-      if (
-        !["image/png", "image/jpeg", "image/webp"].includes(file.type) ||
-        file.size > 12 * 1024 * 1024
-      )
-        throw Error("请选择不超过 12 MB 的 PNG、JPEG 或 WebP 图片。");
-      const data = await new Promise((res, rej) => {
-        const r = new FileReader();
-        r.onload = () => res(r.result.split(",")[1]);
-        r.onerror = rej;
-        r.readAsDataURL(file);
-      });
-      pics.push(await call("image", { name: file.name, data }));
-      chips();
+    if (submitting) return;
+    imageReads++;
+    updateSendButton();
+    try {
+      for (const file of files) {
+        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 12 * 1024 * 1024)
+          throw Error("请选择不超过 12 MB 的 PNG、JPEG 或 WebP 图片。");
+        const data = await new Promise((res, rej) => {
+          const r = new FileReader();
+          r.onload = () => res(r.result.split(",")[1]);
+          r.onerror = rej;
+          r.readAsDataURL(file);
+        });
+        pics.push(await call("image", { name: file.name, data }));
+        chips();
+      }
+    } finally {
+      imageReads--;
+      updateSendButton();
     }
   }
   $("imageFile").onchange = async (e) => {
@@ -1089,6 +1224,7 @@
   clicks("useArchive", async () => {
     if (archiveId === null) return;
     await run("archive_use", { id: archiveId, selection: archiveSelection });
+    if ($("memoryDialog").open) $("memoryDialog").close();
     panel("chat");
     $("prompt").focus();
   });
@@ -1106,8 +1242,9 @@
     }
   };
   clicks("compactMemory", async () => {
+    const before = state.memory.batches;
     const m = await run("memory_compact");
-    warn(m.warning || "已检查旧对话，最近一轮保留原文。");
+    $("memoryEditStatus").textContent = m.warning || (m.batches > before ? "已更新对话摘要，原文保存在本机。" : "当前没有需要压缩的早期对话。");
   });
   clicks("clear", async () => {
     if (
@@ -1380,9 +1517,9 @@
     if (!data.jobs.length) jobs.append(make("p", "还没有定时任务。", "note"));
     for (const j of data.jobs) {
       const card = make("div", undefined, "mail-task");
+      card.append(make("strong", j.title));
+      if (j.instruction !== j.title) card.append(make("p", j.instruction, "note"));
       card.append(
-        make("strong", j.title),
-        make("p", j.instruction, "note"),
         make(
           "p",
           (j.running ? labels.running : labels[j.status]) +

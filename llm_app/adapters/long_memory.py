@@ -98,6 +98,35 @@ class LongMemory:
             db.execute("PRAGMA secure_delete=ON")
             return db.execute(f"DELETE FROM saved_notes WHERE {col}=?", (val,)).rowcount == 1
 
+    def apply_memory_edit(self, before, changes, checkpoint, summary):
+        expected = {r["id"]: r for r in before}
+        try:
+            with self._db() as db:
+                db.execute("PRAGMA secure_delete=ON")
+                db.execute("BEGIN IMMEDIATE")
+                for change in changes:
+                    if change["op"] == "add":
+                        continue
+                    row = db.execute("SELECT * FROM saved_notes WHERE id=?", (change["id"],)).fetchone()
+                    if row is None or dict(row) != expected.get(change["id"]):
+                        raise ValueError("记忆在预览后已变化，请重新生成调整方案。")
+                for change in changes:
+                    if change["op"] == "forget":
+                        db.execute("DELETE FROM saved_notes WHERE id=?", (change["id"],))
+                for change in changes:
+                    if change["op"] == "update":
+                        db.execute("UPDATE saved_notes SET title=?,body=?,changed=CURRENT_TIMESTAMP WHERE id=?",
+                                   (change["title"], change["body"], change["id"]))
+                    elif change["op"] == "add":
+                        db.execute("INSERT INTO saved_notes(title,body) VALUES(?,?)", (change["title"], change["body"]))
+                if summary is not None and not db.execute(
+                    "UPDATE memory SET notes=?,revision=revision+1 WHERE singleton=1 AND revision=?",
+                    (summary, checkpoint.revision)
+                ).rowcount:
+                    raise ValueError("摘要在预览后已变化，请重新生成调整方案。")
+        except sqlite3.IntegrityError:
+            raise ValueError("调整后的记忆名称重复，请重新核对。") from None
+
     def relevant(self, query, before, recent=(), limit=4):
         keys = terms(query)[:36]
         if not keys or SECRET.search(query):

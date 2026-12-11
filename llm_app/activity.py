@@ -16,6 +16,28 @@ def emit(event, **values):
 
 
 @contextmanager
+def metrics_only():
+    """内部模型任务只向展示层传计数和计时，结构化结果由调用方消费。"""
+    parent = observer.get()
+    if parent is None:
+        yield
+        return
+    started = False
+    def forward(event, values):
+        nonlocal started
+        if event in {"count", "rate", "decode_start"}:
+            parent(event, values)
+        elif event in {"text", "thought"} and values.get("delta") and not started:
+            started = True
+            parent("decode_start", {})
+    token = observer.set(forward)
+    try:
+        yield
+    finally:
+        observer.reset(token)
+
+
+@contextmanager
 def step(label, detail=""):
     key = uuid4().hex[:12]
     emit("step", key=key, label=label, detail=detail)
@@ -43,6 +65,8 @@ class RunActivity:
         self.image_count = 0
         self.status = "running"
         self.first = self.rate = self.tokens = None
+        self.base_tokens = self.last_count = 0
+        self.first_count = 1
         self.steps = []
         self.elapsed = None
 
@@ -53,6 +77,12 @@ class RunActivity:
         now = time.monotonic()
         if event == "model":
             self.model = p["name"]
+            self.base_tokens = self.tokens or 0
+            self.first = self.rate = None
+            self.first_count, self.last_count = 1, 0
+        elif event == "decode_start":
+            if self.first is None:
+                self.first = now
         elif event in ("text", "thought"):
             if p["delta"] and self.first is None:
                 self.first = now
@@ -66,12 +96,14 @@ class RunActivity:
             self.thought_done = True
         elif event == "count":
             n = p["tokens"]
-            if type(n) is int and n >= 0:
-                self.tokens = n
-                if self.first is None:
+            if type(n) is int and n >= self.last_count:
+                self.last_count = n
+                self.tokens = self.base_tokens + n
+                if n and self.first is None:
                     self.first = now
-                if n > 1 and now - self.first >= 0.1:
-                    self.rate = (n - 1) / (now - self.first)
+                    self.first_count = n
+                if self.first is not None and n > self.first_count and now - self.first >= 0.1:
+                    self.rate = (n - self.first_count) / (now - self.first)
         elif event == "rate":
             self.rate = p["value"]
         elif event == "step" and len(self.steps) < 40:
@@ -112,6 +144,7 @@ class RunActivity:
                 text=self.text,
                 thought=self.thought,
                 thoughtDone=self.thought_done,
+                decodeStarted=self.first is not None,
             )
         if self.image_count:
             data["imageCount"] = self.image_count

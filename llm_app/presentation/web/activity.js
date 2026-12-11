@@ -114,7 +114,7 @@ window.cgentActivity = function ({ make, iconNode, timeline }) {
       message.dataset.part = "text";
       parent.append(message);
     }
-    if (kind === "answer" || (live && r.model)) {
+    if (kind === "answer" || r.model || r.tokens != null || r.rate != null) {
       const model = (r.model || "")
         .replace(/\.gguf$/i, "")
         .replace(/-\d{5}-of-\d{5}$/, "");
@@ -126,7 +126,7 @@ window.cgentActivity = function ({ make, iconNode, timeline }) {
             ? r.rate + " tok/s"
             : model
               ? live
-                ? "速度待统计"
+                ? (r.decodeStarted ? "统计速度中" : "等待首个 token")
                 : "速度未提供"
               : "",
           r.tokens != null ? r.tokens + " tokens" : "",

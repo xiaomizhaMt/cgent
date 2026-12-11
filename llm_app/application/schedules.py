@@ -1,8 +1,9 @@
 """把桌面主人提出的定时要求转为本机时间表。模型只可选择已实现的任务类型。"""
 
-from datetime import datetime, time, timedelta
 import json
 import re
+from datetime import datetime, time, timedelta
+
 from ..contracts import GenerationOptions, ModelError
 
 PLAN_PROMPT = """你给本机用户安排定时任务。用户可以只说明目标，由你选择合理的首次时间与频率。
@@ -30,14 +31,18 @@ def schedule_request(text):
 
 
 _NUM = r"(?:\d{1,2}|[零〇一二两三四五六七八九十]{1,3})"
-_CLOCK = re.compile(rf"\s*(凌晨|清晨|早上|早晨|上午|中午|下午|傍晚|晚上|晚间)?\s*({_NUM})\s*"
-                    rf"(?:[:：](\d{{2}})|[点时](?:钟)?\s*(半|{_NUM}\s*分)?)")
+_CLOCK = re.compile(
+    rf"\s*(凌晨|清晨|早上|早晨|上午|中午|下午|傍晚|晚上|晚间)?\s*({_NUM})\s*"
+    rf"(?:[:：](\d{{2}})|[点时](?:钟)?\s*(半|{_NUM}\s*分)?)"
+)
 _PREFIX = re.compile(r"^(?:/定时\s*|请帮我|帮我|请)?\s*(每天|每日|每个工作日|工作日)\s*")
 _CHANNEL = r"(?:QQ|微信)"
 _INBOX = re.compile(
     rf"(?:请)?(?:帮我|替我|给我)?(?:查看|检查|看看|查询|汇总|整理|查一下)\s*(?:一下)?(?:我的)?\s*"
     rf"(?P<channels>{_CHANNEL}(?:\s*(?:与|和|及|、|/|以及)\s*{_CHANNEL})?)\s*"
-    r"(?:里|中)?(?:今天|今日)?(?:有没有|是否有|是否还有|有无|的)?(?:待办事项|待办|待处理事项)[。！!？? ]*", re.I)
+    r"(?:里|中)?(?:今天|今日)?(?:有没有|是否有|是否还有|有无|的)?(?:待办事项|待办|待处理事项)[。！!？? ]*",
+    re.I,
+)
 
 
 def _number(value):
@@ -58,34 +63,44 @@ def clock_request(text):
     prefix = _PREFIX.match(text.strip())
     if not prefix:
         return None
-    rest = text.strip()[prefix.end():]
+    rest = text.strip()[prefix.end() :]
     slots = set()
     period = None
     while match := _CLOCK.match(rest):
         raw_period, hour, minute, suffix = match.groups()
         period = raw_period or period
         h = _number(hour)
-        m = int(minute) if minute else 30 if suffix == "半" else _number(suffix[:-1].strip()) if suffix else 0
+        m = (
+            int(minute)
+            if minute
+            else 30
+            if suffix == "半"
+            else _number(suffix[:-1].strip())
+            if suffix
+            else 0
+        )
         if period:
             if h > 12:
-                if raw_period:
-                    raise ValueError("上午或晚上的时刻请用 1 至 12 点。")
+                if raw_period in {"凌晨", "清晨", "早上", "早晨", "上午"}:
+                    raise ValueError("上午与 24 小时时刻不一致，请核对执行时间。")
                 period = None  # 后一个显式 24 小时时刻
             elif period in {"下午", "傍晚", "晚上", "晚间"}:
                 h = h % 12 + (0 if h == 12 and period in {"晚上", "晚间"} else 12)
             elif period == "中午":
                 h = h + 12 if 1 <= h <= 6 else h
-            elif h == 12:
+            elif h == 12 and period == "凌晨":
                 h = 0
         if not 0 <= h < 24 or not 0 <= m < 60:
             raise ValueError("时刻超出范围，请输入 00:00 至 23:59。")
         slots.add(f"{h:02}:{m:02}")
-        rest = rest[match.end():].lstrip()
+        rest = rest[match.end() :].lstrip()
         sep = re.match(r"(?:以及|还有|与|和|及|、|，|,)\s*", rest)
-        if not sep or not _CLOCK.match(rest[sep.end():]):
+        if not sep or not _CLOCK.match(rest[sep.end() :]):
             break
-        rest = rest[sep.end():]
+        rest = rest[sep.end() :]
     if not slots:
+        return None
+    if re.match(r"(?:至|到|起至|-|—|~|～|\d|点|分)", rest):
         return None
     return ("weekdays" if "工作日" in prefix[1] else "daily", sorted(slots), rest.lstrip(" ，,"))
 
@@ -100,9 +115,21 @@ def explicit_inbox_plan(text, now):
         return None
     channels = match["channels"].upper()
     channel = "全部" if "QQ" in channels and "微信" in channels else "QQ" if "QQ" in channels else "微信"
-    title = f"检查{'QQ 和微信' if channel == '全部' else channel}待办"
-    job = {"kind": "inbox", "title": title, "instruction": title, "channel": channel, "repeat": rule,
-           "times": times, "minutes": 0, "first": datetime.combine(now.date(), time.fromisoformat(times[0])).timestamp()}
+    title = f"检查{' QQ 和微信' if channel == '全部' else ' QQ' if channel == 'QQ' else '微信'}待办"
+    day = now.date()
+    while rule == "weekdays" and day.weekday() > 4:
+        day += timedelta(days=1)
+    job = {
+        "kind": "inbox",
+        "title": title,
+        "instruction": title,
+        "channel": channel,
+        "repeat": rule,
+        "times": times,
+        "period": "今天" if re.search("今天|今日", goal) else "",
+        "minutes": 0,
+        "first": datetime.combine(day, time.fromisoformat(times[0])).timestamp(),
+    }
     job["next"] = advance(job, now.timestamp())
     return job
 
@@ -120,7 +147,9 @@ def advance(job, after):
     slots = [time.fromisoformat(s) for s in job["times"]] if job.get("times") else [origin.time()]
     day = now.date()
     while True:
-        if (rule != "weekdays" or day.weekday() < 5) and (rule != "weekly" or day.weekday() == origin.weekday()):
+        if (rule != "weekdays" or day.weekday() < 5) and (
+            rule != "weekly" or day.weekday() == origin.weekday()
+        ):
             for slot in slots:
                 candidate = datetime.combine(day, slot).timestamp()
                 if candidate > after:
@@ -146,14 +175,22 @@ def validate_plan(raw, now, clock=None):
         raise ValueError("不支持的定时任务类型")
     if job["repeat"] not in {"once", "daily", "weekdays", "weekly", "interval"}:
         raise ValueError("重复规则无效")
-    if type(job["minutes"]) is not int or (job["repeat"] == "interval" and not 1 <= job["minutes"] <= 525600):
+    if type(job["minutes"]) is not int or (
+        job["repeat"] == "interval" and not 1 <= job["minutes"] <= 525600
+    ):
         raise ValueError("重复间隔无效")
     first = datetime.strptime(job["first"], "%Y-%m-%dT%H:%M")
-    if "times" in value:
+    if value.get("times") not in (None, []):
         slots = value["times"]
-        if (job["repeat"] not in {"daily", "weekdays", "weekly"} or not isinstance(slots, list)
-                or not slots or any(not isinstance(s, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", s) for s in slots)
-                or first.strftime("%H:%M") not in slots):
+        if (
+            job["repeat"] not in {"daily", "weekdays", "weekly"}
+            or not isinstance(slots, list)
+            or not slots
+            or any(
+                not isinstance(s, str) or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", s) for s in slots
+            )
+            or first.strftime("%H:%M") not in slots
+        ):
             raise ValueError("times 应包含首次时刻，各项使用 24 小时制 HH:MM")
         job["times"] = sorted(set(slots))
     if job["repeat"] == "weekdays":

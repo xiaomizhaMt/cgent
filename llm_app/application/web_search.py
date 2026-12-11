@@ -7,6 +7,7 @@ import asyncio
 import json
 import math
 from .conversation_memory import contextualize, fit_notes
+from .turn_guidance import generate_final
 from dataclasses import dataclass, replace
 
 from ..contracts import (
@@ -167,7 +168,7 @@ class WebSearchAnswerer:
                      options: GenerationOptions | None = None, memory: str = "") -> ModelReply:
         explicit = self.is_command(text)
         if not explicit and not self.automatic_search:
-            return await self.model.generate(contextualize(messages, memory), options)
+            return await generate_final(self.model, contextualize(messages, memory), options)
         if not self.policy.enabled:
             raise SearchError(self.policy.unavailable_reason or "联网搜索已关闭，请在 config.py 开启 WEB_SEARCH_ENABLED 并重启对应入口。")
         validate_messages(messages)
@@ -179,7 +180,7 @@ class WebSearchAnswerer:
             decision = await self.decider.decide(messages, text=text)
             if not decision.search:
                 self.log("[联网判断] 模型选择直接回答。")
-                return await self.model.generate(contextualize(messages, memory), options)
+                return await generate_final(self.model, contextualize(messages, memory), options)
             self.log("[联网判断] 模型选择搜索。")
             query = decision.query
         if not query:
@@ -195,7 +196,7 @@ class WebSearchAnswerer:
         evidence, sources = self._evidence(hits, pages)
         self.log(f"[联网搜索] 返回 {len(hits)} 条，读取 {len(pages)} 篇正文；本轮使用 {len(sources)} 个来源。")
         # 只在本地最终生成时加入摘要。查询词生成与外部 HTTP 从未接收长期摘要。
-        result = await self.model.generate(self._messages(messages, evidence, memory), options)
+        result = await generate_final(self.model, self._messages(messages, evidence, memory), options)
         footer = source_footer(sources, summaries_only=not any(source.url in pages for source in sources))
         body = result.text
         if self.reply_char_limit is not None and len(body) + len(footer) > self.reply_char_limit:

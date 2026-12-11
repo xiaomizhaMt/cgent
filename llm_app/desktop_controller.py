@@ -22,9 +22,11 @@ from .application.inbox_query import inbox_query
 from .activity import RunActivity, observer, step
 from .adapters.context_meter import measure
 from .application.durable_memory import memory_command, explicit_preference, supplement
+from .application.memory_edit import propose_memory_edit
 from .memory_text import SECRET
 from .desktop_runtime import DesktopSession
 from .desktop_qq_repair import QQConnectionRepair
+from .desktop_queue import TurnQueue
 from .desktop_maintenance import DesktopMaintenance, maintenance_request
 from .desktop_faults import FaultMonitor
 from .desktop_tools import WorkTools
@@ -96,6 +98,7 @@ class Controller:
         self.recovery = MailRecovery(self)
         self.schedules = ScheduleDesk(self)
         self.delivery = Delivery(self)
+        self.chat_queue = TurnQueue(self)
         self.api_history = []
         self.live_run = None
         self.mail.refresh()
@@ -291,6 +294,8 @@ class Controller:
 
     async def stop(self):
         self.closing = True
+        if self.chat_queue.items:
+            self.chat_queue.paused = True
         current = self.active
         try:
             await self.faults.stop()
@@ -320,6 +325,7 @@ class Controller:
         model, qq, url = self.session.snapshot()
         return dict(
             started=self.session.started,
+            chatQueue=self.chat_queue.view(), activeAction=self.active_action,
             modelDefaults=self.models.defaults(),
             model=model,
             qq=qq,
@@ -444,7 +450,9 @@ class Controller:
             f"{'预览' if box.dry_run else '已发送'} · QQ {draft.account} → {draft.target}\n{body}\n{receipt}"
         )
 
-    async def turn(self, text):
+    async def turn(self, text, *, entry=None):
+        images = entry.images if entry is not None else self.tools.images
+        source = entry.source if entry is not None else self.tools.source
         text = text.strip()
         if not text or len(text) > 5000:
             raise ValueError("请输入 1～5000 个字符。")
@@ -452,7 +460,7 @@ class Controller:
             op={"停止电脑任务":"stop","暂停电脑任务":"pause","继续电脑任务":"resume"}[text]
             await self.computer.command(op,self.computer.job["id"])
             return {"message":self.computer.job["stage"] or self.computer.job["result"]}
-        maintenance = maintenance_request(text) if not self.tools.images else None
+        maintenance = maintenance_request(text) if not images else None
         if maintenance:
             self.add("user", text, contextual=False)
             with step("本机维护"):
@@ -483,8 +491,8 @@ class Controller:
                 result = self.note_change(verb, title, body, before)
             self.add("tool", result, contextual=False)
             return {"message": result}
-        if self.tools.images:
-            imgs = self.tools.images[:]
+        if images:
+            imgs = list(images)
             if self.live_run:
                 self.live_run.image_count = len(imgs)
                 self.live_run.images = [
@@ -495,7 +503,8 @@ class Controller:
             recall = await self._recall(before, text, vision=True)
             with step("查看图片"):
                 answer = await self.tools.vision.describe(imgs, text, recall.history, memory=recall.summary)
-            del self.tools.images[: len(imgs)]
+            if entry is None:
+                del self.tools.images[: len(imgs)]
             if self.session.started:
                 self.latest_draft = answer
                 self.add("answer", answer)
@@ -624,16 +633,17 @@ class Controller:
             if text.startswith("填写") and not value:
                 raise ValueError("填写指令请写明“为”以及内容。")
             return self.tools.browser_plan(idx, value)
-        if text.startswith("/search") or self.tools.source is None:
+        if text.startswith("/search") or source is None:
             model = self.session.answerer
             recall = (
                 Recall("", list(self.api_history))
                 if self.providers.remote
                 else await self._recall(before, text)
             )
-            reply = await model.answer(
-                recall.history + [{"role": "user", "content": text}], text=text, memory=recall.summary
-            )
+            with self.chat_queue.steering(entry):
+                reply = await model.answer(
+                    recall.history + [{"role": "user", "content": text}], text=text, memory=recall.summary
+                )
             answer = reply.text
             if self.live_run and getattr(reply, "thinking", "") and not self.live_run.thought:
                 self.live_run.thought = reply.thinking[-32000:]
@@ -641,16 +651,18 @@ class Controller:
             recall = (
                 Recall("", list(self.api_history))
                 if self.providers.remote
-                else await self._recall(before, text, extra_chars=min(12000, len(self.tools.source.text)))
+                else await self._recall(before, text, extra_chars=min(12000, len(source.text)))
             )
-            answer = await self.session.editor.compose(
-                text, self.tools.source, memory=recall.summary, history=recall.history
-            )
+            with self.chat_queue.steering(entry):
+                answer = await self.session.editor.compose(
+                    text, source, memory=recall.summary, history=recall.history
+                )
         self.latest_draft = answer
         if self.providers.remote:
             self.api_history = (
                 self.api_history
-                + [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
+                + [{"role": "user", "content": self.chat_queue.guided_text(text) if entry else text},
+                   {"role": "assistant", "content": answer}]
             )[-10:]
             room = max(0, (self.providers.remote.context - self.providers.remote.limit) // 3)
             while self.api_history and sum(len(m["content"]) for m in self.api_history) > room:
@@ -755,7 +767,18 @@ class Controller:
             self.faults.boot_ready()
         return result
 
-    async def _execute(self, name, d):
+    async def _execute(self, name, d, *, queued_entry=None):
+        if name == "queue_action":
+            return self.chat_queue.action(d)
+        if name == "queue_submit" and not self.closing:
+            return self.chat_queue.submit(d)
+        if name == "turn" and "queued" in d and not self.closing:
+            return await self.chat_queue.run(d["queued"])
+        if name in ("image", "remove_image") and self.session.started and not self.closing:
+            if name == "image":
+                return await self.tools.attach_image(d["name"], d["data"])
+            self.tools.images.pop(self.tools.item(list(range(len(self.tools.images))), d["index"]))
+            return None
         if name == "repair_log":
             def listing():
                 rows = []
@@ -826,7 +849,9 @@ class Controller:
                 raise ValueError("正在停止。")
             self.active = asyncio.current_task()
             self.active_action = name
-            self.busy = {"turn": "处理中", "switch_account": "正在连接账号", "start": "正在启动"}.get(
+            self.busy = {"turn": "处理中", "switch_account": "正在连接账号", "start": "正在启动",
+                         "memory_adjust": "正在调整记忆", "memory_compact": "正在压缩对话上下文",
+                         "schedule_create": "正在安排定时任务"}.get(
                 name, ""
             )
             t = self.tools
@@ -961,6 +986,31 @@ class Controller:
                     result = self.note_change(op, d.get("title", ""), d.get("body", ""))
                     self.rev += 1
                     return result
+                if name == "memory_adjust":
+                    before, cp = self.journal.notes(), self.journal.checkpoint()
+                    by_id = {n["id"]: n for n in before}
+                    window = (self.session.external_context or (self.cfg.NUM_CTX,))[0]
+                    changes, summary = await propose_memory_edit(
+                        self.mail.model(), d.get("text"), before, cp.notes, max(256, min(32000, window - 1400))
+                    )
+                    preview = []
+                    for change in changes:
+                        if change["op"] != "add":
+                            old = by_id[change["id"]]
+                            preview.append(f"− #{old['id']} {old['title']} · {old['body']}")
+                        if change["op"] != "forget":
+                            preview.append(f"+ {change['title']} · {change['body']}")
+                    if summary is not None and summary != cp.notes:
+                        preview.extend(["原摘要\n" + cp.notes, "新摘要\n" + summary])
+                    if not preview:
+                        return "模型判断当前记忆无需调整。"
+                    async def apply_memories():
+                        self.journal.apply_memory_edit(before, changes, cp, summary)
+                        self.saved_notes = self.journal.notes()
+                        self.memory_status = self.journal.info()
+                        self.rev += 1
+                        return "记忆已更新。"
+                    return t.plan("核对记忆调整", "\n".join(preview), apply_memories)
                 if name == "memory_toggle":
                     self.memory_enabled = d.get("enabled") is True
                     self.settings(memory_enabled=self.memory_enabled)
@@ -981,7 +1031,7 @@ class Controller:
                     self.rev += 1
                     return None
                 if name == "turn" and not self.session.started and maintenance_request(d.get("text", "")):
-                    return await self.turn(d["text"])
+                    return await self.turn(d["text"], entry=queued_entry)
                 if not self.session.started:
                     raise ValueError("请先点击启动。")
                 if name == "archive_use":
@@ -995,7 +1045,7 @@ class Controller:
                     t.source = Source(f"历史原文 #{row['id']}", excerpt)
                     return {"title": t.source.title}
                 if name == "turn":
-                    return await self.turn(d.get("text", ""))
+                    return await self.turn(d.get("text", ""), entry=queued_entry)
                 if name == "memory_compact":
                     if not self.memory_enabled:
                         raise ValueError("请先开启对话记忆。")
@@ -1195,11 +1245,6 @@ class Controller:
                     return t.save_plan(d["text"], dest=d["path"], use_opened=d.get("edit", False))
                 if name == "detach":
                     t.source = None
-                    return None
-                if name == "image":
-                    return await t.attach_image(d["name"], d["data"])
-                if name == "remove_image":
-                    t.images.pop(t.item(list(range(len(t.images))), d["index"]))
                     return None
                 if name == "windows":
                     return await t.refresh_windows()

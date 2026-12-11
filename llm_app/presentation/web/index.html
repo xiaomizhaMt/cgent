@@ -19,7 +19,7 @@
 <p id="computerGoal"></p><p id="computerResult" role="status"></p><details id="computerHistory"><summary>执行步骤</summary><ol id="computerSteps"></ol></details>
 <div id="computerPending"></div><div id="computerActions" class="work-actions"></div></section>
 <section id="workTray" class="conversation-sheet" role="region" aria-labelledby="workTitle" hidden><div class="sheet-head"><div><h2 id="workTitle" tabindex="-1"></h2><p id="workCaption" class="note" hidden></p></div><button type="button" id="closeWork" class="icon" aria-label="收起工具" title="收起工具">×</button></div><div id="workBody" class="sheet-body"></div></section>
-<div id="composerWrap"><div id="contextRow"></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Enter 发送 · Shift+Enter 换行" aria-label="对话输入"></textarea>
+<div id="composerWrap"><section id="turnQueue" aria-label="待发送消息" hidden><div class="queue-head"><span id="queueTitle"></span><button id="resumeQueue" class="text-action" hidden>继续队列</button></div><div id="queueItems"></div></section><div id="contextRow"></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Enter 发送 · Shift+Enter 换行" aria-label="对话输入"></textarea>
 <div class="composebar"><button type="button" id="workMenu" class="icon" title="使用本机工具" aria-label="使用本机工具" aria-controls="workTray" aria-expanded="false">＋</button><button id="attachBtn" class="icon" title="附加图片" aria-label="附加图片">⊕</button><button id="attachFile" class="icon" title="选择本地文件" aria-label="选择文件">▱</button>
 <span class="spacer"></span><button id="sendBtn" title="发送" aria-label="发送提问">↑</button></div></div></div>
 <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" multiple hidden></section>
@@ -52,7 +52,7 @@
 <div class="bar"><button id="saveSystemPrompt" class="primary">保存对话提示词</button><button id="goReplyPreset" class="text-action">编辑 QQ / 微信回复提示词</button><span id="systemPromptState" class="note" role="status"></span></div>
 <details class="prompt-library"><summary>我的提示词预设</summary><div class="bar"><select id="presetList" aria-label="已保存的提示词预设"></select><button id="usePreset">应用到普通对话</button><button id="removePreset">删除预设</button></div>
 <div class="bar"><input id="presetName" maxlength="60" placeholder="给当前提示词起个名字" aria-label="预设名称"><button id="storePreset">保存当前文本为预设</button></div><p id="presetNote" class="note" role="status"></p></details>
-</div><div class="setting-group"><h3>模型来源</h3>
+</div><div class="setting-group"><h3>对话输入</h3><label>生成时发送新消息 <select id="sendMode"><option value="queue">加入队列（默认）</option><option value="steer">引导当前回复，可用时插入</option><option value="interrupt">停止本轮，优先发送新消息</option></select></label></div><div class="setting-group"><h3>模型来源</h3>
 <div class="bar"><select id="providerMode" aria-label="模型来源"><option value="local">本地 llama.cpp</option><option value="api">第三方 API（兼容 Chat Completions）</option></select></div>
 <div id="providerFields" hidden><div class="bar"><input id="providerBase" aria-label="API 基础地址" placeholder="https://服务地址/v1"><input id="providerModel" aria-label="API 模型 ID" placeholder="模型 ID"></div>
 <div class="bar"><input type="password" id="providerKey" aria-label="API 密钥" placeholder="API 密钥（已有密钥时留空保留）" autocomplete="off"></div>
@@ -67,23 +67,28 @@
 <div class="bar"><button id="readLlama">读取该模型的 Llama App 预设</button><button id="applyModel" class="primary">保存并应用</button></div>
 <div id="modelApplied" class="note path"></div>
 </div><div class="setting-group"><h3>对话记忆</h3>
-<label><input type="checkbox" id="memoryEnabled"> 自动整理旧对话</label>
-<div class="bar"><label>整理策略 <select id="memoryStrategy"><option value="adaptive">按上下文占用（推荐）</option><option value="classic">固定轮数与字符</option></select></label></div>
-<label><input id="longEnabled" type="checkbox"> 使用长期记忆并自动回查相关原文</label><br>
-<label><input id="autoNotes" type="checkbox"> 自动记住我明确说出的长期偏好</label>
+<button id="openMemory" aria-haspopup="dialog">查看记忆</button>
 <div class="note" id="memoryStatus" aria-live="polite"></div>
-<details><summary>管理长期记忆</summary><p class="note">例如在对话中说「记住 项目代号：蓝桥」。更正会替换同名条目。忘记条目会停止引用这条记忆，独立的聊天原文仍保留。</p>
-<div id="longNotes" class="memory-items"></div><div class="bar"><input id="noteName" maxlength="80" aria-label="记忆名称" placeholder="名称"><input id="noteBody" maxlength="1500" aria-label="记忆内容" placeholder="希望长期保留的内容"><button id="saveNote">保存记忆</button></div></details>
-<div id="recallLinks" class="bar"></div>
-<details><summary>查看当前摘要</summary><pre id="memoryNotes"></pre></details>
-<div class="bar"><button id="compactMemory">立即整理</button><input id="historyQuery" placeholder="输入旧对话中的关键词" aria-label="搜索聊天原文"><button id="searchArchive">查找原文</button></div>
-<div class="list" id="archiveList"></div><div class="bar"><button id="olderRecords" hidden>更早的记录</button></div>
-<details id="archiveDetail" hidden><summary id="archiveTitle">原文</summary><pre id="archiveText"></pre><button id="useArchive">把原文或选段带入对话</button></details>
 </div>
 <h3>服务</h3><div id="serviceInfo" class="note"></div><div class="bar"><button id="power2">停止服务</button><button id="clear">清空连续对话</button><button id="openLogs" class="log-link" aria-haspopup="dialog">查看日志</button></div></section>
 </div></section></div><div id="toast" role="status" hidden></div>
 <dialog id="dialog"><div class="dialoginside"><h3 id="dialogTitle"></h3><pre id="detail"></pre><div class="bar"><button id="dismiss">取消</button><button class="primary" id="approve">确认执行</button></div></div></dialog>
 <dialog id="taskDialog"><div class="dialoginside"><div class="bar"><h3 id="taskTitle">事项详情</h3><button id="closeTask">关闭</button></div><div id="taskContent"></div></div></dialog>
+<dialog id="queueEditDialog" aria-labelledby="queueEditTitle"><div class="dialoginside"><h3 id="queueEditTitle">编辑排队消息</h3><textarea id="queueEditText" aria-label="排队消息内容" rows="3" maxlength="5000"></textarea><div class="bar"><button id="queueEditCancel">取消</button><button id="queueEditSave" class="primary">保存</button></div></div></dialog>
+<div id="queueMenu" popover="auto" role="group" aria-label="排队消息操作"><button id="queueFirst">移到队首</button><button id="queueEdit">编辑消息</button></div>
+<dialog id="memoryDialog" aria-labelledby="memoryTitle"><div class="dialoginside">
+<div class="log-heading"><h3 id="memoryTitle">查看记忆</h3><button id="closeMemory" aria-label="关闭记忆">关闭</button></div>
+<div class="log-body"><h4>长期记忆</h4><div id="longNotes" class="memory-items"></div>
+<h4>对话摘要</h4><pre id="memoryNotes"></pre><button id="compactMemory" title="用本地模型压缩早期对话，保留近期原文">压缩对话上下文</button>
+<h4><label for="memoryInstruction">调整记忆</label></h4><textarea id="memoryInstruction" rows="2" maxlength="1600" placeholder="例如：记住我偏好简洁中文，或把 #2 和 #3 合并"></textarea>
+<div class="bar"><button id="adjustMemory" class="primary">让模型调整</button><span id="memoryEditStatus" class="note" role="status"></span></div>
+<details><summary>记忆设置</summary><label><input type="checkbox" id="memoryEnabled"> 自动整理旧对话</label>
+<div class="bar"><label>整理策略 <select id="memoryStrategy"><option value="adaptive">按上下文占用（推荐）</option><option value="classic">固定轮数与字符</option></select></label></div>
+<label><input id="longEnabled" type="checkbox"> 使用长期记忆并回查相关原文</label><br><label><input id="autoNotes" type="checkbox"> 自动记住明确的长期偏好</label></details>
+<details id="memoryArchive"><summary>查找聊天原文</summary><div id="recallLinks" class="bar"></div>
+<div class="bar"><input id="historyQuery" placeholder="输入关键词" aria-label="搜索聊天原文"><button id="searchArchive">查找原文</button></div><div class="list" id="archiveList"></div><div class="bar"><button id="olderRecords" hidden>更早的记录</button></div>
+<details id="archiveDetail" hidden><summary id="archiveTitle">原文</summary><pre id="archiveText"></pre><button id="useArchive">把原文或选段带入对话</button></details></details>
+</div></div></dialog>
 <dialog id="logDialog" aria-labelledby="logTitle"><div class="dialoginside"><div class="log-heading"><h3 id="logTitle">日志</h3><button id="closeLogs" aria-label="关闭日志" autofocus>关闭</button></div><div class="log-body"><h4>源码修复</h4><div id="repairCases"></div><h4>维护记录</h4><pre id="maintenanceLogs"></pre><h4>运行日志</h4><pre id="logs"></pre></div></div></dialog>
 <button id="reminderBadge" hidden aria-live="polite"></button>
 <script nonce="__NONCE__">__MAIL_UI__</script><script nonce="__NONCE__">__ACTIVITY_UI__</script><script nonce="__NONCE__">__WORK_UI__</script><script nonce="__NONCE__">__PREFS_UI__</script><script nonce="__NONCE__">__SCRIPT__</script></body></html>

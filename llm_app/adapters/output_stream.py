@@ -5,6 +5,9 @@ import codecs
 import re
 from ..activity import emit
 
+_REMAIN = re.compile(rb"\bn_remain:\s*(\d+)\s*$")
+_EVAL_RATE = re.compile(rb":\s+eval time\s*=[^(]+\([^,]+,\s*([\d.]+) tokens per second")
+
 
 class OutputParts:
     markers = ("<think>", "</think>", "<|im_end|>", "<|endoftext|>", "[end of text]")
@@ -33,7 +36,8 @@ class OutputParts:
                     0
                     if final
                     else max(
-                        (k for m in self.markers for k in range(1, len(m)) if buf.endswith(m[:k])), default=0
+                        (k for m in self.markers for k in range(1, len(m)) if buf.endswith(m[:k])),
+                        default=0,
                     )
                 )
                 self.tail = buf[-keep:] if keep else ""
@@ -58,17 +62,22 @@ async def read_completion(process, settings):
         return "".join(items).encode("utf-8")
 
     async def diagnostics():
+        def observe_line(line):
+            count = _REMAIN.search(line)
+            if count:
+                emit("count", tokens=settings.max_tokens - int(count[1]))
+            match = _EVAL_RATE.search(line)
+            if match:
+                emit("rate", value=float(match[1]))
+
         tail = b""
         while data := await process.stderr.read(8192):
             lines = (tail + data).split(b"\n")
             tail = lines.pop()[-8192:]
             for line in lines:
-                count = re.search(rb"\bn_remain:\s*(\d+)\s*$", line)
-                if count:
-                    emit("count", tokens=settings.max_tokens - int(count[1]))
-                match = re.search(rb":\s+eval time\s*=[^(]+\([^,]+,\s*([\d.]+) tokens per second", line)
-                if match:
-                    emit("rate", value=float(match[1]))
+                observe_line(line)
+        if tail:
+            observe_line(tail)
 
     async with asyncio.TaskGroup() as tasks:
         stdout = tasks.create_task(output())

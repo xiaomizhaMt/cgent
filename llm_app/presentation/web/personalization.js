@@ -83,12 +83,19 @@ window.cgentPreferences = function ({
       }
     };
   }
-  clicks("saveNote", async () => {
-    const title = $("noteName").value.trim(),
-      body = $("noteBody").value.trim();
-    warn(await run("memory_note", { op: "save", title, body }));
-    $("noteName").value = "";
-    $("noteBody").value = "";
+  clicks("openMemory", () => $("memoryDialog").showModal());
+  clicks("closeMemory", () => $("memoryDialog").close());
+  $("memoryDialog").addEventListener("close", () => $("openMemory").focus());
+  clicks("adjustMemory", async () => {
+    const text = $("memoryInstruction").value.trim();
+    if (!text) return $("memoryInstruction").focus();
+    $("memoryEditStatus").textContent = "本地模型正在拟定改动…";
+    try {
+      const result = await run("memory_adjust", { text });
+      $("memoryEditStatus").textContent = result?.plan ? "请核对本次调整。" : result;
+    } catch (error) {
+      $("memoryEditStatus").textContent = error.message;
+    }
   });
   function btn(label, fn) {
     const b = make("button", label);
@@ -103,6 +110,7 @@ window.cgentPreferences = function ({
   }
   async function original(id) {
     const row = await call("archive_entry", { id });
+    if ($("memoryDialog").open) $("memoryDialog").close();
     showOriginal(row);
   }
   function update(s) {
@@ -132,10 +140,9 @@ window.cgentPreferences = function ({
         r.append(make("span", "#" + n.id + " · " + n.title + "　" + n.body));
         if (n.source_id) r.append(btn("原文", () => original(n.source_id)));
         r.append(
-          btn("修改", () => {
-            $("noteName").value = n.title;
-            $("noteBody").value = n.body;
-            $("noteBody").focus();
+          btn("调整", () => {
+            $("memoryInstruction").value = "调整 #" + n.id + "（" + n.title + "）：";
+            $("memoryInstruction").focus();
           }),
           btn("忘记", async () => {
             if (confirm("忘记「" + n.title + "」这条长期记忆？"))

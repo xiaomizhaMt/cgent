@@ -130,7 +130,7 @@ class ScheduleDesk:
                         for c in ([channel] if channel else ["QQ", "微信"])
                     ):
                         raise ValueError("当前账号与创建任务时不同，未读取收件。")
-                    result = await self.app.mail.lookup(InboxQuery(True, channel, "今天", mine=True))
+                    result = await self.app.mail.lookup(InboxQuery(True, channel, job.get("period", "今天"), mine=True))
                 else:
                     query = "/search " + job["instruction"]
                     reply = await self.app.session.answerer.answer(

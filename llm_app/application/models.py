@@ -7,10 +7,11 @@ from .search_decision import MAX_DECISION_TOKENS, SEARCH_DECISION_SYSTEM_PROMPT
 from .conversation_memory import MAX_SUMMARY_TOKENS, SUMMARY_PROMPT
 from .mail_assistant import TODO_PROMPT
 from .followup import FOLLOWUP_PROMPT
-from ..activity import emit, observer, step
+from ..activity import emit, metrics_only, step
 from .schedules import PLAN_PROMPT
 from .computer_steps import PLANNER_PROMPT
 from .fault_diagnosis import EXPECTATION_PROMPT, REPAIR_PROMPT
+from .memory_edit import EDIT_PROMPT
 
 
 class ModelService:
@@ -70,6 +71,9 @@ class ModelService:
             elif options.purpose in ("inbox_tasks","inbox_followup"):
                 system_prompt=TODO_PROMPT if options.purpose=="inbox_tasks" else FOLLOWUP_PROMPT
                 inference_options=replace(inference_options,thinking=False,temperature=0.,max_tokens=min(options.max_tokens or 650,800))
+            elif options.purpose == "memory_edit":
+                system_prompt = EDIT_PROMPT
+                inference_options = replace(inference_options, thinking=False, temperature=0.0, max_tokens=1000)
             elif options.purpose == "conversation_summary":
                 system_prompt = SUMMARY_PROMPT
                 inference_options = replace(inference_options, thinking=False, temperature=0.0,
@@ -104,14 +108,10 @@ class ModelService:
             labels = {"search_decision":"判断是否联网", "conversation_summary":"整理对话摘要",
                       "inbox_tasks":"提取待办","inbox_followup":"判断跟进","schedule_plan":"规划定时任务",
                       "outbound_draft":"本地拟写消息"}
-            if internal:
-                with step(labels.get(options.purpose, "执行模型辅助任务")):
-                    token = observer.set(None)
-                    try:
-                        return await backend.generate(cleaned, inference_options)
-                    finally:
-                        observer.reset(token)
             emit("model", name=backend.info.model)
+            if internal:
+                with step(labels.get(options.purpose, "执行模型辅助任务")), metrics_only():
+                    return await backend.generate(cleaned, inference_options)
             return await backend.generate(cleaned, inference_options)
 
     async def generate(self, messages: list[Message], options: GenerationOptions | None = None):
