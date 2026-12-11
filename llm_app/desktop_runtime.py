@@ -35,6 +35,7 @@ class DesktopSession:
         self.started = False
         self.external_context = None
         self.configure_qq = None
+        self.prepare_qq_ports = None
         self.qq_wake = asyncio.Event()
         self._lifecycle = asyncio.Lock()
 
@@ -168,6 +169,11 @@ class DesktopSession:
                     )
                 if runtime.bridge and verified_gateway and await verified_gateway.prime():
                     runtime.bridge = None
+                elif runtime.bridge and verified_gateway and self.prepare_qq_ports:
+                    # 只在即将启动本组的桥接器时调整，运行中的外部实例由原启动者管理。
+                    ui = urlsplit(runtime.bridge.webui_url)
+                    if ui.hostname and not await listening(ui.hostname,ui.port or 80):
+                        await self.prepare_qq_ports()
                 await runtime.run()
                 if self.started:
                     self.qq_error = "QQ 服务已退出，详见运行记录"

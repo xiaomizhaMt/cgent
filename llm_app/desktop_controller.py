@@ -74,6 +74,7 @@ class Controller:
         self.auto_reply = self.prefs.get("auto_reply", False) is True
         self.qq_pinned = self.prefs.get("qq_account_mode") == "pinned"
         self.session.configure_qq = self._configure_qq
+        self.session.prepare_qq_ports = self._prepare_qq_ports
         self.rev = 0
         self.gate = asyncio.Lock()
         self.active = None
@@ -238,6 +239,16 @@ class Controller:
         gateway = DesktopQQAccounts(candidates, preferred, lambda a: local_client(self.cfg, a), selected)
         runtime.gateway = runtime.chat.sender = gateway
         return gateway
+
+    async def _prepare_qq_ports(self):
+        from .adapters.onebot_ports import repair_account_ports
+        old=self.account
+        new,changes=await asyncio.to_thread(repair_account_ports,self.cfg.SNOWLUMA_DIR,old)
+        if not changes or self.account!=old:return
+        self.account=new
+        self.choices=account_choices(self.cfg)
+        self.settings(account=new[0],endpoint=new[1])
+        self.log("已避开 Windows 保留端口 · "+"，".join(f"{k} {a} → {b}" for k,a,b in changes))
 
     def retry_qq(self):
         if self.no_qq:
