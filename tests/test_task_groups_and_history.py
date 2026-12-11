@@ -1,0 +1,247 @@
+"""验证多条原文对应同一事项、同群追问及上下文计量，数据仅写入临时目录。"""
+
+import json
+import time
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock
+
+import config
+from llm_app.activity import RunActivity, observer
+from llm_app.adapters.assistant_store import DesktopStore
+from llm_app.adapters.mail_store import MailStore
+from llm_app.application.chat_sources import answer_from_sources, request_kind
+from llm_app.application.inbox_review import review_batch
+from llm_app.application.qq_chat import BotPolicy
+from llm_app.application.task_grouping import group_tasks
+from llm_app.contracts import ModelError, ModelReply
+from llm_app.desktop_controller import Controller
+
+
+class TasksAndHistory(IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        cfg = SimpleNamespace(**{k: v for k, v in vars(config).items() if k.isupper()})
+        cfg.PROJECT_DIR = cfg.SNOWLUMA_DIR = self.root
+        self.c = Controller(cfg, no_qq=True, store=DesktopStore(self.root / "private"))
+        self.c.account = (12000, "")
+        self.c.session.started = True
+        self.mail = self.c.mail
+        self.scopes = self.mail.scopes()
+        self.db = self.mail.db
+        self.t = time.time() - 20
+
+    def source(self, mid, body, target=42000):
+        return self.db.append(
+            "QQ",
+            "12000",
+            "group",
+            str(target),
+            "测试课程",
+            44000,
+            str(mid),
+            body,
+            self.t + mid,
+            "incoming",
+            False,
+        )
+
+    def task(self, mid, body):
+        source = self.source(mid, body)
+        self.db.commit(
+            [self.db.source(self.scopes, source)],
+            [dict(source=source, title=body, quote=body, due="", ownership="uncertain")],
+        )
+        return source, self.db.tasks(self.scopes)[0]["id"]
+
+    async def test_existing_items_consolidate_with_no_new_mail_and_survive_restart(self):
+        s1, a = self.task(1, "周五提交纸质作业")
+        s2, b = self.task(2, "打印时首页请写学号")
+        _, other = self.task(3, "没检查过的同学另外去实验室检查")
+        self.db.edit_task(self.scopes, a, follow="待我回复", starts="", ends="", remind="2026-12-18T09:00")
+        with self.db.db() as db:
+            self.db.propose_deadline(db, b, s2, "2026-12-18", "来源要求", "首页请写学号")
+        self.db.resource(self.scopes, b, "网页", "https://example.org/course")
+        self.c.session.service = AsyncMock()
+        assigned = {
+            str(a): None,
+            str(b): dict(same_as=a, title="提交纸质作业", quote="首页请写学号", anchor_quote="提交纸质作业"),
+            str(other): None,
+        }
+        self.c.session.service.generate.return_value = ModelReply(
+            json.dumps({"assignments": assigned}, ensure_ascii=False), "", 0
+        )
+        report = await self.mail.review()
+        self.assertEqual(self.c.session.service.generate.await_args.args[1].purpose, "inbox_group")
+        self.assertEqual(len(report["tasks"]), 2)
+        await self.mail.review()
+        self.assertEqual(self.c.session.service.generate.await_count, 1)
+        store = MailStore(self.root / "private")
+        row = store.details(self.scopes, b)
+        self.assertEqual((row["id"], row["title"], row["remind"]), (a, "提交纸质作业", "2026-12-18T09:00"))
+        self.assertEqual({e["id"] for e in row["events"]}, {s1, s2})
+        self.assertEqual(row["resources"][0]["location"], "https://example.org/course")
+        store.decide_deadline(self.scopes, b, row["deadline_proposal"]["id"], "accept")
+        self.assertEqual(store.details(self.scopes, a)["deadline_at"], "2026-12-18")
+        _, _, found = store.inbox_lookup(self.scopes, None, tasks=True, incoming=True, mine=False, follow="")
+        self.assertEqual({r["id"] for r in found}, {a, other})
+        self.assertEqual(len(store.tasks(self.scopes, active=False)), 2)
+        with self.assertRaises(ValueError):
+            store.details([("QQ", "99999")], b)
+        store.complete(self.scopes, b)
+        self.assertEqual([r["id"] for r in store.tasks(self.scopes)], [other])
+        self.assertEqual(store.source(self.scopes, s2)["text"], "打印时首页请写学号")
+
+    async def test_invalid_cross_scope_and_changed_state_never_merge(self):
+        s1, a = self.task(1, "提交报告")
+        s2, b = self.task(2, "注明姓名")
+        ((key, items, digest),) = self.db.ungrouped_batches(self.scopes)
+        model = AsyncMock()
+        model.generate.return_value = ModelReply(
+            json.dumps(
+                {
+                    "assignments": {
+                        str(a): None,
+                        str(b): dict(same_as=a, title="报告", quote="不存在", anchor_quote="报告"),
+                    }
+                }
+            ),
+            "",
+            0,
+        )
+        with self.assertRaises(ModelError):
+            await group_tasks(model, items)
+        with self.assertRaises(ValueError):
+            self.db.group_if_current(key, digest, [("非法合并", [a, 99])])
+        self.db.edit_task(self.scopes, b, follow="", starts="", ends="", remind="2026-12-20T09:00")
+        self.assertIsNone(self.db.group_if_current(key, digest, [("报告", [a, b])]))
+        for tid, mid, date, quote in [(a, s1, "2026-12-18", "提交报告"), (b, s2, "2026-12-20", "注明姓名")]:
+            with self.db.db() as db:
+                self.db.propose_deadline(db, tid, mid, date, "已核对", quote)
+            self.db.decide_deadline(
+                self.scopes, tid, self.db.details(self.scopes, tid)["deadline_proposal"]["id"], "accept"
+            )
+        ((key, items, digest),) = self.db.ungrouped_batches(self.scopes)
+        self.assertEqual(self.db.group_if_current(key, digest, [("报告", [a, b])]), 0)
+        self.assertEqual(len(self.db.tasks(self.scopes)), 2)
+
+    async def test_same_batch_and_later_supplements_retain_all_sources(self):
+        first = self.source(1, "请交报告")
+        second = self.source(2, "封面要写姓名")
+        rows = self.db.pending(self.scopes)
+        engine = AsyncMock()
+        engine.generate.return_value = ModelReply(
+            json.dumps(
+                dict(
+                    seen=[first, second],
+                    actions=[
+                        dict(source=first, state="mine", title="交报告", quote="交报告"),
+                        dict(
+                            source=second,
+                            state="supplement",
+                            previous=first,
+                            title="交含署名封面的报告",
+                            quote="封面要写姓名",
+                        ),
+                    ],
+                )
+            ),
+            "",
+            0,
+        )
+        self.db.commit_review(rows, await review_batch(engine, rows, self.db.follow_context(rows[0])))
+        (task,) = self.db.tasks(self.scopes)
+        self.db.edit_task(self.scopes, task["id"], follow="待我回复", starts="", ends="", remind="")
+        third = self.source(3, "电子版也交一份")
+        row = self.db.source(self.scopes, third)
+        engine.generate.return_value = ModelReply(
+            json.dumps(
+                dict(
+                    seen=[third],
+                    actions=[
+                        dict(
+                            source=third,
+                            state="supplement",
+                            **{"for": task["id"]},
+                            title="提交署名报告及电子版",
+                            quote="电子版也交一份",
+                        )
+                    ],
+                )
+            ),
+            "",
+            0,
+        )
+        self.db.commit_review([row], await review_batch(engine, [row], self.db.follow_context(row)))
+        self.assertEqual(self.db.tasks(self.scopes)[0]["source_count"], 3)
+        self.assertEqual(
+            {e["id"] for e in self.db.details(self.scopes, task["id"])["events"]}, {first, second, third}
+        )
+
+    async def test_earlier_query_pins_group_and_cursor_after_reopen(self):
+        self.source(1, "先前的课程通知")
+        latest = self.source(2, "周一上午九点上课")
+        chat = dict(channel="QQ", account="12000", kind="group", target="42000", name="测试课程")
+        ref = dict(
+            chat=chat,
+            question="周一在哪里上课",
+            before=[self.t + 2, latest],
+            cursor="2",
+            cursor_time=self.t + 2,
+        )
+        self.c.history = [dict(id=1, kind="answer", text="原文", run={"research": ref})]
+        gateway = AsyncMock()
+        gateway.connected = True
+        gateway.call_action.return_value = {"messages": []}
+        self.c.session.qq = SimpleNamespace(
+            gateway=gateway, chat=SimpleNamespace(self_id=12000, connected=True, policy=BotPolicy())
+        )
+        self.c.session.service = AsyncMock()
+        question = "在哪个实验室，查看同群聊更早的聊天记录"
+        self.assertEqual(request_kind(question), "facts")
+        trace = RunActivity("查证")
+        token = observer.set(trace.event)
+        try:
+            reply = await self.mail.research(question)
+        finally:
+            observer.reset(token)
+        self.assertIn("测试课程", reply)
+        self.assertIn("周一", reply)
+        action, params = gateway.call_action.await_args.args
+        self.assertEqual(
+            (action, params["group_id"], params["message_id"]), ("get_group_msg_history", 42000, 2)
+        )
+        gateway.call_action.assert_awaited_once()
+        self.assertEqual(trace.view()["steps"][-1]["status"], "empty")
+        self.c.account = (99999, "")
+        self.c.session.qq = None
+        self.assertIsNone(self.mail.previous_research(self.mail.scopes()))
+
+    async def test_friday_room_cannot_become_monday_room(self):
+        rows = [
+            dict(id=1, remote_id="1", stamp=self.t, text="本周五上午九点到616实验室！下周一不用到实验室！"),
+            dict(id=2, remote_id="2", stamp=self.t + 1, text="今天改到下周一上午九点，大家互相通知。"),
+        ]
+        answer = await answer_from_sources(AsyncMock(), "下周一在哪个实验室", rows, "")
+        self.assertIn("不能确认周一", answer)
+        self.assertIn("本周五上午九点到616实验室", answer)
+
+    async def test_context_window_estimate_and_actual_reading_are_separate(self):
+        self.c.session.external_context = (32768, 4096)
+        self.c.add("user", "第一个问题", contextual=True)
+        local = await self.c.execute("context_preview", {})
+        self.assertEqual((local["window"], local["output"]), (32768, 4096))
+        self.assertGreaterEqual(local["base"], len("第一个问题".encode()))
+        vision = await self.c.execute("context_preview", {"vision": True})
+        self.assertEqual(vision["window"], 8192)
+        self.assertTrue(vision["vision"])
+        trace = RunActivity("计量")
+        trace.event("model", {"name": "测试"})
+        trace.event("context_usage", dict(window=32768, input=4123, output=143))
+        self.assertEqual(trace.view()["contextUsage"], dict(window=32768, input=4123, output=143))
+        trace.event("model", {"name": "另一模型"})
+        self.assertNotIn("contextUsage", trace.view())

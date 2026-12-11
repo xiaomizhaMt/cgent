@@ -160,6 +160,12 @@ header .model-tag {
 .hardware-item { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
 .hardware-item b { font: 500 11px var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
 .hardware-options { display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 7px 0; }
+#contextGauge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; background: transparent; border: 0; color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; }
+#contextGauge svg { width: 17px; height: 17px; fill: none; stroke: var(--rust); stroke-width: 2.2; }
+#contextGauge .context-track { stroke: #d1cbbf; }
+#contextUsage { position: fixed; inset: auto; margin: 0; max-width: min(290px,calc(100vw - 12px)); padding: 12px 15px; border: 0; border-radius: 11px; color: #faf9f6; background: #302f2d; box-shadow: 0 5px 18px #2a201d28; font-size: 12px; pointer-events: auto; }
+#contextUsage p { margin: 4px 0; font-variant-numeric: tabular-nums; }
+#contextUsage small { display: block; color: #d6d1c8; }
 .hardware-strip[hidden],.hardware-item[hidden],.hardware-options[hidden] { display: none; }
 @media (min-width: 701px) and (max-width: 950px) {
   header #topModel { max-width: 110px; margin-right: 0; padding-inline: 3px; }

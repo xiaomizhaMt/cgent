@@ -174,8 +174,14 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                     c.session.service = AsyncMock()
                     action = dict(source=mid, state="mine", title="提交讲稿", quote="下周五前交讲稿",
                                   deadline="2026-12-18", basis="原文要求下周五前提交", files=[f"{mid}:0"])
-                    c.session.service.generate.return_value = ModelReply(json.dumps(
-                        {"seen": [mid], "actions": [action]}, ensure_ascii=False), "", 0)
+                    def decide(messages, options):
+                        if options.purpose == "inbox_group":
+                            payload=json.loads(messages[-1]["content"])
+                            obj={"assignments":{str(t["id"]):None for t in payload}}
+                        else:
+                            obj={"seen":[mid],"actions":[action]}
+                        return ModelReply(json.dumps(obj,ensure_ascii=False),"",0)
+                    c.session.service.generate.side_effect = decide
                     c.mail.refresh()
                     await page.locator('[data-page="messages"]').click()
                     await page.locator("#triageNow").click()

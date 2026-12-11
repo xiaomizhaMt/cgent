@@ -7,12 +7,15 @@ import shutil
 import subprocess
 
 
-async def measure(journal, cfg, cp, before, window, output, text, extra=0, *, external=False):
-    reserve = len((cfg.SYSTEM_PROMPT + text + cp.notes).encode("utf8")) + extra * 4 + 512
+def history_budget(window, output, reserve):
     capacity = max(0, window - output - reserve)
     extra_room = min(8000, capacity // 8)
-    raw_room = max(0, capacity - extra_room)
-    target = max(1, int(raw_room * 0.75))
+    return max(1, int((capacity - extra_room) * .75)), extra_room
+
+
+async def measure(journal, cfg, cp, before, window, output, text, extra=0, *, external=False):
+    reserve = len((cfg.SYSTEM_PROMPT + text + cp.notes).encode("utf8")) + extra * 4 + 512
+    target, extra_room = history_budget(window,output,reserve)
     upper, entries = journal.history_size(cp, before)
     usage = upper
     method = "UTF-8 保守上界"

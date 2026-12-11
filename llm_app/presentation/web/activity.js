@@ -44,6 +44,8 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
     done: "完成",
     cancelled: "已取消",
     failed: "失败",
+    empty: "没有结果",
+    partial: "部分结果",
     retry: "已拆分重试",
   };
   const clock = (s) =>
@@ -98,7 +100,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
     } else {
       action = (running ? "正在" : "已") + label;
     }
-    if (s.status === "failed" || s.status === "cancelled")
+    if (["failed","cancelled","empty","partial"].includes(s.status))
       action = label + " · " + flags[s.status];
     return { glyph, action };
   }

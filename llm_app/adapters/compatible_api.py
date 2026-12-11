@@ -121,11 +121,12 @@ class CompatibleAPI:
     async def close(self):
         pass
 
-    @staticmethod
-    def _usage(packet):
+    def _usage(self, packet):
         usage = packet.get("usage") or {}
         if isinstance(usage, dict) and type(usage.get("completion_tokens")) is int:
             emit("count", tokens=usage["completion_tokens"])
+            if type(usage.get("prompt_tokens")) is int:
+                emit("context_usage",window=self.context,input=usage["prompt_tokens"],output=usage["completion_tokens"])
 
     @staticmethod
     def _reply(answer, thought, start):

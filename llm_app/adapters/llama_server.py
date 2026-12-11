@@ -130,7 +130,7 @@ class LocalLlamaServer:
             "stream": parts is not None,
             "cache_prompt": True,
             "timings_per_token": parts is not None,
-            "response_fields": ["content", "stop", "truncated", "tokens_predicted", "timings"],
+            "response_fields": ["content", "stop", "truncated", "tokens_evaluated", "tokens_predicted", "timings"],
         }
         if settings.seed is not None:
             payload["seed"] = settings.seed
@@ -167,6 +167,11 @@ class LocalLlamaServer:
                     if type(rate) in (float, int) and math.isfinite(rate) and rate > 0:
                         emit("rate", value=rate)
                     if packet.get("stop") is True:
+                        input_n = packet.get("tokens_evaluated")
+                        if input_n is None and all(type(timings.get(k)) is int for k in ("prompt_n","cache_n")):
+                            input_n = timings["prompt_n"]+timings["cache_n"]
+                        if type(input_n) is int and type(n) is int:
+                            emit("context_usage",window=settings.context_size,input=input_n,output=n)
                         parts.feed("", final=True)
                         return "".join(chunks)
         except (aiohttp.ClientError, ValueError, UnicodeError) as exc:

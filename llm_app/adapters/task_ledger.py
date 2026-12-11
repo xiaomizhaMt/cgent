@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from ..agenda import appointment, deadline_value, valid_interval
 from ..mail_materials import file_candidates
+from .task_groups import GROUP_VERSION, MEMBERS, install as install_groups, snapshot as group_snapshot, apply_groups
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS task_events(id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE,
@@ -55,6 +56,8 @@ def upgrade(db):
             "due": "TEXT NOT NULL DEFAULT ''",
         },
         "todos": {
+            "merged_into": "INTEGER REFERENCES todos(id)",
+            "group_title": "TEXT NOT NULL DEFAULT ''",
             "deadline_at": "TEXT NOT NULL DEFAULT ''",
             "follow": "TEXT NOT NULL DEFAULT ''",
             "starts": "TEXT NOT NULL DEFAULT ''",
@@ -71,6 +74,7 @@ def upgrade(db):
                 db.execute(f"ALTER TABLE {table} ADD COLUMN {key} {decl}")
     db.execute("""INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote,due)
                   SELECT id,mail_id,'创建',quote,due FROM todos""")
+    install_groups(db)
 
 
 def next_task_id(db):
@@ -126,18 +130,36 @@ def subject_match(a, b):
 
 
 class TaskLedger:
+    def ungrouped_batches(self, scopes):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            keys = db.execute(f"""SELECT m.channel,m.account,m.kind,m.target FROM todos t JOIN mail m ON m.id=t.mail_id
+                WHERE {where} AND t.status='open' GROUP BY m.channel,m.account,m.kind,m.target HAVING count(*)>1
+                AND NOT EXISTS (SELECT 1 FROM task_group_checks g WHERE (g.channel,g.account,g.kind,g.target)=
+                (m.channel,m.account,m.kind,m.target) AND g.digest LIKE ?)""",(*params,GROUP_VERSION+"%")).fetchall()
+            batches = []
+            for key in map(tuple,keys):
+                items,digest = group_snapshot(db,key)
+                batches.append((key,items,digest))
+            return batches
+
+    def group_if_current(self, key, digest, groups):
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return apply_groups(db,key,digest,groups)
+
     @staticmethod
     def propose_deadline(db, tid, mid, proposed, basis, quote):
-        if db.execute("SELECT 1 FROM deadline_proposals WHERE task_id=? AND mail_id=? AND proposed=?",
-                      (tid, mid, proposed)).fetchone():
+        if db.execute(f"SELECT 1 FROM deadline_proposals WHERE task_id IN ({MEMBERS}) AND mail_id=:mid AND proposed=:proposed",
+                      dict(tid=tid,mid=mid,proposed=proposed)).fetchone():
             return False
         if db.execute("SELECT 1 FROM todos WHERE id=? AND deadline_at=?",(tid, proposed)).fetchone():
             return False
-        if db.execute("""SELECT 1 FROM deadline_proposals p JOIN mail newer ON newer.id=p.mail_id
-                JOIN mail src ON src.id=? WHERE p.task_id=? AND (newer.stamp,newer.id)>(src.stamp,src.id)
-                LIMIT 1""", (mid,tid)).fetchone():
+        if db.execute(f"""SELECT 1 FROM deadline_proposals p JOIN mail newer ON newer.id=p.mail_id
+                JOIN mail src ON src.id=:mid WHERE p.task_id IN ({MEMBERS}) AND (newer.stamp,newer.id)>(src.stamp,src.id)
+                LIMIT 1""",dict(tid=tid,mid=mid)).fetchone():
             return False
-        db.execute("UPDATE deadline_proposals SET status='superseded' WHERE task_id=? AND status='pending'", (tid,))
+        db.execute(f"UPDATE deadline_proposals SET status='superseded' WHERE task_id IN ({MEMBERS}) AND status='pending'",dict(tid=tid))
         db.execute("INSERT INTO deadline_proposals(task_id,mail_id,proposed,basis,quote) VALUES(?,?,?,?,?)",
                    (tid, mid, deadline_value(proposed), basis, quote))
         return True
@@ -148,8 +170,9 @@ class TaskLedger:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             task = self._task(db, scopes, tid)
-            p = db.execute("SELECT * FROM deadline_proposals WHERE task_id=? AND id=? AND status='pending'",
-                           (tid, proposal)).fetchone()
+            tid = task["id"]
+            p = db.execute(f"SELECT * FROM deadline_proposals WHERE task_id IN ({MEMBERS}) AND id=:proposal AND status='pending'",
+                           dict(tid=tid,proposal=proposal)).fetchone()
             if not p or task["status"] != "open":
                 raise ValueError("这项建议已变更，请重新打开事项。")
             if decision == "accept":
@@ -196,32 +219,31 @@ class TaskLedger:
                     db.execute("UPDATE todos SET starts=?,ends=? WHERE id=?", (*slot, tid))
                 links(db, tid, body)
 
-    def related_work(self, scopes, tid):
-        """从同一会话寻找有明确主题重叠的文件消息及链接，只作为可选关联。"""
-        with self.db() as db:
-            task = self._task(db, scopes, tid)
-            events = {r[0] for r in db.execute("SELECT mail_id FROM task_events WHERE task_id=?", (tid,))}
-            result = []
-            for r in db.execute(
-                """SELECT id,text FROM mail WHERE channel=? AND account=? AND kind=? AND target=?
-                    ORDER BY id DESC LIMIT 250""",
-                tuple(task[k] for k in ("channel", "account", "kind", "target")),
+    @staticmethod
+    def _related_work(db, task, events):
+        """复用已读取的事项和来源，从同一会话寻找可选资料。"""
+        result = []
+        for r in db.execute(
+            """SELECT id,text FROM mail WHERE channel=? AND account=? AND kind=? AND target=?
+                ORDER BY id DESC LIMIT 250""",
+            tuple(task[k] for k in ("channel", "account", "kind", "target")),
+        ):
+            if (
+                r["id"] not in events
+                and (
+                    "http" in r["text"]
+                    or re.search(r"\[file|模板|\.docx?|\.pdf|参考资料|\.xlsx?", r["text"], re.I)
+                )
+                and subject_match(task["title"] + " " + task["quote"], r["text"])
             ):
-                if (
-                    r["id"] not in events
-                    and (
-                        "http" in r["text"]
-                        or re.search(r"\[file|模板|\.docx?|\.pdf|参考资料|\.xlsx?", r["text"], re.I)
-                    )
-                    and subject_match(task["title"] + " " + task["quote"], r["text"])
-                ):
-                    result.append({"id": r["id"], "text": r["text"][:180]})
-            return result
+                result.append({"id": r["id"], "text": r["text"][:180]})
+        return result
 
     def link_source(self, scopes, tid, mid):
         r = self.source(scopes, mid)
         with self.db() as db:
             t = self._task(db, scopes, tid)
+            tid = t["id"]
             if (r["channel"], r["account"]) != (t["channel"], t["account"]):
                 raise ValueError("资料与事项来自不同账号。")
             db.execute(
@@ -234,34 +256,35 @@ class TaskLedger:
         where, params = self.scope(scopes)
         row = db.execute(
             f"""SELECT t.*,m.channel,m.account,m.kind,m.target,m.name,m.sender,m.remote_id
-            FROM todos t JOIN mail m ON t.mail_id=m.id WHERE {where} AND t.id=?""",
+            FROM todos ref JOIN todos t ON t.id=coalesce(ref.merged_into,ref.id) JOIN mail m ON t.mail_id=m.id WHERE {where} AND ref.id=?""",
             (*params, tid),
         ).fetchone()
         if not row:
             raise ValueError("所选账号中没有这件事项。")
-        return dict(row)
+        return {**row,"title":row["group_title"] or row["title"]}
 
     def details(self, scopes, tid):
         with self.db() as db:
             row = self._task(db, scopes, tid)
+            tid = row["id"]
             row["events"] = [
                 dict(x)
                 for x in db.execute(
-                    """SELECT e.action,e.quote,e.due,m.id,m.channel,m.account,
+                    """SELECT CASE WHEN e.action='创建' AND m.id<>? THEN '归并来源' ELSE e.action END AS action,e.quote,e.due,m.id,m.channel,m.account,
                 m.kind,m.target,m.name,m.sender,m.author,m.remote_id,m.stamp,m.origin,m.direction,m.text
-                    FROM task_events e JOIN mail m ON m.id=e.mail_id WHERE e.task_id=? ORDER BY m.stamp,m.id""",
-                    (tid,),
+                    FROM grouped_task_events e JOIN mail m ON m.id=e.mail_id WHERE e.task_id=? ORDER BY m.stamp,m.id,e.id""",
+                    (row["mail_id"],tid),
                 )
             ]
             row["resources"] = [
                 dict(x)
-                for x in db.execute("SELECT * FROM task_resources WHERE task_id=? ORDER BY id", (tid,))
+                for x in db.execute(f"SELECT min(id) AS id,:tid AS task_id,kind,location FROM task_resources WHERE task_id IN ({MEMBERS}) GROUP BY kind,location ORDER BY id", dict(tid=tid))
             ]
             row["files"] = [dict(x) for x in db.execute(
-                "SELECT mail_id,name,kind FROM task_files WHERE task_id=? ORDER BY mail_id,name", (tid,))]
-            pending = db.execute("SELECT * FROM deadline_proposals WHERE task_id=? AND status='pending'", (tid,)).fetchone()
+                f"SELECT DISTINCT mail_id,name,kind FROM task_files WHERE task_id IN ({MEMBERS}) ORDER BY mail_id,name", dict(tid=tid))]
+            pending = db.execute(f"SELECT * FROM deadline_proposals WHERE task_id IN ({MEMBERS}) AND status='pending'", dict(tid=tid)).fetchone()
             row["deadline_proposal"] = dict(pending) if pending else None
-            row["suggested"] = self.related_work(scopes, tid)
+            row["suggested"] = self._related_work(db,row,{e["id"] for e in row["events"]})
             return row
 
     def candidates(self, scopes):
@@ -270,7 +293,7 @@ class TaskLedger:
             return [
                 dict(r)
                 for r in db.execute(
-                    f"""SELECT c.mail_id,c.task_id,c.state,m.text,m.channel,m.account,m.target,m.name,t.title
+                    f"""SELECT c.mail_id,c.task_id,c.state,m.text,m.channel,m.account,m.target,m.name,coalesce(nullif(t.group_title,''),t.title) AS title
                    FROM task_candidates c JOIN mail m ON m.id=c.mail_id JOIN todos t ON t.id=c.task_id
                    WHERE {where} ORDER BY c.mail_id,c.task_id""",
                     params,
@@ -287,6 +310,7 @@ class TaskLedger:
                 raise ValueError("这条变更已经处理。")
             if tid is not None:
                 task = self._task(db, scopes, tid)
+                tid = task["id"]
                 if tid not in choices:
                     raise ValueError("这件事项不在候选列表中。")
                 plan = db.execute(
@@ -333,7 +357,7 @@ class TaskLedger:
             except (ValueError, TypeError):
                 raise ValueError("提醒时间无效。") from None
         with self.db() as db:
-            self._task(db, scopes, tid)
+            tid = self._task(db, scopes, tid)["id"]
             db.execute(
                 "UPDATE todos SET follow=?,starts=?,ends=?,remind=?,follow_origin='主人设置',follow_note='',follow_locked=1 WHERE id=?",
                 (follow, starts, ends, remind, tid),
@@ -342,9 +366,10 @@ class TaskLedger:
     def resume_planning(self, scopes, tid):
         with self.db() as db:
             t = self._task(db, scopes, tid)
+            tid = t["id"]
             db.execute("UPDATE todos SET follow_locked=0,follow_origin='',follow_note='' WHERE id=?", (tid,))
             last = db.execute(
-                "SELECT m.id FROM task_events e JOIN mail m ON m.id=e.mail_id WHERE e.task_id=? ORDER BY m.stamp DESC,m.id DESC LIMIT 1",
+                "SELECT m.id FROM grouped_task_events e JOIN mail m ON m.id=e.mail_id WHERE e.task_id=? ORDER BY m.stamp DESC,m.id DESC LIMIT 1",
                 (tid,),
             ).fetchone()
             db.execute("UPDATE mail SET processed=0 WHERE id=?", (last[0] if last else t["mail_id"],))
@@ -373,10 +398,11 @@ class TaskLedger:
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             task = self._task(db, scopes, tid)
+            tid = task["id"]
             if task["status"] != "open":
                 raise ValueError("这件事项已经结束。")
             for p in plans:
-                evidence = db.execute("SELECT 1 FROM task_events WHERE task_id=? AND mail_id=?",
+                evidence = db.execute("SELECT 1 FROM grouped_task_events WHERE task_id=? AND mail_id=?",
                                       (tid,p["source"])).fetchone()
                 if p["for"] not in (0, tid) or not evidence or p["candidates"]:
                     continue
@@ -392,7 +418,7 @@ class TaskLedger:
             tasks = [
                 dict(x)
                 for x in db.execute(
-                    """SELECT t.id,t.title,t.quote,t.follow,t.due,t.follow_locked FROM todos t JOIN mail m ON m.id=t.mail_id WHERE
+                    """SELECT t.id,coalesce(nullif(t.group_title,''),t.title) AS title,t.quote,t.follow,t.due,t.follow_locked FROM todos t JOIN mail m ON m.id=t.mail_id WHERE
                (m.channel,m.account,m.kind,m.target)=(?,?,?,?) AND t.status='open' AND m.stamp<=? ORDER BY t.id DESC LIMIT 24""",
                     (*key, r["stamp"]),
                 )
@@ -548,7 +574,7 @@ class TaskLedger:
         else:
             raise ValueError("资料类型无效。")
         with self.db() as db:
-            self._task(db, scopes, tid)
+            tid = self._task(db, scopes, tid)["id"]
             db.execute(
                 "INSERT OR IGNORE INTO task_resources(task_id,kind,location) VALUES(?,?,?)",
                 (tid, kind, location),

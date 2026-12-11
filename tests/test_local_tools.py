@@ -163,10 +163,10 @@ class LocalTools(unittest.IsolatedAsyncioTestCase):
                 if action == "get_msg":
                     return dict(
                         message_id=80,
-                        time=now - 86400,
+                        time=now - 1,
                         user_id=44000,
                         group_id=42000,
-                        message="到教学楼 302 上课",
+                        message="周一到教学楼 302 上课",
                     )
                 raise AssertionError(action)
 

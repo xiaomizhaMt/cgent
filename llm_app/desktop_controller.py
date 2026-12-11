@@ -22,7 +22,7 @@ from .application.inbox_query import inbox_query
 from .application.chat_sources import may_use_chat_tool, pick_chat_tool, request_kind
 from .application.inbox_review import file_link_request
 from .activity import RunActivity, observer, step
-from .adapters.context_meter import measure
+from .adapters.context_meter import measure, history_budget
 from .adapters.hardware_usage import HardwareUsage, METRICS
 from .application.durable_memory import memory_command, explicit_preference, supplement
 from .application.memory_edit import propose_memory_edit
@@ -227,6 +227,47 @@ class Controller:
                 "学习讲解": "请用简体中文解释思路，给一个具体例子，最后说明如何验证。",
             },
         )
+
+    def context_preview(self, vision):
+        remote = self.providers.remote
+        prompt = self.cfg.SYSTEM_PROMPT
+        source = self.tools.source
+        source_text = source.text[: 3500 if vision else 12000] if source else ""
+        if vision:
+            window, output = 8192, 512 if self.tools.vision.model.name.lower().startswith("qwen4") else 768
+            model = self.tools.vision.model.name
+        elif remote:
+            window, output, model = remote.context, remote.limit, remote.model
+        else:
+            window, output = self.session.external_context or (self.cfg.NUM_CTX, self.cfg.NUM_PREDICT)
+            model = (
+                self.session.model_label.removeprefix("复用 ").removeprefix("本次启动 ")
+                or Path(self.cfg.MODEL_FILE).name
+            )
+        if remote and not vision:
+            history, summary = list(self.api_history), ""
+        else:
+            before = (self.history[-1]["id"] if self.history else 0) + 1
+            cp = self.journal.checkpoint()
+            target, _ = history_budget(window, output, len((prompt + source_text + cp.notes).encode()) + 512)
+            adaptive = self.memory_enabled and self.context_strategy == "adaptive"
+            raw = min(target, 2700) if vision else target
+            room = max(0, (window - output) // 4 - len(prompt) - len(source_text) - 300)
+            recall = self.memory.recall(
+                before,
+                min(2500, room) if vision else room,
+                enabled=self.memory_enabled,
+                raw_bytes=raw if adaptive else None,
+            )
+            history, summary = recall.history, recall.summary
+            if vision:
+                history = [{**m, "content": m["content"][:500]} for m in history[-4:]]
+        basis = (
+            len((prompt + summary + source_text).encode())
+            + sum(len(m["content"].encode()) + 12 for m in history)
+            + 24
+        )
+        return dict(window=window, output=min(window, output), base=basis, model=model, vision=vision)
 
     def note_change(self, verb, title, body, source=None):
         if verb == "list":
@@ -574,15 +615,15 @@ class Controller:
                 and not inbox_query(text) and not schedule_request(text)):
             private_request = await pick_chat_tool(self.mail.model(),text)
         if private_request and not schedule_request(text):
-            prior = self.mail.last_research
-            if private_request == "capability" and not (prior and prior[0] == tuple(self.mail.scopes())):
+            prior = self.mail.previous_research(self.mail.scopes()) if private_request == "capability" or "直接调用" in text else None
+            if private_request == "capability" and not prior:
                 answer = self.mail.capabilities()
             else:
                 question, clues = text, ""
-                if prior and prior[0] == tuple(self.mail.scopes()) and (
+                if prior and (
                     private_request == "capability" or "直接调用" in text):
-                    _, question, clues, name = prior
-                    clues += "\n" + name
+                    question = prior["question"]
+                    clues = prior["chat"]["name"] or prior["chat"]["target"]
                     private_request = "facts"
                 if images:
                     with step("查看图片") as record:
@@ -886,6 +927,8 @@ class Controller:
             if "since" in d:
                 return self.updates.poll(self.snapshot(include_live=False), self.live_run, d)
             return self.snapshot()
+        if name == "context_preview":
+            return await asyncio.to_thread(self.context_preview,d.get("vision") is True)
         if name == "sidebar":
             collapsed = d.get("collapsed")
             if type(collapsed) is not bool:
@@ -1143,6 +1186,7 @@ class Controller:
                     self.recalled = []
                     self.saved_notes = self.journal.notes()
                     self.history = []
+                    self.mail.last_research = None
                     self.updates = DesktopUpdates()
                     self.api_history = []
                     self.latest_draft = ""

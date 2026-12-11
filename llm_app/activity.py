@@ -42,7 +42,11 @@ def metrics_only():
 def step(label, detail=""):
     key = uuid4().hex[:12]
     emit("step", key=key, label=label, detail=detail)
-    def record(title, output="", *, sources=(), status="done", item="result"):
+    outcome = "done"
+    def record(title, output="", *, sources=(), status="done", item="result", step_status=None):
+        nonlocal outcome
+        if step_status in {"empty","partial","failed"}:
+            outcome = step_status
         data = dict(id=str(item)[:100], title=str(title)[:220], output=str(output)[:2200],
                     sources=list(sources)[:12], status=status)
         emit("step_record", key=key, record=data)
@@ -56,7 +60,7 @@ def step(label, detail=""):
         emit("ended", key=key, ok=False)
         raise
     else:
-        emit("ended", key=key, ok=True)
+        emit("ended", key=key, ok=True, status=outcome)
 
 
 class RunActivity:
@@ -75,6 +79,7 @@ class RunActivity:
         self.first_count = 1
         self.backend_rate = False
         self.steps = []
+        self.context_usage = None
         self.elapsed = None
 
     def event(self, event, p):
@@ -88,6 +93,9 @@ class RunActivity:
             self.first = self.rate = None
             self.backend_rate = False
             self.first_count, self.last_count = 1, 0
+            self.context_usage = None
+        elif event == "context_usage" and all(type(p.get(k)) is int and p[k]>=0 for k in ("window","input","output")) and p["window"]>0:
+            self.context_usage = {k:p[k] for k in ("window","input","output")}
         elif event == "decode_start":
             if self.first is None:
                 self.first = now
@@ -134,7 +142,7 @@ class RunActivity:
             for s in reversed(self.steps):
                 if s["key"] == p["key"] and s["status"] == "running":
                     s.update(
-                        status="cancelled" if p.get("cancelled") else "done" if p["ok"] else "failed",
+                        status="cancelled" if p.get("cancelled") else p.get("status","done") if p["ok"] else "failed",
                         seconds=round(now - s["begin"], 2),
                     )
                     if s.get("records") and s["status"] != "done":
@@ -170,6 +178,10 @@ class RunActivity:
             )
         if self.image_count:
             data["imageCount"] = self.image_count
+        if getattr(self,"research",None):
+            data["research"] = self.research
+        if self.context_usage:
+            data["contextUsage"] = self.context_usage
         if self.rate is not None:
             data["rateSource"] = "backend" if self.backend_rate else "estimated"
         return data

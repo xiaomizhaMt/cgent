@@ -165,10 +165,10 @@ class MailStore(TaskLedger):
                 if mine:
                     where += " AND t.follow!='等对方回复'"
                 sql = f"""WITH matches AS (
-                    SELECT t.id,t.title,t.ownership,t.follow,t.due,t.deadline_at,m.channel,m.name,m.target,m.stamp,
+                    SELECT t.id,coalesce(nullif(t.group_title,''),t.title) AS title,t.ownership,t.follow,t.due,t.deadline_at,m.channel,m.name,m.target,m.stamp,
                     e.quote,m.id AS source_id,row_number() OVER(PARTITION BY t.id
                     ORDER BY m.stamp DESC,m.id DESC,e.id DESC) AS pos
-                    FROM task_events e JOIN todos t ON t.id=e.task_id JOIN mail m ON m.id=e.mail_id
+                    FROM grouped_task_events e JOIN todos t ON t.id=e.task_id JOIN mail m ON m.id=e.mail_id
                     WHERE t.status='open' AND {where})
                     SELECT *,count(*) OVER() AS matches FROM matches WHERE pos=1 ORDER BY stamp DESC,id DESC LIMIT ?"""
             else:
@@ -269,11 +269,14 @@ class MailStore(TaskLedger):
         where, params = self.scope(scopes)
         with self.db() as db:
             return [
-                dict(r)
+                {**r,"title":r["group_title"] or r["title"]}
                 for r in db.execute(
                     f"""SELECT t.*,m.channel,m.account,m.kind,m.target,m.name,m.sender,m.stamp,m.remote_id,
-                (SELECT proposed FROM deadline_proposals WHERE task_id=t.id AND status='pending') AS suggested_deadline
-                FROM todos t JOIN mail m ON t.mail_id=m.id WHERE {where} AND {("t.status='open'" if active else "1")}
+                (SELECT proposed FROM deadline_proposals WHERE task_id IN
+                    (SELECT id FROM todos WHERE id=t.id OR merged_into=t.id) AND status='pending') AS suggested_deadline,
+                (SELECT count(DISTINCT e.mail_id) FROM task_events e WHERE e.task_id IN
+                    (SELECT id FROM todos WHERE id=t.id OR merged_into=t.id) AND e.action!='关联资料') AS source_count
+                FROM todos t JOIN mail m ON t.mail_id=m.id WHERE {where} AND t.merged_into IS NULL AND {("t.status='open'" if active else "1")}
                 ORDER BY t.id DESC LIMIT ?""",
                     (*params, limit),
                 )
@@ -293,7 +296,9 @@ class MailStore(TaskLedger):
                     p = dict(plan)
                     tid = p["for"]
                     if p["previous"]:
-                        refs = db.execute("SELECT id,title FROM todos WHERE mail_id=? AND status='open'",
+                        refs = db.execute("""SELECT DISTINCT t.id,coalesce(nullif(t.group_title,''),t.title) AS title
+                                          FROM grouped_task_events e JOIN todos t ON t.id=e.task_id
+                                          WHERE e.mail_id=? AND t.status='open' AND e.action!='关联资料'""",
                                           (p["previous"],)).fetchall()
                         exact = [t for t in refs if t["title"] == p["title"]]
                         options = exact or refs
@@ -311,16 +316,24 @@ class MailStore(TaskLedger):
                         self.ingest(db, [r], [dict(source=rid, title=p["title"], quote=p["quote"],
                                     due=p["time_quote"], calendar=bool(p["time_quote"]),
                                     ownership="uncertain" if mode == "review" else "mine")])
-                        tid = db.execute("SELECT id FROM todos WHERE mail_id=? AND title=? AND quote=?",
+                        tid = db.execute("SELECT coalesce(merged_into,id) FROM todos WHERE mail_id=? AND title=? AND quote=?",
                                          (rid, p["title"], p["quote"])).fetchone()[0]
                         p["for"] = tid
-                    if mode != "link":
+                    if mode == "supplement":
+                        db.execute("INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote) VALUES(?,?,'补充要求',?)",
+                                   (tid,rid,p["quote"]))
+                        db.execute("UPDATE todos SET group_title=? WHERE id=?", (p["title"],tid))
+                    elif mode != "link":
                         self.apply_followups(db, r, [p])
                     if p["candidates"] or not tid:
                         notes.append("待核对所指事项 · " + p["title"])
                         continue
+                    if not db.execute("SELECT 1 FROM grouped_task_events WHERE task_id=? AND mail_id=? AND quote=?",
+                                      (tid,rid,p["quote"])).fetchone():
+                        db.execute("INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote) VALUES(?,?,?,?)",
+                                   (tid,rid,"关联资料" if mode=="link" else "关联来信",p["quote"]))
                     labels = {"mine":"待我处理", "theirs":"等对方", "review":"待核对", "done":"检查完成状态",
-                              "revised":"检查变更", "cancelled":"检查取消", "link":"匹配资料"}
+                              "revised":"检查变更", "cancelled":"检查取消", "link":"匹配资料", "supplement":"补充同一事项"}
                     notes.append(f"{labels[mode]} · {p['title']}（事项 #{tid}）")
                     for file in p["files"]:
                         if self.attach_source_file(db, tid, file):
@@ -335,6 +348,7 @@ class MailStore(TaskLedger):
     def complete(self, scopes, task_id):
         where, params = self.scope(scopes)
         with self.db() as db:
+            task_id = self._task(db,scopes,task_id)["id"]
             if (
                 db.execute(
                     f"""UPDATE todos SET status='done' WHERE status='open' AND id=? AND
@@ -387,11 +401,12 @@ class MailStore(TaskLedger):
                 UNION ALL SELECT channel,account,kind,target,max(name) AS name FROM mail WHERE {where}
                 GROUP BY channel,account,kind,target) GROUP BY channel,account,kind,target""", (*params,*params))]
 
-    def evidence_rows(self, chat, limit=300):
+    def evidence_rows(self, chat, limit=300, *, before=None):
+        bounds = " AND (stamp,id)<(?,?)" if before else ""
         with self.db() as db:
-            return [dict(r) for r in db.execute("""SELECT id,remote_id,stamp,substr(text,1,1800) AS text FROM mail
-                WHERE (channel,account,kind,target)=(?,?,?,?) ORDER BY stamp DESC,id DESC LIMIT ?""",
-                (*(chat[k] for k in ("channel","account","kind","target")),limit))][::-1]
+            return [dict(r) for r in db.execute(f"""SELECT id,remote_id,stamp,substr(text,1,1800) AS text FROM mail
+                WHERE (channel,account,kind,target)=(?,?,?,?){bounds} ORDER BY stamp DESC,id DESC LIMIT ?""",
+                (*(chat[k] for k in ("channel","account","kind","target")),*(before or ()),limit))][::-1]
 
     def clear(self, scopes):
         where, params = self.scope(scopes)
@@ -401,6 +416,7 @@ class MailStore(TaskLedger):
             db.execute(f"DELETE FROM sync_state WHERE {where}", params)
             db.execute(f"DELETE FROM scan_pages WHERE {where}", params)
             db.execute(f"DELETE FROM review_scope WHERE {where}", params)
+            db.execute(f"DELETE FROM task_group_checks WHERE {where}", params)
 
     def search_mail(self, scopes, query="", before=0, limit=40):
         where, params = self.scope(scopes)

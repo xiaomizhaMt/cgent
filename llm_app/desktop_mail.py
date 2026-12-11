@@ -9,9 +9,11 @@ from pathlib import Path
 from .adapters.mail_store import MailStore
 from .activity import step
 from .contracts import ChatTarget
-from .application.chat_sources import answer_from_sources, choose_target, normalize, relevant_rows
+from .application.chat_sources import answer_from_sources, choose_target, normalize, relevant_rows, earlier_history, same_conversation
+from .adapters.mail_history import HistoryPage
 from .application.mail_assistant import draft_reply
 from .application.inbox_review import BATCH_SIZE, ReviewFormatError, batches, review_batch
+from .application.task_grouping import group_tasks
 from .mail_materials import file_candidates
 
 
@@ -172,6 +174,7 @@ class MailDesk:
     async def check_materials(self, tid):
         scopes = self.scopes()
         t = self.db.details(scopes, tid)
+        tid = t["id"]
         latest = next((e["id"] for e in reversed(t["events"]) if e["action"] != "关联资料"), t["mail_id"])
         row = self.db.source(scopes, latest)
         context = self.db.follow_context(row)
@@ -345,7 +348,7 @@ class MailDesk:
         while self.app.session.started and not self.app.closing:
             await self._signal.wait()
             self._signal.clear()
-            if not self.auto_tasks or not self.remaining:
+            if not self.auto_tasks:
                 continue
             # 合并连续来信。正在与用户交互时优先前台；提取失败保留原文和未处理标志。
             runtime = self.app.session.qq
@@ -356,6 +359,8 @@ class MailDesk:
             try:
                 with step("整理收件") as report:
                     done = await self.process(self.scopes(), progress, report, background=True)
+                if not self.remaining or not done:
+                    await self.consolidate(self.scopes(), background=True)
                 if self.remaining:
                     if not done:
                         await asyncio.sleep(15)
@@ -385,6 +390,7 @@ class MailDesk:
                 if not all(s in self.scopes() for s in scopes):
                     raise ValueError("收件账号已切换，本次整理已停止。")
                 await self.process(scopes, progress, report, ids=ids[start:start+32])
+        merged = await self.consolidate(scopes)
         tasks = self.db.tasks(scopes, limit=-1)
         if follow:
             tasks = [t for t in tasks if t["follow"] == follow]
@@ -393,9 +399,48 @@ class MailDesk:
             "tasks": tasks,
             "follow": follow,
             "pending": pending,
-            "note": f"已提取 {len(tasks)} 项未完成事项。"
+            "note": (f"已归并 {merged} 个重复或补充条目。" if merged else "") + f"当前有 {len(tasks)} 项未完成事项。"
             + (f"还有 {pending} 条消息待分析。" if pending else ""),
         }
+
+    async def consolidate(self, scopes, *, background=False):
+        count = 0
+        async with self._task_lock:
+            for key,items,digest in self.db.ungrouped_batches(scopes):
+                def active():
+                    runtime = self.app.session.qq
+                    return (self.app.session.started and not self.app.closing and key[:2] in self.scopes()
+                            and (not background or self.auto_tasks and not self.app.gate.locked()
+                                 and not (runtime and runtime.chat and runtime.chat.replying)))
+                if not active():
+                    if background:
+                        self._signal.set()
+                    break
+                with step("核对同一事项",f"同一会话 · {len(items)} 项未完成待办") as report:
+                    try:
+                        groups = await group_tasks(self.model(),items,current=active)
+                        if groups is None or not active():
+                            if background:
+                                self._signal.set()
+                            break
+                        changed = self.db.group_if_current(key,digest,groups)
+                    except (ValueError,RuntimeError,OSError,TimeoutError) as exc:
+                        note = "待办归并尚未完成，可点「现在整理」重试。"
+                        if note not in self.status:
+                            self.status = " · ".join(filter(None,(self.status,note)))
+                        report("归并结果",note+" "+type(exc).__name__,status="failed",step_status="failed")
+                        self.app.rev += 1
+                        continue
+                    if changed is None:
+                        self._signal.set()
+                        report("归并结果","核对期间待办已变化，将重新评估。",status="retry")
+                    else:
+                        report("归并结果",f"已归并 {changed} 个条目。" if changed else "现有事项保持独立。")
+                        count += changed
+            if count:
+                self.status = f"本地模型已归并 {count} 个待办条目，可在事项详情查看各条原文。"
+                self.refresh()
+        return count
 
     async def lookup(self, query):
         scopes = [s for s in self.scopes() if not query.channel or s[0] == query.channel]
@@ -459,9 +504,62 @@ class MailDesk:
             qq + f" 当前账号范围内已收录 {count} 条原文，{pending} 条待整理。微信可读取已绑定会话公开的消息。"
         )
 
-    async def _chat_rows(self, chat, scopes, runtime, *, recent=False):
+    def previous_research(self, scopes):
+        def valid(ref):
+            chat = ref.get("chat") if isinstance(ref, dict) else None
+            return (
+                isinstance(chat, dict)
+                and all(chat.get(k) for k in ("channel", "account", "kind", "target"))
+                and dict(scopes).get(chat["channel"]) == chat["account"]
+            )
+
+        if self.last_research:
+            return self.last_research if valid(self.last_research) else None
+        # 旧版记录已保存实际来源链接。只有引文指向唯一会话且和工具读到的会话一致时才恢复。
+        history = self.app.history
+        for index in range(len(history) - 1, -1, -1):
+            row = history[index]
+            run = row.get("run") or {}
+            if run.get("research"):
+                saved = run["research"]
+                if not valid(saved):
+                    return None
+                try:
+                    anchor = self.db.source(scopes, saved["before"][1])
+                except (KeyError, IndexError, TypeError, ValueError):
+                    continue
+                if all(anchor[k] == saved["chat"][k] for k in ("channel", "account", "kind", "target")):
+                    self.last_research = saved
+                    return saved
+                continue
+            labels = {s.get("detail") for s in run.get("steps", []) if s.get("label") == "读取 QQ 聊天历史"}
+            ids = set(re.findall(r"查看消息 #(\d+) 原文", row["text"])) if labels else set()
+            if not ids:
+                continue
+            try:
+                sources = [self.db.source(scopes, int(mid)) for mid in ids]
+            except ValueError:
+                continue
+            keys = {tuple(r[k] for k in ("channel", "account", "kind", "target")) for r in sources}
+            first = min(sources, key=lambda r: (r["stamp"], r["id"]))
+            if len(keys) != 1 or (first["name"] or first["target"]) not in labels:
+                continue
+            chat = {k: first[k] for k in ("channel", "account", "kind", "target", "name")}
+            topic = next((q["text"] for q in reversed(history[:index]) if q["kind"] == "user"), "")
+            self.last_research = dict(
+                chat=chat,
+                question=topic[:1800],
+                cursor=first["remote_id"],
+                cursor_time=first["stamp"],
+                before=[first["stamp"], first["id"]],
+            )
+            return self.last_research
+        return None
+
+    async def _chat_rows(self, chat, scopes, runtime, *, recent=False, previous=None, progress=None):
         label = chat["name"] or chat["target"]
-        rows = self.db.evidence_rows(chat, 2 if recent else 300)
+        before = previous.get("before") if previous else None
+        rows = self.db.evidence_rows(chat, 2 if recent else 300, before=before)
         note = "本机已收录原文"
         if runtime:
 
@@ -469,6 +567,8 @@ class MailDesk:
                 return self.app.session.qq is runtime and self.qq_connected() and self.scopes() == scopes
 
             with step("读取 QQ 聊天历史", label) as report:
+                status = "done"
+                progress = progress or HistoryPage()
                 try:
                     fresh = await self.app.recovery.reader.read_conversation(
                         runtime.gateway,
@@ -478,27 +578,41 @@ class MailDesk:
                         alive,
                         retain=self.collect,
                         limit=6 if recent else 60,
+                        before=previous.get("cursor", "") if previous else "",
+                        before_time=previous.get("cursor_time") if previous else None,
+                        progress=progress,
                     )
                     combined = {r["remote_id"]: r for r in rows}
                     combined.update((r["remote_id"], r) for r in fresh)
                     rows = sorted(combined.values(), key=lambda r: (r["stamp"], r["id"]))
-                    note = (
-                        f"QQ 实时查询 · 接口返回 {len(fresh)} 条原文"
-                        if fresh
-                        else "QQ 未返回可核对的消息，使用本机原文"
-                    )
+                    if fresh:
+                        note = f"QQ 实时查询 · 已核对 {len(fresh)} 条原文"
+                        if progress.partial or progress.rejected:
+                            status = "partial"
+                            note += (
+                                "，后续翻页未完成"
+                                if progress.partial
+                                else f"，另有 {progress.rejected} 条未通过范围或原文校验"
+                            )
+                    else:
+                        status = "empty" if not progress.rejected else "partial"
+                        reason = "未返回更早的原文" if previous else "返回空列表"
+                        if progress.rejected:
+                            reason = f"返回 {progress.received} 条，未通过会话、时间或正文核对"
+                        note = f"QQ {reason}，本机可查 {len(rows)} 条"
                     if self.collect and fresh:
                         self.refresh()
                         self._signal.set()
-                except (OSError, ValueError, RuntimeError, TimeoutError):
-                    note = "QQ 接口暂不可读，使用本机原文"
-                report("历史查询", note)
+                except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
+                    status = "failed"
+                    note = f"QQ 历史请求失败（{type(exc).__name__}），本机可查 {len(rows)} 条"
+                report("历史查询", note, status=status, step_status=status)
         elif chat["channel"] == "QQ" and not self.qq_connected():
             note = "QQ 当前未连接，使用本机原文"
         elif chat["channel"] == "微信" and self.collect and self.app.tools.wechat.target == chat["target"]:
             try:
                 await self.app.recovery.wx_history()
-                rows = self.db.evidence_rows(chat, 2 if recent else 300)
+                rows = self.db.evidence_rows(chat, 2 if recent else 300, before=before)
                 note = "已读取绑定的微信会话和本机原文"
             except (OSError, ValueError, RuntimeError, TimeoutError):
                 note = "微信窗口暂不可读，使用本机原文"
@@ -523,8 +637,46 @@ class MailDesk:
         chats = {(c["channel"], c["kind"], c["target"]): c for c in self.db.conversations(selected)}
         runtime = self.app.session.qq
         connected = self.qq_connected() and ("QQ", dict(scopes)["QQ"]) in selected
+        prior = self.previous_research(scopes) if not recent and same_conversation(question) else None
+        explicit = [
+            c
+            for c in chats.values()
+            if (len(normalize(c["name"])) >= 2 and normalize(c["name"]) in normalize(question))
+            or c["target"].isdigit()
+            and re.search(r"(?<!\d)" + re.escape(c["target"]) + r"(?!\d)", question)
+        ]
+        if prior and (prior["chat"]["channel"], prior["chat"]["account"]) not in selected:
+            prior = None
+        switch = re.search(r"(?:改查|换到|切换到|换个群|换群|群号\s*[:：]?\s*\d+)", question)
+        named = [
+            c
+            for c in explicit
+            if c["name"] and re.search(r"[「《“\"]" + re.escape(c["name"]) + r"[」》”\"]", question)
+        ]
+        if prior and (
+            switch
+            or any(
+                (c["channel"], c["kind"], c["target"])
+                != tuple(prior["chat"][k] for k in ("channel", "kind", "target"))
+                for c in named
+            )
+        ):
+            prior = None
+        if (
+            not prior
+            and not explicit
+            and not material
+            and (earlier_history(question) or re.search(r"同(?:一个|一)?群|该群|刚才的群", question))
+        ):
+            return "这次没有可以核对的上一会话，请写明要继续查的群名或号码。"
         allowed = set()
-        if connected:
+        if prior and connected:
+            pinned = prior["chat"]
+            if pinned["channel"] == "QQ" and runtime.chat.policy.allows(
+                ChatTarget(pinned["kind"], pinned["target"])
+            ):
+                allowed.add(("QQ", pinned["kind"], pinned["target"]))
+        elif connected:
             with step("读取 QQ 会话列表") as report:
                 targets, issues = await self.app.recovery.reader.targets(runtime.gateway, runtime.chat.policy)
                 for target, name in targets:
@@ -594,36 +746,51 @@ class MailDesk:
                 if chats
                 else ""
             )
-        clue = normalize(question + " " + material)
-        related = [
-            t
-            for t in self.db.tasks(selected, limit=-1)
-            if any(len(v) >= 4 and normalize(v) in clue for v in (t["title"], t["quote"]))
-        ]
-        if related:
-            material += "\n对应待办所在会话：" + "、".join(dict.fromkeys(t["name"] for t in related))
-        elif (
-            not material.strip()
-            and self.last_research
-            and self.last_research[0] == tuple(scopes)
-            and re.search(r"刚才|上面|那个群|这个群|那条|接着", question)
-        ):
-            material = "上轮已核对的会话：" + self.last_research[3]
-        chat = await choose_target(self.model(), list(chats.values()), question, material)
+        if prior:
+            chat = prior["chat"]
+        else:
+            clue = normalize(question + " " + material)
+            related = [
+                t
+                for t in self.db.tasks(selected, limit=-1)
+                if any(len(v) >= 4 and normalize(v) in clue for v in (t["title"], t["quote"]))
+            ]
+            if related:
+                material += "\n对应待办所在会话：" + "、".join(dict.fromkeys(t["name"] for t in related))
+            chat = await choose_target(self.model(), list(chats.values()), question, material)
         if not chat:
             return "还无法确定要查的会话。请补充群名、联系人名称或号码。"
-        self.last_research = (tuple(scopes), question, material[:1800], chat["name"])
         key = (chat["channel"], chat["kind"], chat["target"])
         label = chat["name"] or chat["target"]
-        rows, note = await self._chat_rows(chat, scopes, runtime if connected and key in allowed else None)
+        older = prior if prior and earlier_history(question) else None
+        page = HistoryPage()
+        rows, note = await self._chat_rows(
+            chat, scopes, runtime if connected and key in allowed else None, previous=older, progress=page
+        )
         header = f"{chat['channel']} · {label} · {note}。"
         if not rows:
-            return header + " 尚无可用于回答的原文。"
-        picked = relevant_rows(rows, question, material)
-        answer = await answer_from_sources(self.model(), question, picked, material)
+            return header + (
+                " 当前可读范围内没有找到更早的同会话原文。" if older else " 尚无可用于回答的原文。"
+            )
+        topic = prior["question"] if prior else question
+        request = topic + "\n本轮追问：" + question if prior and topic != question else question
+        picked = relevant_rows(rows, request, material)
+        asked_at = prior.get("asked_at", time.time()) if prior else time.time()
+        answer = await answer_from_sources(self.model(), request, picked, material, asked_at=asked_at)
         if scopes != self.scopes():
             raise ValueError("账号已变化，本轮查询已停止。")
-        return header + "\n\n" + answer
+        cited = {int(mid) for mid in re.findall(r"查看消息 #(\d+) 原文", answer)}
+        anchor = min(
+            (r for r in picked if r["id"] in cited), key=lambda r: (r["stamp"], r["id"]), default=rows[0]
+        )
+        use_page = page.cursor and page.oldest_time is not None and page.oldest_time <= anchor["stamp"]
+        cursor = page.cursor if use_page else anchor["remote_id"]
+        ref = dict(chat=chat,question=topic[:1800],before=[anchor["stamp"],anchor["id"]],
+                   cursor=cursor,cursor_time=page.oldest_time if use_page else anchor["stamp"],asked_at=asked_at)
+        self.last_research = ref
+        if self.app.live_run and self.collect:
+            self.app.live_run.research = ref
+        return header+"\n\n"+answer
 
     async def stop(self):
         await self.set_wechat_auto(False)
@@ -631,23 +798,3 @@ class MailDesk:
             self._analysis.cancel()
             await asyncio.gather(self._analysis, return_exceptions=True)
         self._analysis = None
-
-    def formatted_tasks(self, data):
-        if not data["tasks"]:
-            return (
-                "目前没有已识别为“" + data["follow"] + "”的事项。"
-                if data.get("follow")
-                else "目前已整理的来信中没有明确待办。"
-            ) + (f" 还有 {data['pending']} 条待整理。" if data["pending"] else "")
-        lines = []
-        for t in data["tasks"][:12]:
-            label = t["follow"] or ("待核对" if t["ownership"] == "uncertain" else "待办")
-            lines.append(
-                f"• [{label}] {t['title']}"
-                + (f" · 截止 {t['deadline_at'].replace('T', ' ')}" if t.get("deadline_at") else "")
-                + (f" · 截止待确认 {t['suggested_deadline'].replace('T', ' ')}" if t.get("suggested_deadline") else "")
-                + (f"（{t['due']}）" if t["due"] else "")
-                + (f" · 提醒 {t['remind'].replace('T', ' ')}" if t["remind"] else "")
-                + f"\n  {t['channel']} · {t['name'] or t['target']} · “{t['quote']}” · 查看事项 #{t['id']} 原文"
-            )
-        return "\n".join(lines) + "\n" + data["note"]

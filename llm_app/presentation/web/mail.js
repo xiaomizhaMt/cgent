@@ -377,6 +377,7 @@ window.cgentMail = function ({
           [
             t.channel,
             t.name || t.target,
+            t.source_count > 1 ? t.source_count + " 条原文" : "",
             t.follow || (t.ownership === "mine" ? "我的待办" : "待核对"),
             t.deadline_at ? "截止 " + t.deadline_at.replace("T", " ") : t.due ? "原文时间 " + t.due : "",
             t.suggested_deadline ? "截止待确认 " + t.suggested_deadline.replace("T", " ") : "",

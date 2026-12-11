@@ -355,6 +355,7 @@
       };
       e.append(c);
     });
+    updateBudget(state);
   }
   const activity = window.cgentActivity({
     make,
@@ -684,9 +685,72 @@
     finally { sampling = false; hardwareDue = performance.now() + 2000; }
   }
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { hardwareDue = 0; sampleHardware(); } });
+  const contextBox = $("contextUsage"), contextButton = $("contextGauge"), tokenEncoder = new TextEncoder();
+  let budgetKey = "", budget = null, actualUsage = "", pinnedBudget = false, budgetTimer = null;
+  function paintBudget() {
+    if (!budget) return;
+    const used = budget.base + tokenEncoder.encode($("prompt").value).length;
+    const left = Math.max(0,budget.window-used), pct = Math.min(100,Math.round(used*100/budget.window));
+    const fmt = n => n.toLocaleString("zh-CN");
+    const percent = used>0 && 100*used<budget.window ? "<1%" : pct + "%";
+    $("contextPercent").textContent = percent;
+    $("contextArc").setAttribute("stroke-dasharray", pct + " 100");
+    $("contextLeft").textContent = "剩余约 " + fmt(left) + " token";
+    $("contextUsed").textContent = "已用约 " + fmt(used) + " / " + fmt(budget.window) + " token";
+    $("contextReserve").textContent = "预留输出 " + fmt(budget.output) + "，可继续输入约 " + fmt(Math.max(0,left-budget.output));
+    $("contextMethod").textContent = budget.vision ? "文本估算 · 图像 token 尚未计入" : "草稿按 UTF-8 字节及消息格式估算，检索材料另计";
+    $("contextActual").textContent = actualUsage;
+    contextButton.setAttribute("aria-label","查看上下文窗口，估算已用 " + percent);
+  }
+  function updateBudget(s) {
+    if (!s) return;
+    const vision = pics.length>0;
+    const key = JSON.stringify([vision,s.model,s.modelDefaults?.saved?.NUM_CTX,s.modelDefaults?.saved?.NUM_PREDICT,
+      s.provider?.active,s.provider?.context,s.provider?.limit,s.source,s.history.at(-1)?.id,s.memory?.strategy,
+      s.memory?.enabled,s.memory?.covered,s.systemPrompt]);
+    if (key===budgetKey) return;
+    budgetKey=key;
+    const last = [...s.history].reverse().map(r=>r.run).find(r=>r?.contextUsage);
+    actualUsage = "";
+    clearTimeout(budgetTimer);
+    budgetTimer=setTimeout(async () => {
+      try {
+        const next=await call("context_preview",{vision});
+        if (key!==budgetKey || !next?.window) return;
+        budget=next;
+        const a=last?.contextUsage;
+        if (a && last.model===next.model && a.window===next.window && !vision)
+          actualUsage="上次请求实计 " + (a.input+a.output).toLocaleString("zh-CN") + " token（含生成）";
+        paintBudget();
+      } catch {
+        if (key===budgetKey) { budget=null; budgetKey=""; $("contextPercent").textContent="—"; $("contextLeft").textContent="暂时无法读取上下文"; for(const id of ["contextUsed","contextReserve","contextMethod","contextActual"]) $(id).textContent=""; }
+      }
+    },100);
+  }
+  function showBudget() {
+    updateBudget(state);
+    if (!contextBox.matches(":popover-open")) contextBox.showPopover();
+    const r=contextButton.getBoundingClientRect();
+    contextBox.style.left=Math.max(6,Math.min(innerWidth-contextBox.offsetWidth-6,r.right-contextBox.offsetWidth))+"px";
+    contextBox.style.top=Math.max(4,r.top-contextBox.offsetHeight-8)+"px";
+    contextButton.setAttribute("aria-expanded","true");
+  }
+  function hideBudget() {
+    pinnedBudget=false; contextBox.hidePopover(); contextButton.setAttribute("aria-expanded","false");
+  }
+  contextButton.onmouseenter=showBudget;
+  contextButton.onmouseleave=()=>{ if(!pinnedBudget) hideBudget(); };
+  contextButton.onfocus=showBudget;
+  contextButton.onblur=()=>{ if(!pinnedBudget) hideBudget(); };
+  contextButton.onclick=()=>{ if(pinnedBudget) hideBudget(); else { pinnedBudget=true; showBudget(); } };
+  document.addEventListener("pointerdown",e=>{ if(contextBox.matches(":popover-open") && !contextBox.contains(e.target) && !contextButton.contains(e.target)) hideBudget(); });
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape" && contextBox.matches(":popover-open")) hideBudget(); });
+  window.addEventListener("resize",()=>{ if(contextBox.matches(":popover-open")) showBudget(); });
+  $("prompt").addEventListener("input",paintBudget);
   function render(s) {
     if (state && Number.isInteger(s.rev) && s.rev < state.rev) return;
     state = s;
+    updateBudget(s);
     if (!savingHardware) renderHardware(s.headerResources);
     renderQueue(s.chatQueue);
     if (!formProfile.MODEL_FILE && s.modelDefaults?.saved) {

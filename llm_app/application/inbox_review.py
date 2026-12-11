@@ -44,7 +44,10 @@ REVIEW_PROMPT = """你是本机用户的收件整理员。只分析下面同一�
 只有存在实际行动、约定或对已有事项的变更才写动作。“天气不错”“好的”等寒暄、表情、单纯确认收到均跳过，不建立待办或待核对事项。
 只输出 JSON {"seen":[本批全部消息id],"actions":[{"source":本批消息id,"state":"mine","title":"简短事项","quote":"当前原文的连续引文"}]}。
 incoming 是对方发给我：对方请我交报告是 mine，对方承诺发报告给我是 theirs。outgoing 是我发出的，我承诺交报告是 mine，我请对方交是 theirs。
-state 可选 mine、theirs、review（有实际待办但归属不清）、done、revised、cancelled、link（仅关联文件）。
+先按要完成的事情分组。一项作业的提交方式、打印格式、名单和收齐方式可以来自多条消息。一条消息也可以包含多项独立义务。
+后文只是补充同一项要求时用 supplement，for 填已有事项编号，或 previous 填本批最早建立该事项的消息编号。title 概括完整交付目标，quote 引用该补充消息。不要为每条补充另建待办。
+不同日期、对象或可独立完成的交付物要分别保留。例如同一课程的作业提交和实验检查可以是不同事项。只有明确改期或引用同一安排时才能把两个时段关联。
+state 可选 mine、theirs、review（有实际待办但归属不清）、supplement（补充同一事项）、done、revised、cancelled、link（仅关联文件）。
 已有事项用可选字段 "for":事项编号；若指向本批前一条创建的事项，用 "previous":较早消息id。存在多个可能对象时用 review 和 candidates 编号列表。不要把确认收到当成完成。
 日期根据消息时间判断，微信只有读取时间。需要截止的待办请提出合理建议，即使是推测也必须由本人确认。可选字段
 "deadline":"YYYY-MM-DD 或 YYYY-MM-DDTHH:MM","basis":"依据或推测理由"。保留仅到日的精度，不随意补时分。原文没有足够依据时留空。
@@ -60,7 +63,7 @@ def review_schema(payload):
     text = {"type": "string"}
     fields = {
         "source": {"enum": ids},
-        "state": {"enum": ["mine", "theirs", "review", "done", "revised", "cancelled", "link"]},
+        "state": {"enum": ["mine", "theirs", "review", "supplement", "done", "revised", "cancelled", "link"]},
         "title": text,
         "quote": text,
     }
@@ -125,7 +128,7 @@ def _actions(raw, rows, context, files, now):
             raise ValueError("缺少原文编号")
         row = sources[action["source"]]
         state, title, quote = (action[k] for k in ("state", "title", "quote"))
-        if state not in {"mine", "theirs", "review", "done", "revised", "cancelled", "link"}:
+        if state not in {"mine", "theirs", "review", "supplement", "done", "revised", "cancelled", "link"}:
             raise ValueError("跟进状态无效")
         if not isinstance(title, str) or not 0 < len(title.strip()) <= 160:
             raise ValueError("事项名称无效")
@@ -149,6 +152,8 @@ def _actions(raw, rows, context, files, now):
             raise ValueError("缺少被更新的事项")
         if state == "link" and (not linked or candidates):
             raise ValueError("缺少明确的文件关联")
+        if state == "supplement" and (not (target or previous) or candidates):
+            raise ValueError("补充要求缺少唯一对应的事项")
         if candidates and not (target or previous) and state not in {"revised", "cancelled"}:
             state = "review"
         if (
