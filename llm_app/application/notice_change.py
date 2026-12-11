@@ -5,19 +5,32 @@ from ..agenda import deadline_value
 
 
 def notice_schema(prior_ids=()):
-    text = {"type":"string"}
-    rest = {"type":"object","properties":{"title":text,"quote":text,"at":text,"time_quote":text},
-            "required":["title","quote","at","time_quote"],"additionalProperties":False}
-    change = {"type":"object","properties":{"kind":{"enum":["appointment","deadline"]},"at":text,
-              "time_quote":text,"prior_source":{"enum":sorted(set(prior_ids))} if prior_ids else {"type":"integer"},"prior_quote":text,
-              "retained":{"type":"array","items":rest}},
-              "required":["kind","at","time_quote","prior_source","prior_quote","retained"],"additionalProperties":False}
-    return {"anyOf":[{"type":"null"},change]}
+    text = {"type": "string"}
+    rest = {
+        "type": "object",
+        "properties": {"title": text, "quote": text, "at": text, "time_quote": text},
+        "required": ["title", "quote", "at", "time_quote"],
+        "additionalProperties": False,
+    }
+    change = {
+        "type": "object",
+        "properties": {
+            "kind": {"enum": ["appointment", "deadline"]},
+            "at": text,
+            "time_quote": text,
+            "prior_source": {"enum": sorted(set(prior_ids))} if prior_ids else {"type": "integer"},
+            "prior_quote": text,
+            "retained": {"type": "array", "items": rest},
+        },
+        "required": ["kind", "at", "time_quote", "prior_source", "prior_quote", "retained"],
+        "additionalProperties": False,
+    }
+    return {"anyOf": [{"type": "null"}, change]}
 
 
 def _time(value, quote):
-    when=deadline_value(value)
-    if "T" in when and not re.search(r"\d\s*[:：点时]|[一二两三四五六七八九十]\s*[点时]|正午|午夜",quote):
+    when = deadline_value(value)
+    if "T" in when and not re.search(r"\d\s*[:：点时]|[一二两三四五六七八九十]\s*[点时]|正午|午夜", quote):
         return when[:10]
     return when
 
@@ -25,26 +38,37 @@ def _time(value, quote):
 def verified_change(change, new_id, body, originals):
     if change is None:
         return None
-    if not isinstance(change,dict) or change["kind"] not in {"appointment","deadline"}:
+    if not isinstance(change, dict) or change["kind"] not in {"appointment", "deadline"}:
         raise ValueError("无效的变更类型")
-    prior=change["prior_source"]
-    quote, old = change["time_quote"],change["prior_quote"]
-    if not all(isinstance(s,str) and 0<len(s.strip())<=550 for s in (quote,old)) or quote not in body:
+    prior = change["prior_source"]
+    quote, old = change["time_quote"], change["prior_quote"]
+    if not all(isinstance(s, str) and 0 < len(s.strip()) <= 550 for s in (quote, old)) or quote not in body:
         raise ValueError("变更引文与原文不符")
-    matches = [mid for mid,raw in originals.items() if old in raw]
+    matches = [mid for mid, raw in originals.items() if old in raw]
     if type(prior) is not int or prior not in matches:
-        if len(matches)!=1:
+        if len(matches) != 1:
             raise ValueError("变更未唯一指向本事项中的原始引文")
-        prior=matches[0]
+        prior = matches[0]
     retained = []
-    if not isinstance(change["retained"],list) or len(change["retained"])>8:
+    if not isinstance(change["retained"], list) or len(change["retained"]) > 8:
         raise ValueError("无效的原通知安排")
     for r in change["retained"]:
-        q,title,at,tq = (r[k] for k in ("quote","title","at","time_quote"))
-        if not all(isinstance(x,str) for x in (q,title,at,tq)) or not (0<len(q.strip())<=550 and 0<len(title.strip())<=160):
+        q, title, at, tq = (r[k] for k in ("quote", "title", "at", "time_quote"))
+        if not all(isinstance(x, str) for x in (q, title, at, tq)) or not (
+            0 < len(q.strip()) <= 550 and 0 < len(title.strip()) <= 160
+        ):
             raise ValueError("无效的原通知安排")
         if q not in originals[prior] or tq not in q or (at and not tq):
             raise ValueError("原通知中的其他安排缺少对应引文")
-        retained.append(dict(title=title.strip(),quote=q,at=_time(at,tq) if at else "",time_quote=tq))
-    return dict(kind=change["kind"],source=new_id,at=_time(change["at"],quote),time_quote=quote,
-                prior_source=prior,prior_quote=old,retained=retained)
+        if q.strip() == old.strip():
+            raise ValueError("同一段安排不能同时改期和按原时间保留")
+        retained.append(dict(title=title.strip(), quote=q, at=_time(at, tq) if at else "", time_quote=tq))
+    return dict(
+        kind=change["kind"],
+        source=new_id,
+        at=_time(change["at"], quote),
+        time_quote=quote,
+        prior_source=prior,
+        prior_quote=old,
+        retained=retained,
+    )

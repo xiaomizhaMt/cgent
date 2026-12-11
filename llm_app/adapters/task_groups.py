@@ -48,7 +48,7 @@ def _excerpt(body, quote, limit=460):
 
 
 def source_info(row, mid, quote):
-    return dict(id=mid,**source_fields(row),quote=_excerpt(row["text"],quote))
+    return dict(id=mid, **source_fields(row), quote=_excerpt(row["text"], quote))
 
 
 def snapshot(db, key):
@@ -61,14 +61,14 @@ def snapshot(db, key):
         key,
     ):
         t = dict(row)
-        t["sources"] = [source_info(row,t["mail_id"],t["quote"])]
+        t["sources"] = [source_info(row, t["mail_id"], t["quote"])]
         t.pop("text")
-        t["chat"] = dict(channel=key[0],account=key[1],kind=key[2],target=key[3],name=t["name"])
+        t["chat"] = dict(channel=key[0], account=key[1], kind=key[2], target=key[3], name=t["name"])
         tasks[t["id"]] = t
-    earliest = min((t["stamp"] for t in tasks.values() if t["status"]=="open"),default=float("inf"))
+    earliest = min((t["stamp"] for t in tasks.values() if t["status"] == "open"), default=float("inf"))
     # 已结束条目只提供后续通知证据，不作为主事项、不恢复为待办。
-    closed = [t["id"] for t in tasks.values() if t["status"]!="open" and t["stamp"]>=earliest][-16:]
-    tasks = {i:t for i,t in tasks.items() if t["status"]=="open" or i in closed}
+    closed = [t["id"] for t in tasks.values() if t["status"] != "open" and t["stamp"] >= earliest][-16:]
+    tasks = {i: t for i, t in tasks.items() if t["status"] == "open" or i in closed}
     if len(tasks) > 1:
         for e in db.execute(
             """SELECT e.task_id,e.mail_id,m.stamp,e.quote,m.text,m.sent_stamp,m.sender,m.author,m.remote_id,m.channel FROM grouped_task_events e
@@ -83,7 +83,7 @@ def snapshot(db, key):
                 and len(t["sources"]) < 5
                 and not any(s["id"] == e["mail_id"] for s in t["sources"])
             ):
-                t["sources"].append(source_info(e,e["mail_id"],e["quote"]))
+                t["sources"].append(source_info(e, e["mail_id"], e["quote"]))
     items = list(tasks.values())
     signature = (
         GROUP_VERSION
@@ -101,19 +101,19 @@ def apply_groups(db, key, expected, groups, apply_notice):
     merged = 0
     used = set()
     for group in groups:
-        title,ids,changes = group["title"],group["members"],group.get("changes",[])
+        title, ids, changes = group["title"], group["members"], group.get("changes", [])
         if len(set(ids)) != len(ids) or len(ids) < 2 or not set(ids) <= by_id.keys() or set(ids) & used:
             raise ValueError("待办归并范围已变化。")
         used.update(ids)
-        rows = [by_id[i] for i in ids if by_id[i]["status"]=="open"]
-        if not rows or rows[0]["id"]!=ids[0]:
+        rows = [by_id[i] for i in ids if by_id[i]["status"] == "open"]
+        if not rows or rows[0]["id"] != ids[0]:
             raise ValueError("已结束事项不能作为被修改的待办。")
         confirmed = {r["deadline_at"] for r in rows if r["deadline_at"]}
         locked = [r for r in rows if r["follow_locked"]]
         settings = {(r["follow"], r["starts"], r["ends"], r["remind"]) for r in locked}
         slots = {(r["starts"], r["ends"]) for r in rows if r["starts"]}
         directions = {r["follow"] for r in rows if r["follow"]}
-        if len(confirmed)>1 or len(settings)>1:
+        if len(confirmed) > 1 or len(settings) > 1:
             continue
         root = by_id[ids[0]]
         tid = root["id"]
@@ -131,13 +131,17 @@ def apply_groups(db, key, expected, groups, apply_notice):
             db.execute("DELETE FROM task_candidates WHERE task_id=?", (other,))
             merged += 1
         # 人工确认过的日期、跟进或提醒优先；原条目的历史字段仍留在成员记录中。
-        start,end = (protected["starts"],protected["ends"]) if locked else (root["starts"], root["ends"])
-        if not start and len(slots)==1 and not locked:
-            start,end = next(iter(slots))
-        remind = protected["remind"] if locked else min((r["remind"] for r in rows if r["remind"]),default="")
-        follow = protected["follow"] or (directions.pop() if len(directions)==1 else "")
-        db.execute("UPDATE todos SET group_title=?,deadline_at=?,starts=?,ends=?,remind=?,follow=?,follow_locked=? WHERE id=?",
-                   (title,next(iter(confirmed),""),start,end,remind,follow,int(bool(locked)),tid))
+        start, end = (protected["starts"], protected["ends"]) if locked else (root["starts"], root["ends"])
+        if not start and len(slots) == 1 and not locked:
+            start, end = next(iter(slots))
+        remind = (
+            protected["remind"] if locked else min((r["remind"] for r in rows if r["remind"]), default="")
+        )
+        follow = protected["follow"] or (directions.pop() if len(directions) == 1 else "")
+        db.execute(
+            "UPDATE todos SET group_title=?,deadline_at=?,starts=?,ends=?,remind=?,follow=?,follow_locked=? WHERE id=?",
+            (title, next(iter(confirmed), ""), start, end, remind, follow, int(bool(locked)), tid),
+        )
         proposals = db.execute(
             f"""SELECT p.id,p.proposed,p.status FROM deadline_proposals p JOIN mail m ON m.id=p.mail_id
                 WHERE p.task_id IN ({MEMBERS}) ORDER BY m.stamp DESC,m.id DESC,p.id DESC""",
@@ -152,10 +156,14 @@ def apply_groups(db, key, expected, groups, apply_notice):
                 f"UPDATE deadline_proposals SET status='superseded' WHERE task_id IN ({MEMBERS}) AND status='pending' AND id<>:keep",
                 dict(tid=tid, keep=keep),
             )
-        for change in sorted(changes,key=lambda c:db.execute("SELECT stamp FROM mail WHERE id=?",(c["source"],)).fetchone()[0]):
-            written=apply_notice(db,tid,change)
-            if written and len(rows)==1:
+        for change in sorted(
+            changes,
+            key=lambda c: db.execute("SELECT stamp FROM mail WHERE id=?", (c["source"],)).fetchone()[0],
+        ):
+            written = apply_notice(db, tid, change)
+            if written and len(rows) == 1:
                 merged += 1
     after = snapshot(db, key)[1] if groups else digest
-    db.execute("INSERT OR REPLACE INTO task_group_checks VALUES(?,?,?,?,?)", (*key, after))
+    if not any(group.get("partial") for group in groups):
+        db.execute("INSERT OR REPLACE INTO task_group_checks VALUES(?,?,?,?,?)", (*key, after))
     return merged

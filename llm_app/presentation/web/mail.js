@@ -395,7 +395,7 @@ window.cgentMail = function ({
             .filter(Boolean)
             .join(" · "),
         ),
-        make("blockquote", t.quote),
+        make("blockquote", t.scheduled_for && t.due ? t.due : t.quote),
         btn("查看原文与资料", () => open(t.id)),
       );
       if (t.status === "open")

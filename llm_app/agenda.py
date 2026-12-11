@@ -12,28 +12,39 @@ def deadline_value(value):
     return value
 
 
+_DAY = re.compile(r"(?P<year>20\d{2})[-/.年](?P<month>\d{1,2})[-/.月](?P<day>\d{1,2})日?|(?P<relative>今天|今日|昨天|昨日|明天|明日|后天|前天)|(?P<week>下下|下|上|本|这)?(?:周|星期)(?P<weekday>[一二三四五六日天])")
+
+
+def calendar_mentions(text, stamp):
+    """计算原文日期词的日历坐标，不据此决定两条消息是否相关。"""
+    base=datetime.fromtimestamp(stamp).date()
+    result=[]
+    for match in _DAY.finditer(text):
+        if match["year"]:
+            try:
+                day=date(int(match["year"]),int(match["month"]),int(match["day"]))
+            except ValueError:
+                continue
+        elif match["relative"]:
+            n={"今天":0,"今日":0,"昨天":-1,"昨日":-1,"明天":1,"明日":1,"后天":2,"前天":-2}[match["relative"]]
+            day=base+timedelta(days=n)
+        else:
+            idx="一二三四五六日".index(match["weekday"].replace("天","日"))
+            n={"下下":2,"下":1,"上":-1,"本":0,"这":0,None:0}[match["week"]]
+            day=base+timedelta(days=idx-base.weekday()+7*n)
+            if not match["week"] and day<base:
+                day+=timedelta(days=7)
+        result.append(dict(text=match[0],date=day.isoformat()))
+    return result
+
+
 def appointment(text, stamp):
     """只推导原文有日期和可辨认钟点的时间段；其他期限保留原话。"""
-    base = datetime.fromtimestamp(stamp).date()
-    day = None
-    m = re.search(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?", text)
-    if m:
-        try:
-            day = date(*map(int, m.groups()))
-        except ValueError:
-            return None
-    if day is None:
-        rel = re.search(r"今天|今日|明天|明日|后天|(?:(下下|下|本|这)?(?:周|星期)([一二三四五六日天]))", text)
-        if not rel:
-            return None
-        if rel[2]:
-            idx = "一二三四五六日".index(rel[2].replace("天", "日"))
-            n = {"下下": 2, "下": 1, "本": 0, "这": 0, None: 0}[rel[1]]
-            day = base + timedelta(days=idx - base.weekday() + 7 * n)
-            if not rel[1] and day < base:
-                day += timedelta(days=7)
-        else:
-            day = base + timedelta(days={"今天": 0, "今日": 0, "明天": 1, "明日": 1, "后天": 2}[rel[0]])
+    dates=calendar_mentions(text,stamp)
+    if not dates:
+        return None
+    explicit=next((m for m in dates if m["text"][:1].isdigit()),dates[0])
+    day=date.fromisoformat(explicit["date"])
     matches = list(
         re.finditer(
             r"(上午|下午|晚上|中午|早上)?\s*(?<!\d)(\d{1,2})(?:[:：](\d{2})|[点时](半|\d{1,2}分?)?)", text

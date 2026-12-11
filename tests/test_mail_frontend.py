@@ -222,6 +222,35 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                                         or field["y"]+field["height"]+4 <= button["y"])
                         self.assertTrue(await page.locator("#taskContent").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
                         await page.screenshot(path=str(report / f"关联资料-{width}.png"))
+                    await page.locator("#closeTask").click()
+                    await page.set_viewport_size({"width":1110,"height":760})
+                    notices=["周五上午交流课程设计","改到下周一上午九点交流"]
+                    source_ids=[];task_ids=[]
+                    for n, notice in enumerate(notices):
+                        rid=db.append("QQ","12000","group","49000","课程设计测试群","44000",str(90+n),notice,ts+9+n,
+                                      "incoming",False,author="测试发布人")
+                        db.commit([db.source(sc,rid)],[dict(source=rid,title=notice,quote=notice,due="",ownership="uncertain")])
+                        source_ids.append(rid);task_ids.append(db.tasks(sc)[0]["id"])
+                    def amendments(messages,opts):
+                        a,b=map(str,task_ids)
+                        if opts.purpose=="inbox_group":
+                            data=json.loads(messages[-1]["content"])
+                            d={str(t["id"]):("reschedule" if str(t["id"])==b else None) for t in data}
+                        else:
+                            d={b:dict(same_as=task_ids[0],title="交流课程设计",quote=notices[1],anchor_quote=notices[0],
+                                     change=dict(kind="appointment",at="2026-12-14T09:00",time_quote="下周一上午九点",
+                                                 prior_source=source_ids[0],prior_quote=notices[0],retained=[]))}
+                        return ModelReply(json.dumps(dict(assignments=d),ensure_ascii=False),"",0)
+                    c.session.service.generate.side_effect=amendments
+                    c.mail.refresh()
+                    await page.locator("#triageNow").click()
+                    card=page.locator("#inboxTodos .mail-task",has_text="课程设计测试群")
+                    await card.get_by_text("安排 2026-12-14 09:00",exact=False).wait_for()
+                    self.assertEqual(await card.count(),1)
+                    await card.get_by_text("查看原文与资料").click()
+                    await page.locator("#taskContent").get_by_text("通知安排 · 2026-12-14 09:00").wait_for()
+                    self.assertEqual(await page.locator("#taskContent .source-event").count(),2)
+                    await page.screenshot(path=str(report/"待办改期与两条原文.png"),animations="disabled")
                     self.assertFalse(errors, errors)
                 finally:
                     await browser.close()

@@ -416,7 +416,8 @@ class MailDesk:
                     if background:
                         self._signal.set()
                     break
-                with step("核对同一事项",f"同一会话 · {len(items)} 项未完成待办") as report:
+                open_count=sum(t["status"]=="open" for t in items)
+                with step("核对同一事项",f"同一会话 · {open_count} 项未完成待办 · {len(items)-open_count} 项归档线索") as report:
                     try:
                         groups = await group_tasks(self.model(),items,current=active)
                         if groups is None or not active():
@@ -435,7 +436,7 @@ class MailDesk:
                         self._signal.set()
                         report("归并结果","核对期间待办已变化，将重新评估。",status="retry")
                     else:
-                        report("归并结果",f"已归并 {changed} 个条目。" if changed else "现有事项保持独立。")
+                        report("归并结果",f"已归并或更新 {changed} 个条目。" if changed else "现有事项保持独立。")
                         count += changed
             if count:
                 self.status = f"本地模型已归并 {count} 个待办条目，可在事项详情查看各条原文。"
@@ -470,7 +471,8 @@ class MailDesk:
             if query.tasks:
                 role = r["follow"] or ("待核对" if r["ownership"] == "uncertain" else "待我处理")
                 deadline = " · 截止 " + r["deadline_at"].replace("T", " ") if r["deadline_at"] else ""
-                lines.append(f"• [{role}] {r['title']}{deadline}　{source}　查看事项 #{r['id']} 原文")
+                scheduled = " · 安排 " + r["scheduled_for"].replace("T"," ") if r["scheduled_for"] else ""
+                lines.append(f"• [{role}] {r['title']}{scheduled}{deadline}　{source}　查看事项 #{r['id']} 原文")
             else:
                 lines.append(f"• {source}　{r['preview']}　查看消息 #{r['id']} 原文")
         if query.tasks and pending:

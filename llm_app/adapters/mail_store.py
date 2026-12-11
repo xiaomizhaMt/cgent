@@ -165,7 +165,7 @@ class MailStore(TaskLedger):
                 if mine:
                     where += " AND t.follow!='等对方回复'"
                 sql = f"""WITH matches AS (
-                    SELECT t.id,coalesce(nullif(t.group_title,''),t.title) AS title,t.ownership,t.follow,t.due,t.deadline_at,m.channel,m.name,m.target,m.stamp,
+                    SELECT t.id,coalesce(nullif(t.group_title,''),t.title) AS title,t.ownership,t.follow,t.due,t.deadline_at,t.scheduled_for,m.channel,m.name,m.target,m.stamp,
                     e.quote,m.id AS source_id,row_number() OVER(PARTITION BY t.id
                     ORDER BY m.stamp DESC,m.id DESC,e.id DESC) AS pos
                     FROM grouped_task_events e JOIN todos t ON t.id=e.task_id JOIN mail m ON m.id=e.mail_id
@@ -324,7 +324,7 @@ class MailStore(TaskLedger):
                     elif mode == "supplement":
                         db.execute("INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote) VALUES(?,?,'补充要求',?)",
                                    (tid,rid,p["quote"]))
-                        db.execute("UPDATE todos SET group_title=? WHERE id=?", (p["title"],tid))
+                        db.execute("UPDATE todos SET group_title=? WHERE id=? AND scheduled_for=''", (p["title"],tid))
                     elif mode != "link":
                         self.apply_followups(db, r, [p])
                     if p["candidates"] or not tid:

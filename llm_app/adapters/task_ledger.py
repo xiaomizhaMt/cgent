@@ -138,91 +138,158 @@ class TaskLedger:
     def ungrouped_batches(self, scopes):
         where, params = self.scope(scopes)
         with self.db() as db:
-            keys = db.execute(f"""SELECT m.channel,m.account,m.kind,m.target FROM todos t JOIN mail m ON m.id=t.mail_id
+            keys = db.execute(
+                f"""SELECT m.channel,m.account,m.kind,m.target FROM todos t JOIN mail m ON m.id=t.mail_id
                 WHERE {where} AND t.merged_into IS NULL GROUP BY m.channel,m.account,m.kind,m.target
                 HAVING count(*)>1 AND sum(t.status='open')>0
                 AND NOT EXISTS (SELECT 1 FROM task_group_checks g WHERE (g.channel,g.account,g.kind,g.target)=
-                (m.channel,m.account,m.kind,m.target) AND g.digest LIKE ?)""",(*params,GROUP_VERSION+"%")).fetchall()
+                (m.channel,m.account,m.kind,m.target) AND g.digest LIKE ?)""",
+                (*params, GROUP_VERSION + "%"),
+            ).fetchall()
             batches = []
-            for key in map(tuple,keys):
-                items,digest = group_snapshot(db,key)
-                batches.append((key,items,digest))
+            for key in map(tuple, keys):
+                items, digest = group_snapshot(db, key)
+                batches.append((key, items, digest))
             return batches
 
     def group_if_current(self, key, digest, groups):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            return apply_groups(db,key,digest,groups,self.apply_notice_change)
+            return apply_groups(db, key, digest, groups, self.apply_notice_change)
 
     def apply_notice_change(self, db, tid, change):
-        task = db.execute("SELECT t.*,m.channel,m.account,m.kind,m.target FROM todos t JOIN mail m ON m.id=t.mail_id WHERE t.id=? AND t.status='open'",(tid,)).fetchone()
+        task = db.execute(
+            "SELECT t.*,m.channel,m.account,m.kind,m.target FROM todos t JOIN mail m ON m.id=t.mail_id WHERE t.id=? AND t.status='open'",
+            (tid,),
+        ).fetchone()
         if not task:
             raise ValueError("被修改的待办已变化。")
-        key = tuple(task[k] for k in ("channel","account","kind","target"))
+        key = tuple(task[k] for k in ("channel", "account", "kind", "target"))
+
         def original(mid):
-            return db.execute("SELECT * FROM mail WHERE id=? AND (channel,account,kind,target)=(?,?,?,?)",(mid,*key)).fetchone()
+            return db.execute(
+                "SELECT * FROM mail WHERE id=? AND (channel,account,kind,target)=(?,?,?,?)", (mid, *key)
+            ).fetchone()
+
         old, new = original(change["prior_source"]), original(change["source"])
-        if not old or not new or (new["stamp"],new["id"])<(old["stamp"],old["id"]) or not db.execute(
-                "SELECT 1 FROM grouped_task_events WHERE task_id=? AND mail_id=?",(tid,old["id"])).fetchone():
+        if (
+            not old
+            or not new
+            or (new["stamp"], new["id"]) < (old["stamp"], old["id"])
+            or not db.execute(
+                "SELECT 1 FROM grouped_task_events WHERE task_id=? AND mail_id=?", (tid, old["id"])
+            ).fetchone()
+        ):
             raise ValueError("被改通知与当前待办不匹配。")
         if change["time_quote"] not in new["text"] or change["prior_quote"] not in old["text"]:
             raise ValueError("新旧通知的引文已变化。")
         at = deadline_value(change["at"])
-        newest = db.execute(f"""SELECT m.stamp,m.id FROM task_time_changes c JOIN mail m ON m.id=c.mail_id
-               WHERE c.task_id IN ({MEMBERS}) ORDER BY m.stamp DESC,m.id DESC LIMIT 1""",dict(tid=tid)).fetchone()
-        added = db.execute("""INSERT OR IGNORE INTO task_time_changes(task_id,mail_id,prior_source,prior_quote,new_quote,previous_time,announced_time,kind)
-                VALUES(?,?,?,?,?,?,?,?)""",(tid,new["id"],old["id"],change["prior_quote"],change["time_quote"],
-                task["scheduled_for"] or task["starts"] or task["due"],at,change["kind"])).rowcount
-        if not added or newest and (new["stamp"],new["id"])<tuple(newest):
+        newest = db.execute(
+            f"""SELECT m.stamp,m.id FROM task_time_changes c JOIN mail m ON m.id=c.mail_id
+               WHERE c.task_id IN ({MEMBERS}) ORDER BY m.stamp DESC,m.id DESC LIMIT 1""",
+            dict(tid=tid),
+        ).fetchone()
+        added = db.execute(
+            """INSERT OR IGNORE INTO task_time_changes(task_id,mail_id,prior_source,prior_quote,new_quote,previous_time,announced_time,kind)
+                VALUES(?,?,?,?,?,?,?,?)""",
+            (
+                tid,
+                new["id"],
+                old["id"],
+                change["prior_quote"],
+                change["time_quote"],
+                task["scheduled_for"] or task["starts"] or task["due"],
+                at,
+                change["kind"],
+            ),
+        ).rowcount
+        if not added or newest and (new["stamp"], new["id"]) < tuple(newest):
             return
-        db.execute("INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote,due) VALUES(?,?,'通知改期',?,?)",
-                   (tid,new["id"],change["time_quote"],at))
-        if change["kind"]=="deadline":
-            self.propose_deadline(db,tid,new["id"],at,"发布人后续通知变更截止时间",change["time_quote"])
+        db.execute(
+            "INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote,due) VALUES(?,?,'通知改期',?,?)",
+            (tid, new["id"], change["time_quote"], at),
+        )
+        if change["kind"] == "deadline":
+            self.propose_deadline(db, tid, new["id"], at, "发布人后续通知变更截止时间", change["time_quote"])
         else:
-            db.execute("UPDATE todos SET scheduled_for=?,group_title=?,due=? WHERE id=?",
-                       (at,change["title"],change["time_quote"],tid))
+            db.execute(
+                "UPDATE todos SET scheduled_for=?,group_title=?,due=? WHERE id=?",
+                (at, change["title"], change["time_quote"], tid),
+            )
             if not task["follow_locked"]:
-                start=end=""
+                start = end = ""
                 if "T" in at:
-                    start=at
-                    duration=(datetime.fromisoformat(task["ends"])-datetime.fromisoformat(task["starts"])
-                              if task["starts"] and task["ends"] else timedelta(hours=1))
-                    end=(datetime.fromisoformat(start)+duration).isoformat(timespec="minutes")
-                db.execute("UPDATE todos SET starts=?,ends=?,remind='' WHERE id=?",(start,end,tid))
-            db.execute(f"""UPDATE deadline_proposals SET status='superseded' WHERE task_id IN ({MEMBERS})
-                        AND status='pending' AND mail_id IN (:old,:new)""",dict(tid=tid,old=old["id"],new=new["id"]))
+                    start = at
+                    duration = (
+                        datetime.fromisoformat(task["ends"]) - datetime.fromisoformat(task["starts"])
+                        if task["starts"] and task["ends"]
+                        else timedelta(hours=1)
+                    )
+                    end = (datetime.fromisoformat(start) + duration).isoformat(timespec="minutes")
+                db.execute("UPDATE todos SET starts=?,ends=?,remind='' WHERE id=?", (start, end, tid))
+            db.execute(
+                f"""UPDATE deadline_proposals SET status='superseded' WHERE task_id IN ({MEMBERS})
+                        AND status='pending' AND mail_id IN (:old,:new)""",
+                dict(tid=tid, old=old["id"], new=new["id"]),
+            )
         # 若原文同时发布了其他独立安排，模型逐项指出原话。保留每一项及其原来的日期。
         for retained in change["retained"]:
             if retained["quote"] not in old["text"]:
                 raise ValueError("其他安排无法在被改原文中核对。")
-            if db.execute("SELECT 1 FROM todos WHERE mail_id=? AND quote=? AND id!=?",(old["id"],retained["quote"],tid)).fetchone():
+            if db.execute(
+                "SELECT 1 FROM todos WHERE mail_id=? AND quote=? AND id!=?",
+                (old["id"], retained["quote"], tid),
+            ).fetchone():
                 continue
-            rest=next_task_id(db)
-            db.execute("""INSERT INTO todos(id,mail_id,title,quote,due,ownership,scheduled_for)
-                       VALUES(?,?,?,?,?,?,?)""",(rest,old["id"],retained["title"],retained["quote"],
-                       retained["time_quote"],task["ownership"],retained["at"]))
-            db.execute("INSERT INTO task_events(task_id,mail_id,action,quote,due) VALUES(?,?,'原通知保留安排',?,?)",
-                       (rest,old["id"],retained["quote"],retained["at"]))
+            rest = next_task_id(db)
+            db.execute(
+                """INSERT INTO todos(id,mail_id,title,quote,due,ownership,scheduled_for)
+                       VALUES(?,?,?,?,?,?,?)""",
+                (
+                    rest,
+                    old["id"],
+                    retained["title"],
+                    retained["quote"],
+                    retained["time_quote"],
+                    task["ownership"],
+                    retained["at"],
+                ),
+            )
+            db.execute(
+                "INSERT INTO task_events(task_id,mail_id,action,quote,due) VALUES(?,?,'原通知保留安排',?,?)",
+                (rest, old["id"], retained["quote"], retained["at"]),
+            )
             if "T" in retained["at"]:
-                end=(datetime.fromisoformat(retained["at"])+timedelta(hours=1)).isoformat(timespec="minutes")
-                db.execute("UPDATE todos SET starts=?,ends=? WHERE id=?",(retained["at"],end,rest))
+                end = (datetime.fromisoformat(retained["at"]) + timedelta(hours=1)).isoformat(
+                    timespec="minutes"
+                )
+                db.execute("UPDATE todos SET starts=?,ends=? WHERE id=?", (retained["at"], end, rest))
         return True
 
     @staticmethod
     def propose_deadline(db, tid, mid, proposed, basis, quote):
-        if db.execute(f"SELECT 1 FROM deadline_proposals WHERE task_id IN ({MEMBERS}) AND mail_id=:mid AND proposed=:proposed",
-                      dict(tid=tid,mid=mid,proposed=proposed)).fetchone():
+        if db.execute(
+            f"SELECT 1 FROM deadline_proposals WHERE task_id IN ({MEMBERS}) AND mail_id=:mid AND proposed=:proposed",
+            dict(tid=tid, mid=mid, proposed=proposed),
+        ).fetchone():
             return False
-        if db.execute("SELECT 1 FROM todos WHERE id=? AND deadline_at=?",(tid, proposed)).fetchone():
+        if db.execute("SELECT 1 FROM todos WHERE id=? AND deadline_at=?", (tid, proposed)).fetchone():
             return False
-        if db.execute(f"""SELECT 1 FROM deadline_proposals p JOIN mail newer ON newer.id=p.mail_id
+        if db.execute(
+            f"""SELECT 1 FROM deadline_proposals p JOIN mail newer ON newer.id=p.mail_id
                 JOIN mail src ON src.id=:mid WHERE p.task_id IN ({MEMBERS}) AND (newer.stamp,newer.id)>(src.stamp,src.id)
-                LIMIT 1""",dict(tid=tid,mid=mid)).fetchone():
+                LIMIT 1""",
+            dict(tid=tid, mid=mid),
+        ).fetchone():
             return False
-        db.execute(f"UPDATE deadline_proposals SET status='superseded' WHERE task_id IN ({MEMBERS}) AND status='pending'",dict(tid=tid))
-        db.execute("INSERT INTO deadline_proposals(task_id,mail_id,proposed,basis,quote) VALUES(?,?,?,?,?)",
-                   (tid, mid, deadline_value(proposed), basis, quote))
+        db.execute(
+            f"UPDATE deadline_proposals SET status='superseded' WHERE task_id IN ({MEMBERS}) AND status='pending'",
+            dict(tid=tid),
+        )
+        db.execute(
+            "INSERT INTO deadline_proposals(task_id,mail_id,proposed,basis,quote) VALUES(?,?,?,?,?)",
+            (tid, mid, deadline_value(proposed), basis, quote),
+        )
         return True
 
     def decide_deadline(self, scopes, tid, proposal, decision, value=""):
