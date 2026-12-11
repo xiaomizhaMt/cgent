@@ -236,8 +236,6 @@ class TaskLedger:
         for retained in change["retained"]:
             if retained["quote"] not in old["text"]:
                 raise ValueError("其他安排无法在被改原文中核对。")
-            if not retained["at"]:
-                continue  # 没有可核验日期的其他说明随完整原通知展示。
             if db.execute(
                 "SELECT 1 FROM todos WHERE mail_id=? AND quote=? AND id!=?",
                 (old["id"], retained["quote"], tid),
@@ -330,8 +328,8 @@ class TaskLedger:
                 if not t["quote"] or t["quote"] not in body or (t["due"] and t["due"] not in body):
                     continue
                 cur = db.execute(
-                    "INSERT OR IGNORE INTO todos(id,mail_id,title,quote,due,ownership,follow) VALUES(?,?,?,?,?,?,?)",
-                    (next_task_id(db), rid, t["title"], t["quote"], t["due"], t["ownership"], ""),
+                    "INSERT OR IGNORE INTO todos(id,mail_id,title,quote,due,ownership,follow,scheduled_for) VALUES(?,?,?,?,?,?,?,?)",
+                    (next_task_id(db), rid, t["title"], t["quote"], t["due"], t["ownership"], "",t.get("scheduled_for","")),
                 )
                 if not cur.rowcount:
                     continue
@@ -341,12 +339,15 @@ class TaskLedger:
                     (tid, rid, t["quote"], t["due"]),
                 )
                 slot = (
-                    appointment(t["due"] or t["quote"], r["stamp"])
+                    appointment(t["due"] or t["quote"], r.get("sent_stamp") or r["stamp"])
                     if t.get("calendar", True) and (r["channel"] == "QQ" or re.search(r"20\d{2}[-/.年]", body))
                     else None
                 )
                 if slot:
                     db.execute("UPDATE todos SET starts=?,ends=? WHERE id=?", (*slot, tid))
+                elif "T" in t.get("scheduled_for",""):
+                    start=t["scheduled_for"]
+                    db.execute("UPDATE todos SET starts=?,ends=? WHERE id=?",(start,(datetime.fromisoformat(start)+timedelta(hours=1)).isoformat(timespec="minutes"),tid))
                 links(db, tid, body)
 
     @staticmethod

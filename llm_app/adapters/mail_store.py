@@ -331,7 +331,7 @@ class MailStore(TaskLedger):
                             raise ValueError("所引用的事项已变更。")
                     if not tid and not p["candidates"]:
                         self.ingest(db, [r], [dict(source=rid, title=p["title"], quote=p["quote"],
-                                    due=p["time_quote"], calendar=bool(p["time_quote"]),
+                                    due=p["time_quote"], calendar=bool(p["time_quote"]),scheduled_for=p.get("scheduled_for",""),
                                     ownership="uncertain" if mode == "review" else "mine")])
                         tid = db.execute("SELECT coalesce(merged_into,id) FROM todos WHERE mail_id=? AND title=? AND quote=?",
                                          (rid, p["title"], p["quote"])).fetchone()[0]

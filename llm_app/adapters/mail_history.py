@@ -131,16 +131,22 @@ class QQHistory:
 
         cursor = str(before or "")
         visited = {cursor}
+        # SnowLuma 会在同一请求内继续向服务器拉取，互动查询使用小页，保留已返回的结果。
+        page_size = min(limit, 8 if cursor else 20)
         for page_no in range(3 if limit > 8 else 1):
             if not alive():
                 raise ValueError("QQ 连接或账号已变化。")
+            remaining = limit - (len(verified) - int(str(before) in verified))
+            if remaining <= 0:
+                break
+            count = min(page_size, remaining + int(bool(cursor)))
             try:
                 page = await gateway.call_action(
                     action,
                     {
                         field: target.number,
                         "message_id": int(cursor or 0),
-                        "count": limit,
+                        "count": count,
                         "reverse_order": True,
                     },
                 )
@@ -165,7 +171,7 @@ class QQHistory:
             cursor = progress.cursor = oldest
             progress.oldest_time = verified[oldest][2]
             visited.update(ids)
-            if len(raw) < limit:
+            if len(raw) < count:
                 break
         if before:
             verified.pop(str(before), None)

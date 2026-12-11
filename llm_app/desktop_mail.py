@@ -80,6 +80,16 @@ class MailDesk:
             self.db.begin_review(scopes)
             self._review_scopes = tuple(scopes)
 
+    def reset_tasks(self, scopes):
+        self.db.reset_tasks(scopes)
+        self._generation+=1
+        self.last_batches=[]
+        self.batch_scopes=()
+        self.status="已重置待办，首次整理最近 24 小时。"
+        self.refresh()
+        self._signal.set()
+        return self.status
+
     def record(
         self, channel, account, kind, target, name, sender, key, text, stamp, direction, addressed, **meta
     ):
@@ -785,10 +795,16 @@ class MailDesk:
         anchor = min(
             (r for r in picked if r["id"] in cited), key=lambda r: (r["stamp"], r["id"]), default=rows[0]
         )
-        use_page = page.cursor and page.oldest_time is not None and page.oldest_time <= anchor["stamp"]
-        cursor = page.cursor if use_page else anchor["remote_id"]
-        ref = dict(chat=chat,question=topic[:1800],before=[anchor["stamp"],anchor["id"]],
-                   cursor=cursor,cursor_time=page.oldest_time if use_page else anchor["stamp"],asked_at=asked_at)
+        # 本机原文可能比 QQ 已翻到的页还早，两个位置各自推进。接口暂不可用时保留下次重试的位置。
+        cursor, cursor_time = anchor["remote_id"], anchor["stamp"]
+        if page.cursor and page.oldest_time is not None:
+            cursor, cursor_time = page.cursor, page.oldest_time
+        elif older and older.get("cursor"):
+            cursor, cursor_time = older["cursor"], older.get("cursor_time")
+        ref = dict(
+            chat=chat, question=topic[:1800], before=[anchor["stamp"], anchor["id"]],
+            cursor=cursor, cursor_time=cursor_time, asked_at=asked_at,
+        )
         self.last_research = ref
         if self.app.live_run and self.collect:
             self.app.live_run.research = ref

@@ -62,7 +62,7 @@ class LocalTools(unittest.IsolatedAsyncioTestCase):
         finally:
             chat.stop();worker.cancel();await asyncio.gather(worker,return_exceptions=True)
 
-    def test_first_week_then_incremental_through_shutdown_and_late_backfill(self):
+    def test_first_day_then_incremental_through_shutdown_and_late_backfill(self):
         db = MailStore(self.root)
         scope = [("QQ", "12000")]
         day = 86400
@@ -81,7 +81,7 @@ class LocalTools(unittest.IsolatedAsyncioTestCase):
         db.commit([db.source(scope, edge)], [])
         db = MailStore(self.root)
         db.begin_review(scope, now=start + 30 * day)
-        late = add(start - 2 * day, "late")
+        late = add(start - 7200, "late")
         gap = add(start + 8 * day, "gap")
         add(start - 15 * day, "outside")
         self.assertEqual(db.review_ids(scope), [late, gap])
@@ -105,7 +105,7 @@ class LocalTools(unittest.IsolatedAsyncioTestCase):
                 message="通知",
             )
 
-        rows = [msg(1, t[0] - 8 * 86400), msg(2, t[0] - 6 * 86400)]
+        rows = [msg(1, t[0] - 86401), msg(2, t[0] - 6 * 3600)]
         gateway = AsyncMock()
         gateway.call_action.side_effect = lambda *_: {"messages": list(rows)}
         reader = QQHistory(db, clock=lambda: t[0])
@@ -116,7 +116,7 @@ class LocalTools(unittest.IsolatedAsyncioTestCase):
         rows.clear()
         await reader.sync(gateway, 12000, peer, "测试群", lambda: True)
         self.assertEqual(db.cursor("QQ", "12000", "group", "42000")["baseline"], end)
-        rows += [msg(2, end - 6 * 86400), msg(3, end + 2 * 86400), msg(4, t[0] - 86400)]
+        rows += [msg(2, end - 6 * 3600), msg(3, end + 2 * 86400), msg(4, t[0] - 86400)]
         await reader.sync(gateway, 12000, peer, "测试群", lambda: True)
         self.assertEqual([r["remote_id"] for r in db.recent(scope)], ["2", "3", "4"])
         self.assertEqual(db.cursor("QQ", "12000", "group", "42000")["baseline"], t[0])
@@ -124,6 +124,27 @@ class LocalTools(unittest.IsolatedAsyncioTestCase):
             datetime.fromtimestamp(timeline_stamp("昨天 09:30", datetime(2026, 12, 11, 9))),
             datetime(2026, 12, 10, 9, 30),
         )
+
+    def test_reset_only_todos_keeps_sources_receipts_other_accounts_and_next_id(self):
+        db=MailStore(self.root)
+        scope=[("QQ","12000")]
+        start=100*86400
+        m1=db.append("QQ",12000,"private",42000,"测试","42000",1,"旧资料",start-86401,"incoming",True,live_event=True)
+        m2=db.append("QQ",12000,"private",42000,"测试","42000",2,"新材料",start-86400,"incoming",True,live_event=True)
+        other=db.append("QQ",13000,"private",42000,"另一资料","42000",1,"其他账号",start,"incoming",True)
+        for owner,mid in [(scope,m1),(scope,m2),([("QQ","13000")],other)]:
+            row=db.source(owner,mid)
+            db.commit([row],[dict(source=mid,title=row["text"],quote=row["text"],due="",ownership="mine")])
+        old_ids=[t["id"] for t in db.tasks(scope)]
+        result=db.reset_tasks(scope,now=start)
+        self.assertEqual((result["removed"],result["pending"],result["since"]),(2,1,start-86400))
+        self.assertEqual(db.review_ids(scope),[m2])
+        self.assertEqual(db.source(scope,m1)["live_seen"],1)
+        self.assertEqual(len(db.recent(scope)),2)
+        self.assertFalse(db.tasks(scope,active=False))
+        self.assertEqual(len(db.tasks([("QQ","13000")])),1)
+        db.commit([db.source(scope,m2)],[dict(source=m2,title="新材料",quote="新材料",due="",ownership="mine")])
+        self.assertGreater(db.tasks(scope)[0]["id"],max(old_ids))
 
     async def test_qq_tool_is_used_with_and_without_image_and_cannot_use_foreign_quote(self):
         c = self.controller()

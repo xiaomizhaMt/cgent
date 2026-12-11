@@ -37,11 +37,26 @@ def notice_schema(prior_ids=()):
     return {"anyOf": [{"type": "null"}, change]}
 
 
-def _time(value, quote):
+def _time(value, quote, stamp):
     when = deadline_value(value)
+    days = {m["date"] for m in calendar_mentions(quote, stamp)} if stamp is not None else set()
+    if len(days) == 1:
+        when = next(iter(days)) + when[10:]
+    elif days and when[:10] not in days:
+        raise ValueError("所选日期不在时间引文内")
     if "T" in when and not re.search(r"\d\s*[:：点时]|[一二两三四五六七八九十]\s*[点时]|正午|午夜", quote):
         return when[:10]
     return when
+
+
+def notice_title(title, latest_text, latest_title, when):
+    """新标题中的具体地点、编号不能只来自另一时段的通知。"""
+    for candidate in (title, latest_title):
+        numbers = re.findall(r"\d+", candidate)
+        places = re.findall(r"实验室|教室|会议室|教学楼", candidate)
+        if all(n in latest_text or n in when for n in numbers) and all(p in latest_text for p in places):
+            return candidate.strip()[:160]
+    return latest_text.strip()[:160]
 
 
 def verified_change(change, new_id, body, originals, *, new_stamp=None, original_stamps=None):
@@ -87,11 +102,12 @@ def verified_change(change, new_id, body, originals, *, new_stamp=None, original
             raise ValueError("原通知中的其他安排缺少对应引文")
         if q.strip() == old.strip():
             raise ValueError("同一段安排不能同时改期和按原时间保留")
-        retained.append(dict(title=title.strip(), quote=q, at=_time(at, tq) if at else "", time_quote=tq))
+        previous_time = _time(at, tq, (original_stamps or {}).get(prior)) if at else ""
+        retained.append(dict(title=title.strip(), quote=q, at=previous_time, time_quote=tq))
     return dict(
         kind=kinds[change["kind"]],
         source=new_id,
-        at=_time(change["at"], quote),
+        at=_time(change["at"], quote, new_stamp),
         time_quote=quote,
         prior_source=prior,
         prior_quote=old,

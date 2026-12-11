@@ -11,12 +11,13 @@ from unittest.mock import AsyncMock
 import config
 from llm_app.activity import RunActivity, observer
 from llm_app.adapters.assistant_store import DesktopStore
+from llm_app.adapters.mail_history import HistoryPage, QQHistory
 from llm_app.adapters.mail_store import MailStore
 from llm_app.application.chat_sources import answer_from_sources, request_kind
 from llm_app.application.inbox_review import review_batch
 from llm_app.application.qq_chat import BotPolicy
 from llm_app.application.task_grouping import group_tasks
-from llm_app.contracts import ModelError, ModelReply
+from llm_app.contracts import ChatTarget, ModelError, ModelReply
 from llm_app.desktop_controller import Controller
 
 
@@ -235,6 +236,8 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         )
         gateway.call_action.assert_awaited_once()
         self.assertEqual(trace.view()["steps"][-1]["status"], "empty")
+        self.assertEqual(self.mail.last_research["cursor"], "2")
+        self.assertLess(self.mail.last_research["before"][0], ref["before"][0])
         self.c.account = (99999, "")
         self.c.session.qq = None
         self.assertIsNone(self.mail.previous_research(self.mail.scopes()))
@@ -247,6 +250,29 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         answer = await answer_from_sources(AsyncMock(), "下周一在哪个实验室", rows, "")
         self.assertIn("不能确认周一", answer)
         self.assertIn("本周五上午九点到616实验室", answer)
+
+    async def test_small_qq_history_pages_preserve_progress_on_timeout(self):
+        gateway = AsyncMock()
+        requests = []
+
+        async def fetch(action, params):
+            self.assertEqual(action, "get_group_msg_history")
+            requests.append((params["message_id"], params["count"]))
+            if len(requests) == 3:
+                raise TimeoutError()
+            return {"messages": [dict(message_id=n, time=self.t+n, user_id=44000, group_id=42000,
+                                      raw_message=f"消息 {n}")
+                                 for n in range(params["message_id"]-params["count"]+1, params["message_id"]+1)]}
+
+        gateway.call_action.side_effect = fetch
+        progress = HistoryPage()
+        rows = await QQHistory(self.db).read_conversation(
+            gateway, 12000, ChatTarget("group", 42000), "课程群", lambda: True,
+            before="50", before_time=self.t+50, retain=False, progress=progress,
+        )
+        self.assertEqual(requests, [(50, 8), (43, 8), (36, 8)])
+        self.assertEqual({int(r["remote_id"]) for r in rows}, set(range(36, 50)))
+        self.assertEqual((progress.cursor, progress.oldest_time, progress.partial), ("36", self.t+36, True))
 
     async def test_context_window_estimate_and_actual_reading_are_separate(self):
         self.c.session.external_context = (32768, 4096)
@@ -268,7 +294,7 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         # 旧通知后入库，主事项仍按模型选中的原通知定位，不能按较小的自增编号选择。
         new_body = "今天不集中交流了，改到下周一上午9点。"
         later, duplicate = self.task(9, new_body)
-        old_body = "本周五上午9点集中交流。下周五交项目报告。"
+        old_body = "本周五上午9点集中交流。下周五交项目报告。请另外归还设备。"
         old, base = self.task(1, old_body)
         ((key, items, digest),) = self.db.ungrouped_batches(self.scopes)
         self.assertEqual(items[0]["id"], base)
@@ -290,7 +316,7 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
                         from_key="N1",
                         title="集中交流",
                         when="",
-                        keep=["P2"],
+                        keep=["P2", "P3"],
                     )
                 }
             return ModelReply(json.dumps(obj, ensure_ascii=False), "", 0)
@@ -305,9 +331,12 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         )
         self.assertEqual(actual["time_changes"][0]["prior_source"], old)
         self.assertEqual(actual["time_changes"][0]["mail_id"], later)
-        kept = next(x for x in self.db.tasks(self.scopes) if x["id"] != base)
-        self.assertEqual((kept["quote"], kept["scheduled_for"]), ("下周五交项目报告", "2026-12-18"))
+        others = {x["quote"]: x for x in self.db.tasks(self.scopes) if x["id"] != base}
+        self.assertEqual(set(others), {"下周五交项目报告", "请另外归还设备"})
+        kept = others["下周五交项目报告"]
+        self.assertEqual(kept["scheduled_for"], "2026-12-18")
         self.assertEqual(kept["starts"], "")
+        self.assertEqual(others["请另外归还设备"]["scheduled_for"], "")
         self.assertFalse(self.db.ungrouped_batches(self.scopes))
 
     async def test_new_message_applies_date_only_change_and_human_confirms_deadline(self):
@@ -317,7 +346,7 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         model = AsyncMock()
         change = dict(
             kind="appointment",
-            at="2026-12-14T09:00",
+            at="2026-12-15T09:00",
             time_quote="下周一",
             prior_source=first,
             prior_quote="本周五检查项目",

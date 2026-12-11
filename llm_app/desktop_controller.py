@@ -1379,6 +1379,13 @@ class Controller:
                         "将清空当前 QQ 账号和微信资料的本机消息及待办。客户端内的聊天不会改变。",
                         clear_mail,
                     )
+                if name == "reset_tasks":
+                    scopes=self.mail.scopes()
+                    async def reset_tasks():
+                        if scopes!=self.mail.scopes():
+                            raise ValueError("账号已切换，请重新核对。")
+                        return self.mail.reset_tasks(scopes)
+                    return t.plan("重置待办","清除当前 QQ 和微信资料的已有待办、提醒及资料关联。原文保留；首次重新整理最近 24 小时，此后按进度续查。",reset_tasks)
                 if name == "wx_auto":
                     await self.mail.set_wechat_auto(d.get("enabled") is True)
                     return None

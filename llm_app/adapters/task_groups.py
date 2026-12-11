@@ -15,7 +15,7 @@ CREATE VIEW IF NOT EXISTS grouped_task_events AS
  FROM task_events e JOIN todos t ON t.id=e.task_id;
 """
 
-GROUP_VERSION = "3:"
+GROUP_VERSION = "4:"
 # 再次归并时成员直接指向最新主项，旧链接不用逐层追踪。
 MEMBERS = "SELECT id FROM todos WHERE id=:tid OR merged_into=:tid"
 

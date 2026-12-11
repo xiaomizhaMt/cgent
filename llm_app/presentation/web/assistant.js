@@ -1347,6 +1347,7 @@
     warn(result.note);
   });
   clicks("clearMail", () => run("clear_mail"));
+  clicks("resetTasks", () => run("reset_tasks"));
   $("qqReply").onchange = async () => {
     const input = $("qqReply"), prior = !!state?.autoReply;
     input.disabled = true;

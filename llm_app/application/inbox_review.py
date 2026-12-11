@@ -4,12 +4,12 @@ from datetime import datetime
 import json
 import re
 
-from ..agenda import deadline_value
+from ..agenda import appointment, calendar_mentions, deadline_value
 from ..mail_materials import file_candidates, source_fields
 from ..contracts import GenerationOptions, ModelError
 from .followup import _when
 from .mail_assistant import chunks
-from .notice_change import notice_schema, verified_change
+from .notice_change import notice_schema, notice_title, verified_change
 
 
 BATCH_SIZE = 8
@@ -55,6 +55,7 @@ state 可选 mine、theirs、review（有实际待办但归属不清）、supple
 日期根据消息时间判断，微信只有读取时间。需要截止的待办请提出合理建议，即使是推测也必须由本人确认。可选字段
 "deadline":"YYYY-MM-DD 或 YYYY-MM-DDTHH:MM","basis":"依据或推测理由"。保留仅到日的精度，不随意补时分。原文没有足够依据时留空。
 真实会议、课程等日程可用 "appointment":原文时间措辞。个人复查用独立的 "remind_at":"YYYY-MM-DDTHH:MM"，勿用尚待确认的截止时间冒充已确定提醒。
+首次整理若没有对应的旧待办，以新通知里的有效行动建一项。appointment 填新时间的连续原话，scheduled_for 填规范化日期或日期时间。活动的举办或检查时间属于日程。
 文件按当前话题判断：明确指定或确实相关的会话附件、提到的文件用 "files":["候选key"] 关联。材料在单独消息中也可以关联；不确定时留空。
 除 source,state,title,quote 外的字段都可省略。没事可办仍须返回全部 seen 和空 actions。"""
 
@@ -75,7 +76,7 @@ def review_schema(payload):
         fields["candidates"] = {"type": "array", "items": {"enum": options}}
     if len(ids) > 1:
         fields["previous"] = {"enum": ids[:-1]}
-    fields.update(deadline=text, basis=text, appointment=text, remind_at=text)
+    fields.update(deadline=text, basis=text, appointment=text, scheduled_for=text, remind_at=text)
     if options or len(ids)>1:
         fields["change"] = notice_schema([*ids, *(s["id"] for t in payload["tasks"] for s in t.get("sources",[]))])
     if payload["files"]:
@@ -153,6 +154,8 @@ def _actions(raw, rows, context, files, now):
             raise ValueError("事项不在当前会话")
         if not isinstance(linked, list) or any(not isinstance(k, str) or k not in files for k in linked):
             raise ValueError("文件未匹配来源")
+        if state=="revised" and not (options or target or previous or candidates) and not action.get("change"):
+            state="review"
         if state in {"done", "cancelled", "revised", "link"} and not (target or previous or candidates):
             raise ValueError("缺少被更新的事项")
         if state == "link" and (not linked or candidates):
@@ -186,12 +189,29 @@ def _actions(raw, rows, context, files, now):
         slot = action.get("appointment", "")
         if not isinstance(slot, str) or len(slot) > 100 or slot not in row["text"]:
             raise ValueError("日程未匹配原文")
+        announced = action.get("scheduled_for","")
+        if not isinstance(announced,str) or announced and not slot:
+            raise ValueError("通知时间缺少原文")
+        if announced:
+            announced=deadline_value(announced)
+        if slot and (not due or announced):
+            stamp=row["stamp"] if row["channel"]=="QQ" else row.get("sent_stamp")
+            if stamp:
+                interval=appointment(slot,stamp)
+                days={d["date"] for d in calendar_mentions(slot,stamp)}
+                if interval:
+                    announced=interval[0]
+                elif len(days)==1:
+                    announced=next(iter(days))
+            elif not re.search(r"20\d\d",slot):
+                announced=""
         plan = dict(
             source=row["id"],
             state=state,
             title=title.strip(),
             quote=quote,
-            time_quote="" if due else slot,
+            time_quote=slot if announced or not due else "",
+            scheduled_for=announced,
             remind_at=action.get("remind_at", ""),
             candidates=candidates,
             previous=previous,
@@ -209,7 +229,7 @@ def _actions(raw, rows, context, files, now):
             original_stamps=({s["id"]:s["stamp"] for t in context["tasks"] if t["id"]==target for s in t.get("sources",[]) if s["clock"]=="发布时间"}
                              if target else {previous:sources[previous]["stamp"] if row["channel"]=="QQ" else sources[previous].get("sent_stamp")})
             plan["change"] = verified_change(action["change"],row["id"],row["text"],originals,new_stamp=stamp,original_stamps=original_stamps)
-            plan["change"]["title"] = title.strip()
+            plan["change"]["title"] = notice_title(title, row["text"], quote, plan["change"]["at"])
         if due and (plan["remind_at"] == due or len(due) == 10 and plan["remind_at"][:10] == due):
             plan["remind_at"] = ""
         plan["remind_at"] = _when(plan, row, now) if plan["remind_at"] else ""
