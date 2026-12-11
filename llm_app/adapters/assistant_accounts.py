@@ -7,9 +7,9 @@ from pathlib import Path
 
 def account_choices(config):
     default = (config.EXPECTED_SELF_ID, config.ONEBOT_WS_URL)
-    choices = [default] if default[1] else []
     if config.ONEBOT_TOKEN_SOURCE != "snowluma":
-        return choices
+        return [default] if default[1] else []
+    choices = []
     for path in sorted((Path(config.SNOWLUMA_DIR) / "config").glob("onebot_*.json")):
         m = re.fullmatch(r"onebot_(\d+)", path.stem)
         if not m:
@@ -41,4 +41,9 @@ def account_choices(config):
                     choices.append(item)
         except (OSError, KeyError, UnicodeError, ValueError, TypeError, AttributeError):
             continue
+    if default in choices:
+        choices.remove(default)
+        choices.insert(0, default)
+    elif default[1] and not any(uid == default[0] for uid, _ in choices):
+        choices.insert(0, default)
     return choices

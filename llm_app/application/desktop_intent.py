@@ -32,6 +32,25 @@ def _body(match):
     return value
 
 
+def qq_support_intent(text):
+    """区分主人的维修请求、只读问题与需要本地模型选择工具的口语描述。"""
+    s = re.sub(r"[\s，,。！!]", "", text).casefold()
+    if (len(s) > 120 or not re.search(r"qq|onebot|snowluma", s)
+            or re.search(r"发给|发送给|转发|拟写|写一|有人说|消息说|聊天记录|收到的|/search|[：:“”「」\n]", text, re.I)):
+        return None
+    if re.fullmatch(r"(?:请|请帮我|帮我|麻烦)?(?:自动)?(?:修复|修好|恢复)(?:我的|本机的?)?(?:qq|onebot|snowluma)(?:连接|接口|端口|断线)?(?:故障|问题)?", s):
+        return "repair"
+    if not re.search(r"连不上|连不通|连接|端口|接口|断线|掉线|eacces", s):
+        return None
+    if re.search(r"只(?:需|要)?(?:看|查|读|解释|诊断|检查)|(?:别|不要|不用|暂不)(?:自动)?(?:修|改|处理|动|重启)|为什么|什么原因|能不能|能否|是否|[?？]|吗$", s):
+        return "diagnose"
+    if re.fullmatch(r"(?:请|请帮我|帮我)?(?:检查|排查|诊断|查看)(?:我的)?(?:qq|onebot|snowluma)(?:的)?(?:连接|接口|端口)(?:状态|故障|问题)?", s):
+        return "diagnose"
+    if re.search(r"连不上|连不通|连接失败|断线|掉线|eacces|端口冲突|接口.*(?:问题|异常|故障)|(?:连接|端口).*(?:修复|处理|修好)", s):
+        return "choose"
+    return None
+
+
 def dispatch(text, latest_draft=""):
     # 收件人必须来自本机指令或本地手动选择，模型不可自行产生号码。
     head = text.split("：", 1)[0].split(":", 1)[0]

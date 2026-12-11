@@ -52,11 +52,11 @@ class GenerationOptions:
     """通用请求选项；None 使用默认值，purpose 仅选择模型服务预定义的任务。"""
     thinking: bool | None = None
     max_tokens: int | None = None
-    purpose: Literal["chat", "search_decision", "desktop_edit", "desktop_pick", "conversation_summary", "message_reply", "message_search_decision", "inbox_tasks","inbox_followup","schedule_plan","schedule_report"] | None = None
+    purpose: Literal["chat", "search_decision", "desktop_edit", "desktop_pick", "conversation_summary", "message_reply", "message_search_decision", "inbox_tasks","inbox_followup","schedule_plan","schedule_report","computer_step"] | None = None
     temperature: float | None = None
 
     def __post_init__(self):
-        if self.purpose not in (None, "chat", "search_decision", "desktop_edit", "desktop_pick", "conversation_summary", "message_reply", "message_search_decision", "inbox_tasks","inbox_followup","schedule_plan","schedule_report"):
+        if self.purpose not in (None, "chat", "search_decision", "desktop_edit", "desktop_pick", "conversation_summary", "message_reply", "message_search_decision", "inbox_tasks","inbox_followup","schedule_plan","schedule_report","computer_step"):
             raise ModelError("未知的模型任务。")
         if self.temperature is not None and (
             isinstance(self.temperature, bool) or not isinstance(self.temperature, (int, float))

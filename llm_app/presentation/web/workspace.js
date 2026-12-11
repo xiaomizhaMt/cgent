@@ -122,6 +122,7 @@ window.cgentWork = function ({
     }
     show("menu", "在对话中使用工具");
     body.append(
+      line("让助手连续操作","选择 Windows 窗口或独立 Chrome，逐步执行并核对结果","terminal",()=>multiForm("window")),
       line("查找本机文件", "直接告诉助手文件名或位置", "file", () =>
         seed("帮我找 "),
       ),
@@ -394,8 +395,49 @@ window.cgentWork = function ({
       );
     }
   }
+  function multiForm(mode) {
+    show("multi","让助手完成多步任务","操作范围只包括指定窗口或标签页。发送、提交、覆盖以及无法判断的点击会先停下。");
+    const target=make("select");target.setAttribute("aria-label","多步任务目标");
+    for(const [v,n] of [["window","已经打开的窗口（包括 Chrome）"],["chrome","独立 Google Chrome"],["msedge","独立 Edge"],...(browser?[["current_browser","当前助手标签页"]]:[])])target.add(new Option(n,v));
+    target.value=mode;
+    const url=make("input");url.placeholder="https://…";url.setAttribute("aria-label","任务网址");
+    const goal=make("textarea");goal.rows=2;goal.maxLength=1800;goal.placeholder="例如：在搜索框填入课程编号，点击查询，告诉我显示的结果";goal.setAttribute("aria-label","多步任务目标描述");
+    const lbl=make("label"),check=make("input");check.type="checkbox";lbl.append(check,document.createTextNode(" 每一步都先确认"));
+    target.onchange=()=>{url.hidden=!["chrome","msedge"].includes(target.value);};target.onchange();
+    const start=button("开始任务",async()=>{
+      if(!goal.value.trim())throw Error("请先写明本轮目标。");
+      if(!url.hidden&&!url.value.trim())throw Error("请填写要打开的网页地址。");
+      const r=await run("computer_start",{mode:target.value,goal:goal.value.trim(),url:url.hidden?"":url.value.trim(),confirmEach:check.checked});
+      await handle(r);
+    },true);
+    body.append(target,url,goal,actions(lbl,start));goal.focus();
+  }
+  let computerSig="";
+  function computer(job) {
+    const sig=JSON.stringify(job);if(sig===computerSig)return;computerSig=sig;
+    const box=$("computerProgress");box.hidden=!job;if(!job)return;
+    $("computerStage").textContent=job.stage||({done:"任务完成",failed:"任务未完成",cancelled:"任务已停止"}[job.status]||job.status);
+    $("computerTarget").textContent=job.target;$("computerGoal").textContent=job.goal;
+    $("computerResult").textContent=job.result||"";const list=$("computerSteps");list.replaceChildren();
+    for(const s of job.steps)list.append(make("li",s.action+" · "+s.result));
+    $("computerHistory").hidden=!job.steps.length;
+    const extra=$("computerPending"),bar=$("computerActions");extra.replaceChildren();bar.replaceChildren();
+    const p=job.pending;
+    const control=(label,op,primary=false)=>button(label,()=>run("computer_command",{op,id:job.id,token:p?.token}),primary);
+    if(p){extra.append(make("strong",({fill:"填写",select:"选择",click:"点击",visual_click:"按图点击"}[p.action]||p.action)+" · "+p.target),
+      note([p.value,p.destination,p.image?"位置 "+Math.round(p.x*100)+"% / "+Math.round(p.y*100)+"%":""].filter(Boolean).join(" · ")));
+      if(p.image){const holder=make("div",undefined,"computer-photo"),im=make("img");im.src=p.image;im.alt="本次待确认的目标画面";holder.append(im);
+        const marker=document.createElementNS("http://www.w3.org/2000/svg","svg");marker.setAttribute("viewBox","0 0 1000 1000");marker.setAttribute("preserveAspectRatio","none");
+        const dot=document.createElementNS(marker.namespaceURI,"circle");dot.setAttribute("cx",p.x*1000);dot.setAttribute("cy",p.y*1000);dot.setAttribute("r","15");marker.append(dot);holder.append(marker);extra.append(holder);}
+      bar.append(control("确认这一步","approve",true));}
+    if(job.status==="running")bar.append(control("暂停","pause"));
+    if(job.status==="paused")bar.append(control("重新观察并继续","resume"));
+    if(["running","paused","confirm"].includes(job.status))bar.append(control("停止任务","stop"));
+    else bar.append(control("收起结果","dismiss"));
+  }
   function windowView(w) {
     show("window", w.title, w.app);
+    body.append(line("在此窗口完成多步任务","描述最终目标，助手会逐步核对","terminal",()=>multiForm("window")));
     if (w.web)
       body.append(
         line("读取当前网页", "将当前标签页的正文带入对话", "doc", () =>
@@ -499,7 +541,8 @@ window.cgentWork = function ({
   }
   function web(p) {
     browser = p;
-    show("browser", p.title || "助手浏览器", "本次独立 Edge 会话");
+    show("browser", p.title || "助手浏览器", "本次独立浏览器会话");
+    body.append(line("让助手操作这个页面","自动完成多个步骤，提交前核对","terminal",()=>multiForm("current_browser")));
     if (!p.tabs.length) {
       body.append(
         note("还没有打开页面。"),
@@ -644,6 +687,7 @@ window.cgentWork = function ({
     body.append(make("pre", r.text, "work-original"));
   }
   return {
+    computer,
     handle,
     menu,
     hide,

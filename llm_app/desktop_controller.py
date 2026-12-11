@@ -14,7 +14,7 @@ from .application.schedules import schedule_request
 from .desktop_delivery import Delivery
 
 from .application.desktop import Source
-from .application.desktop_intent import dispatch, setting_request
+from .application.desktop_intent import dispatch, qq_support_intent, setting_request
 from .application.file_lookup import explicit_path, file_query
 from .application.inbox_query import inbox_query
 from .activity import RunActivity, observer, step
@@ -22,8 +22,11 @@ from .adapters.context_meter import measure
 from .application.durable_memory import memory_command, explicit_preference, supplement
 from .memory_text import SECRET
 from .desktop_runtime import DesktopSession
+from .desktop_qq_repair import QQConnectionRepair
 from .desktop_tools import WorkTools
 from .desktop_workspace import ChatWorkspace
+from .desktop_computer import ComputerDesk
+from .adapters.computer_surfaces import PageSurface
 from .desktop_models import ModelPanel
 from .desktop_mail import MailDesk
 from .adapters.provider_vault import ProviderVault
@@ -61,20 +64,21 @@ class Controller:
         )
         self.tools = WorkTools(cfg, headless=demo)
         self.workspace = ChatWorkspace(self)
+        self.computer = ComputerDesk(self)
         self.models = ModelPanel(self)
         self.choices = account_choices(cfg)
-        self.account = next(
-            (
-                x
-                for x in self.choices
-                if x[0] == self.prefs.get("account") and x[1] == self.prefs.get("endpoint")
-            ),
-            self.choices[0] if self.choices else (cfg.EXPECTED_SELF_ID, cfg.ONEBOT_WS_URL),
-        )
+        saved = self.prefs.get("account"), self.prefs.get("endpoint")
+        self.account = self.choices[0] if self.choices else (cfg.EXPECTED_SELF_ID, cfg.ONEBOT_WS_URL)
+        if type(saved[0]) is int and isinstance(saved[1], str) and saved[1]:
+            self.account = saved if saved in self.choices else next(
+                (choice for choice in self.choices if choice[0] == saved[0]), saved
+            )
         self.auto_reply = self.prefs.get("auto_reply", False) is True
         self.qq_pinned = self.prefs.get("qq_account_mode") == "pinned"
+        self.qq_repair = QQConnectionRepair(self)
         self.session.configure_qq = self._configure_qq
-        self.session.prepare_qq_ports = self._prepare_qq_ports
+        self.session.prepare_qq_ports = self.qq_repair.prepare
+        self.session.qq_preferences = lambda: (self.account, self.auto_reply)
         self.rev = 0
         self.gate = asyncio.Lock()
         self.active = None
@@ -225,6 +229,7 @@ class Controller:
             if changed:
                 self.tools.plans.clear()
                 self.delivery.batch = ""
+            if self.account[0] != account[0]:
                 self.auto_reply = False
                 runtime.chat.pause()
             if not self.auto_reply and runtime.chat.enabled:
@@ -232,7 +237,10 @@ class Controller:
             runtime.chat.policy = replace(runtime.chat.policy, expected_self_id=account[0])
             self.account = account
             if changed or self.prefs.get("account") != account[0] or self.prefs.get("endpoint") != account[1]:
-                self.settings(account=account[0], endpoint=account[1], auto_reply=self.auto_reply)
+                try:
+                    self.settings(account=account[0], endpoint=account[1], auto_reply=self.auto_reply)
+                except OSError:
+                    self.log("已核验 QQ 账号，本次连接偏好暂未写入磁盘。")
             if changed:
                 self.mail.refresh()
 
@@ -240,25 +248,13 @@ class Controller:
         runtime.gateway = runtime.chat.sender = gateway
         return gateway
 
-    async def _prepare_qq_ports(self):
-        from .adapters.onebot_ports import repair_account_ports
-        old=self.account
-        new,changes=await asyncio.to_thread(repair_account_ports,self.cfg.SNOWLUMA_DIR,old)
-        if not changes or self.account!=old:return
-        self.account=new
-        self.choices=account_choices(self.cfg)
-        self.settings(account=new[0],endpoint=new[1])
-        self.log("已避开 Windows 保留端口 · "+"，".join(f"{k} {a} → {b}" for k,a,b in changes))
-
     def retry_qq(self):
         if self.no_qq:
             return "本次以不连接 QQ 的模式启动。正常打开 Cgent 后会自动连接。"
         if self.mail.qq_connected():
             return self.session.snapshot()[1]
-        self.session.qq_wake.set()
-        if self.session.qq:
-            self.session.qq.retry_connection()
-        return "正在检测已登录的 QQ。接口就绪后会自动连接；自动回复开关保持原状。"
+        self.session.request_qq_check()
+        return "正在核验本机 QQ，接口就绪后会自动连接。"
 
     async def start(self):
         if self.closing:
@@ -284,6 +280,7 @@ class Controller:
                 self.watcher = None
             async with self.gate:
                 try:
+                    await self.computer.close()
                     await self.schedules.stop()
                     await self.recovery.stop()
                     await self.mail.stop()
@@ -331,6 +328,7 @@ class Controller:
             promptPresets=self.preset_catalog(),
             liveRun=self.live_run.view(live=True) if self.live_run else None,
             schedules=self.schedules.view(),
+            computerTask=self.computer.view(),
             history=self.history,
             source=self.tools.source.title if self.tools.source else "",
             sourceFile=bool(
@@ -426,6 +424,10 @@ class Controller:
         text = text.strip()
         if not text or len(text) > 5000:
             raise ValueError("请输入 1～5000 个字符。")
+        if text in {"停止电脑任务","暂停电脑任务","继续电脑任务"} and self.computer.active:
+            op={"停止电脑任务":"stop","暂停电脑任务":"pause","继续电脑任务":"resume"}[text]
+            await self.computer.command(op,self.computer.job["id"])
+            return {"message":self.computer.job["stage"] or self.computer.job["result"]}
         cmd = memory_command(text)
         if (
             not cmd
@@ -490,6 +492,12 @@ class Controller:
                 return sent
             self.add("tool", sent)
             return {"message": sent}
+        support = qq_support_intent(text)
+        if support:
+            with step("检查 QQ 连接" if support == "diagnose" else "诊断与恢复 QQ 连接"):
+                result = await self.qq_repair.run(text, support)
+            self.add("tool", result, contextual=False)
+            return {"message": result}
         setting = setting_request(text)
         if setting:
             return self.tools.settings_plan(*setting)
@@ -699,6 +707,8 @@ class Controller:
         self.watcher = asyncio.create_task(self._wechat_watch())
 
     async def execute(self, name, d):
+        if name=="computer_command":
+            return await self.computer.command(d.get("op"),d.get("id"),d.get("token"))
         if name == "run_progress":
             return self.live_run.view(live=True) if self.live_run else None
         if name == "schedule_result":
@@ -791,6 +801,19 @@ class Controller:
                 if name == "start":
                     await self.start()
                     return self.snapshot()
+                if name=="computer_start":
+                    if self.computer.active:raise ValueError("请先完成或停止当前电脑任务。")
+                    goal=d.get("goal","");mode=d.get("mode");each=d.get("confirmEach") is True
+                    if not isinstance(goal,str) or not goal.strip() or len(goal)>1800:raise ValueError("请填写一个具体任务。")
+                    if mode=="window":
+                        self.workspace.multi_each=each
+                        return await self.workspace.targets("multi",goal)
+                    if mode not in {"chrome","msedge","current_browser"}:raise ValueError("请选择操作目标。")
+                    b=self.tools.browser if mode=="current_browser" else self.tools.use_browser(mode)
+                    if d.get("url"):await b.open(d["url"])
+                    if not b.page:raise ValueError("请先指定网页地址或打开目标网页。")
+                    self.workspace.mode="browser"
+                    return await self.computer.start(goal,PageSurface(b),confirm_each=each)
                 if name == "work_file":
                     if not self.session.started:
                         raise ValueError("请先启动助手。")
@@ -939,7 +962,7 @@ class Controller:
                     t.plans.clear()
                     if self.latest_draft:
                         self.log("已切换发件身份，请核对后续消息的收件人。")
-                    if self.account != acct:
+                    if self.account[0] != acct[0]:
                         self.auto_reply = False
                     self.qq_pinned = True
                     self.account = acct

@@ -15,6 +15,9 @@
 <button id="closeBtn" class="icon close" title="退出" aria-label="关闭并退出">×</button></header>
 <div id="stage">
 <section id="chat" class="pane selected"><div id="timeline" aria-live="polite"></div>
+<section id="computerProgress" class="computer-progress" aria-label="多步电脑任务" hidden><div class="computer-top"><strong id="computerStage"></strong><small id="computerTarget"></small></div>
+<p id="computerGoal"></p><p id="computerResult" role="status"></p><details id="computerHistory"><summary>执行步骤</summary><ol id="computerSteps"></ol></details>
+<div id="computerPending"></div><div id="computerActions" class="work-actions"></div></section>
 <section id="workTray" class="conversation-sheet" role="region" aria-labelledby="workTitle" hidden><div class="sheet-head"><div><h2 id="workTitle" tabindex="-1"></h2><p id="workCaption" class="note" hidden></p></div><button type="button" id="closeWork" class="icon" aria-label="收起工具" title="收起工具">×</button></div><div id="workBody" class="sheet-body"></div></section>
 <div id="composerWrap"><div id="contextRow"></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Enter 发送 · Shift+Enter 换行" aria-label="对话输入"></textarea>
 <div class="composebar"><button type="button" id="workMenu" class="icon" title="使用本机工具" aria-label="使用本机工具" aria-controls="workTray" aria-expanded="false">＋</button><button id="attachBtn" class="icon" title="附加图片" aria-label="附加图片">⊕</button><button id="attachFile" class="icon" title="选择本地文件" aria-label="选择文件">▱</button>

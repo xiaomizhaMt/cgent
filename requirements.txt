@@ -7,3 +7,10 @@ comtypes==1.5.0; sys_platform == "win32"
 pywebview==6.2.1; sys_platform == "win32"
 playwright==1.65.3
 Pillow==13.0.0
+windows-capture==2.0.1; sys_platform == "win32"
+winrt-Windows.Media.Ocr==3.2.1; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging==3.2.1; sys_platform == "win32"
+winrt-Windows.Storage.Streams==3.2.1; sys_platform == "win32"
+winrt-Windows.Globalization==3.2.1; sys_platform == "win32"
+winrt-Windows.Foundation==3.2.1; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==3.2.1; sys_platform == "win32"

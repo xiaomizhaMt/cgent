@@ -23,6 +23,7 @@ class QQRuntime:
         self._stop = asyncio.Event()
         self._retry = asyncio.Event()
         self._demo_number = 0
+        self.on_connection_failure = None
 
     async def wait_ready(self):
         await self._ready.wait()
@@ -37,6 +38,7 @@ class QQRuntime:
     async def _network_loop(self):
         delay = 1
         while not self._stop.is_set():
+            established = False
             try:
                 own_id = await self.gateway.connect()
                 expected = self.chat.policy.expected_self_id
@@ -45,6 +47,7 @@ class QQRuntime:
                     self.request_stop()
                     return
                 self.chat.connection_changed(True, own_id)
+                established = True
                 attached=time.time()
                 self.log(f"[已连接] 登录 QQ：{own_id}")
                 delay = 1
@@ -65,6 +68,9 @@ class QQRuntime:
             finally:
                 self.chat.connection_changed(False)
                 await self.gateway.close()
+            if (not established and not self._stop.is_set() and self.on_connection_failure
+                    and await self.on_connection_failure()):
+                return
             try:
                 await asyncio.wait_for(self._retry.wait(), timeout=delay)
             except TimeoutError:

@@ -20,6 +20,8 @@ class WorkTools:
         self.finder = FileFinder(standard_roots(cfg.PROJECT_DIR))
         self.desktop, self.wechat = WindowsDesktop(), WeChatDesktop()
         self.browser = AssistantBrowser(headless=headless)
+        self.browser_channels={"msedge":self.browser}
+        self.headless=headless
         self.vision = LocalVision.for_profile(cfg)
         self.settings = WindowsSettings()
         self.source = self.opened = self.paragraph = None
@@ -51,6 +53,12 @@ class WorkTools:
 
     async def list_files(self, rel="", offset=0):
         return await asyncio.to_thread(self.files.listing, rel, offset)
+
+    def use_browser(self,channel):
+        if channel not in {"chrome","msedge"}:raise ValueError("请选择 Chrome 或 Edge。")
+        if channel not in self.browser_channels:self.browser_channels[channel]=AssistantBrowser(headless=self.headless,channel=channel)
+        self.browser=self.browser_channels[channel]
+        return self.browser
 
     async def find(self, query, scope="common"):
         return await self.finder.search(query, scope, self.files.root)
@@ -218,4 +226,4 @@ class WorkTools:
         self.wechat.window = None
         self.wechat.target = ""
         self.wechat.seen.clear()
-        await self.browser.close()
+        for browser in {self.browser,*self.browser_channels.values()}:await browser.close()

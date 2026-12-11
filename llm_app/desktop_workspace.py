@@ -5,6 +5,8 @@ import re
 import secrets
 from .activity import step
 from .application.desktop import Source
+from .application.computer_steps import request as computer_request
+from .adapters.computer_surfaces import PageSurface,WindowSurface
 
 BROWSERS = {"chrome.exe", "msedge.exe", "firefox.exe", "brave.exe"}
 ALIASES = {
@@ -27,6 +29,7 @@ class ChatWorkspace:
         self.intent = ("", "")
         self.last_files = None
         self.last_edit = False
+        self.multi_each=False
         self.last_summary = ""
 
     def clear(self):
@@ -78,6 +81,7 @@ class ChatWorkspace:
             "shot": "要截取哪个窗口？",
             "controls": "要操作哪个应用？",
             "suggest": "要在哪个窗口执行？",
+            "multi":"选择本次多步任务的目标窗口",
         }
         heading = labels.get(action, "选择窗口")
         return self._record(
@@ -113,6 +117,8 @@ class ChatWorkspace:
         if win not in t.windows:
             return await self.targets(action, instruction)
         idx = t.windows.index(win)
+        if action=="multi":
+            return await self.app.computer.start(instruction,WindowSurface(t.desktop,win),confirm_each=self.multi_each)
         if action in {"read", "summarize"}:
             with step("读取当前网页", win.exe):
                 data = await t.capture(idx)
@@ -152,17 +158,29 @@ class ChatWorkspace:
 
     async def route(self, text):
         s = text.strip()
+        spec=computer_request(s)
+        if spec:
+            if self.app.computer.active:raise ValueError("已有电脑任务，可以先停止再开始新的目标。")
+            if spec["owned"]:
+                b=self.app.tools.use_browser(spec["browser"]) if spec["url"] else self.app.tools.browser
+                if spec["url"]:await b.open(spec["url"])
+                if not b.page:raise ValueError("请提供要操作的 HTTP 或 HTTPS 网页地址。")
+                self.mode="browser"
+                return await self.app.computer.start(s,PageSurface(b))
+            self.multi_each=False
+            return await self.targets("multi",s)
         url = re.fullmatch(
-            r"(?:/打开网页|/浏览|(?:请|帮我)?(?:用助手浏览器|在(?:助手)?浏览器中)?(?:打开|浏览|访问)(?:网页|网址|链接)?)\s*(https?://\S+)",
+            r"(?:/打开网页|/浏览|(?:请|帮我)?(?:用\s*(?:Chrome|Edge|助手浏览器)\s*|在(?:助手)?浏览器中)?(?:打开|浏览|访问)(?:网页|网址|链接)?)\s*(https?://\S+)",
             s,
             re.I,
         )
         if url:
+            b=self.app.tools.use_browser("chrome" if re.search(r"用\s*chrome",s,re.I) else "msedge")
             with step("打开网页"):
-                p = await self.app.tools.browser.open(url[1])
+                p = await b.open(url[1])
             self.mode = "browser"
             self.app.tools.source = Source(p["title"], p["text"], p.get("truncated", False))
-            self.app.add("tool", "已在独立浏览器打开「" + p["title"] + "」，正文已带入对话。")
+            self.app.add("tool", "已在独立 "+("Chrome" if b.channel=="chrome" else "Edge")+" 打开「" + p["title"] + "」，正文已带入对话。")
             return {"webContext": p}
         if s in {"/文件", "查找文件", "找文件", "浏览本地文件", "浏览文件", "打开文件夹"}:
             return self._record(

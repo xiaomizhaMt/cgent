@@ -36,7 +36,11 @@ class DesktopSession:
         self.external_context = None
         self.configure_qq = None
         self.prepare_qq_ports = None
+        self.qq_preferences = None
         self.qq_wake = asyncio.Event()
+        self.qq_checked = asyncio.Event()
+        self.qq_verified = asyncio.Event()
+        self.next_qq_port_check = 0.0
         self._lifecycle = asyncio.Lock()
 
     async def start(self, account, *, auto_reply, auto_attach, use_qq=True):
@@ -105,6 +109,8 @@ class DesktopSession:
     async def _maintain_qq(self, account, auto_reply, auto_attach):
         while self.started:
             self.qq_error = "正在连接本机 QQ 接口…"
+            if self.qq_preferences:
+                account, auto_reply = self.qq_preferences()
             await self._run_qq(account, auto_reply, auto_attach)
             if self.demo or not self.started:
                 return
@@ -114,6 +120,38 @@ class DesktopSession:
             except TimeoutError:
                 pass
             self.qq_wake.clear()
+
+    def request_qq_check(self):
+        self.next_qq_port_check = 0.0
+        self.qq_checked.clear()
+        self.qq_wake.set()
+        if self.qq:
+            self.qq.retry_connection()
+
+    async def _try_port_repair(self, guard):
+        if not self.prepare_qq_ports or not guard():
+            return False
+        try:
+            return bool(await self.prepare_qq_ports(guard))
+        except (OSError, ValueError, TimeoutError) as exc:
+            self.log("QQ 端口检测暂缓 · " + str(exc)[:200])
+            return False
+
+    async def _on_qq_unavailable(self, runtime):
+        def owned():
+            return (self.started and self.qq is runtime and runtime.bridge is not None
+                    and getattr(runtime.bridge, "owns_running_process", False))
+
+        now = asyncio.get_running_loop().time()
+        if not owned() or now < self.next_qq_port_check:
+            return False
+        self.next_qq_port_check = now + 30
+        if not await self._try_port_repair(owned):
+            return False
+        # 让旧实例走正常的退出清理，监督循环随后用新地址启动同一账号。
+        self.qq_wake.set()
+        runtime.request_stop()
+        return True
 
     async def _run_qq(self, account, auto_reply, auto_attach):
         cfg = self.cfg
@@ -173,14 +211,19 @@ class DesktopSession:
                     # 只在即将启动本组的桥接器时调整，运行中的外部实例由原启动者管理。
                     ui = urlsplit(runtime.bridge.webui_url)
                     if ui.hostname and not await listening(ui.hostname,ui.port or 80):
-                        await self.prepare_qq_ports()
+                        await self._try_port_repair(lambda: self.started and self.qq is runtime)
+                if verified_gateway:
+                    runtime.on_connection_failure = lambda: self._on_qq_unavailable(runtime)
                 await runtime.run()
                 if self.started:
                     self.qq_error = "QQ 服务已退出，详见运行记录"
         except Exception as exc:
             self.qq_error = str(exc)
+            self.qq_checked.set()
             self.log("QQ 未启动 · " + self.qq_error)
         finally:
+            self.qq_verified.clear()
+            self.qq_checked.set()
             if verified_gateway:
                 await verified_gateway.close()
             if self.outbox:
@@ -190,8 +233,13 @@ class DesktopSession:
     def _qq_log(self, line):
         if line.startswith(("[连接中断]", "[账号不符]")):
             self.qq_error = line.split("]", 1)[-1].strip()
+            self.qq_verified.clear()
+            self.qq_checked.set()
         elif line.startswith("[已连接]"):
             self.qq_error = ""
+            if self.qq and self.qq.chat and self.qq.chat.connected and self.qq.gateway.connected:
+                self.qq_verified.set()
+                self.qq_checked.set()
         # SnowLuma 的原始控制台可能含初始口令和未筛选的聊天；面板只转发项目状态。
         if line.startswith(
             (
@@ -238,6 +286,8 @@ class DesktopSession:
         (self.qq.chat.resume if enable else self.qq.chat.pause)()
 
     async def _stop_qq(self):
+        self.qq_verified.clear()
+        self.qq_checked.set()
         if self.outbox:
             self.outbox.cancel()
         if self.qq:

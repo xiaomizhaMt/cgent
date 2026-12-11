@@ -37,7 +37,7 @@ class DesktopQQAccounts:
         preferred, pinned = self.preference()
         choices = list(dict.fromkeys(self.candidates()))
         if pinned:
-            choices = [a for a in choices if a == preferred]
+            choices = [a for a in choices if preferred and a[0] == preferred[0]]
         clients = {}
         issues = {}
 
@@ -78,7 +78,10 @@ class DesktopQQAccounts:
                 raise MessageConnectionError(
                     f"尚无已验证在线的 QQ（{info}）。请保持 QQ 登录，并确认 SnowLuma 已接入。"
                 )
-            target = preferred if preferred in online else online[0] if len(online) == 1 else None
+            same_account = next((a for a in online if preferred and a[0] == preferred[0]), None)
+            target = preferred if preferred in online else same_account
+            if target is None and len({uid for uid, _ in online}) == 1:
+                target = online[0]
             if target is None:
                 raise MessageConnectionError("有多个已登录的 QQ，请在消息里指定一次要使用的账号。")
             self.selected(target)

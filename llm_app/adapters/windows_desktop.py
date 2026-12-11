@@ -97,6 +97,9 @@ def _window_rects(user, hwnd, automation_rect):
         rects.append(wintypes.RECT(origin.x,origin.y,origin.x+client.right,origin.y+client.bottom))
     if user.GetWindowRect(hwnd,ctypes.byref(outer)):
         rects.append(outer)
+    dwm=wintypes.RECT()
+    if ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(hwnd),9,ctypes.byref(dwm),ctypes.sizeof(dwm))==0:
+        rects.append(dwm)
     return [*rects,automation_rect]
 
 
@@ -144,7 +147,7 @@ def _inspect(win, mode, selected=None, value="", limit=12000):
             else:
                 user.mouse_event(0x800, 0, 0, 120 if value == "up" else -120, 0)
             return
-        if mode == "capture":
+        if mode in ("capture","frame"):
             import base64
             from io import BytesIO
             from PIL import ImageGrab
@@ -154,11 +157,17 @@ def _inspect(win, mode, selected=None, value="", limit=12000):
                 raise ValueError("请恢复目标窗口后重试。")
             # PrintWindow 只取所选窗口，避免将叠在其上方的其他应用截入图片。
             shot = ImageGrab.grab(window=win.hwnd)
+            from .window_frame import usable,graphics_frame
+            if not usable(shot):
+                if ctypes.windll.user32.IsIconic(wintypes.HWND(win.hwnd)):raise ValueError("目标窗口已最小化，请先恢复窗口。")
+                shot=graphics_frame(win.hwnd)
             r=next((bounds for bounds in _window_rects(ctypes.windll.user32,win.hwnd,r)
                     if shot.size==(bounds.right-bounds.left,bounds.bottom-bounds.top)),None)
             if r is None:
                 raise ValueError("窗口 DPI 或边框发生变化，请还原窗口后重试。")
             full = (shot.width, shot.height)
+            if mode=="frame":
+                return shot.convert("RGB"),[r.left,r.top,r.right,r.bottom]
             shot.thumbnail((1050, 710))
             buf = BytesIO()
             shot.convert("RGB").save(buf, "JPEG", quality=80)
@@ -186,6 +195,10 @@ def _inspect(win, mode, selected=None, value="", limit=12000):
                 if body and body.strip():
                     return el.CurrentName or win.title, body[:limit].strip(), len(body) > limit
             raise ValueError("该标签页没有提供可读正文。请在浏览器中打开页面，或将选中文字粘贴到材料框。")
+        agent_mode = mode in {"task_view","task_act","task_value","task_scroll"}
+        if agent_mode:
+            from .window_observation import task_access
+            return task_access(u,api,root,win,mode,selected,value,pattern,Control)
         condition = api.CreateOrCondition(
             api.CreatePropertyCondition(u.UIA_ControlTypePropertyId, u.UIA_ButtonControlTypeId),
             api.CreatePropertyCondition(u.UIA_ControlTypePropertyId, u.UIA_EditControlTypeId),
@@ -226,6 +239,19 @@ def _inspect(win, mode, selected=None, value="", limit=12000):
 
 
 class WindowsDesktop:
+    async def task_view(self,window):
+        return await asyncio.to_thread(_inspect,window,"task_view")
+
+    async def task_act(self,control,value=""):
+        return await asyncio.to_thread(_inspect,control.window,"task_act",control,value)
+
+    async def task_value(self,control,value):
+        return await asyncio.to_thread(_inspect,control.window,"task_value",control,value)
+
+    async def task_scroll(self,window,direction):
+        return await asyncio.to_thread(_inspect,window,"task_scroll",value=direction)
+    async def frame(self,window):
+        return await asyncio.to_thread(_inspect,window,"frame")
     async def windows(self):
         return await asyncio.to_thread(_windows)
 

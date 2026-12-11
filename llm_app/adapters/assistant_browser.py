@@ -5,7 +5,9 @@ from playwright.async_api import async_playwright
 
 
 class AssistantBrowser:
-    def __init__(self, *, headless=False):
+    def __init__(self, *, headless=False, channel="msedge"):
+        if channel not in {"chrome","msedge"}:raise ValueError("未知浏览器。")
+        self.channel=channel
         self.driver = self.browser = self.context = self.page = None
         self.headless = headless
         self.refs = []
@@ -16,7 +18,7 @@ class AssistantBrowser:
         await self.close()
         self.driver = await async_playwright().start()
         try:
-            self.browser = await self.driver.chromium.launch(channel="msedge", headless=self.headless)
+            self.browser = await self.driver.chromium.launch(channel=self.channel, headless=self.headless)
             self.context = await self.browser.new_context(accept_downloads=False)
             self.context.set_default_timeout(5000)
         except BaseException:

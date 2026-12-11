@@ -598,6 +598,7 @@
   function render(s) {
     if (state && Number.isInteger(s.rev) && s.rev < state.rev) return;
     state = s;
+    work.computer(s.computerTask || null);
     if (s.schedules) renderSchedules(s.schedules);
     if (s.provider) renderProvider(s.provider);
     if (!sidebarPending) sidebarCollapsed = s.sidebarCollapsed === true;

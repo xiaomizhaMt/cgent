@@ -156,6 +156,10 @@ class SnowLumaProcess:
             return f"本次启动 PID={self._process.pid}，管理页面={self.webui_url}" if code is None else f"已退出，代码={code}"
         return f"复用已有管理页面：{self.webui_url}" if self.reused_port else "未启动"
 
+    @property
+    def owns_running_process(self):
+        return self._process is not None and self._process.poll() is None
+
     def _handle_output(self, line, process):
         """在事件循环内更新状态，输出线程只负责读取管道。"""
         self.log(line)
