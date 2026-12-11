@@ -628,7 +628,9 @@ class Controller:
             "prompt_library","memory_note","memory_options",
             "clear",
         }
-        if self.gate.locked() and not wait_for_catalog:
+        # 立刻从工具预览切到设置时，确认动作可能还在收尾。按顺序执行设置读写，避免丢失用户输入。
+        can_wait = name in {"model_view","system_preset","prompt_library","memory_note","memory_options"}
+        if self.gate.locked() and not (wait_for_catalog or can_wait):
             raise ValueError("当前操作尚未结束。")
         async with self.gate:
             if self.closing:

@@ -61,7 +61,18 @@ class ChatWorkspaceUI(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await pg.title(),"桌面助手");self.assertEqual(await pg.locator("#nav button").all_text_contents(),["对话","消息","定时任务","设置"])
                     self.assertEqual(await pg.locator("#files,#desktop,#folderBtn,#winSelect").count(),0)
                     self.assertTrue(await pg.locator("#workTray").is_hidden())
+                    geometries=await pg.evaluate("""()=>({rail:getComputedStyle(rail).borderRightWidth,
+                      head:getComputedStyle(document.querySelector('#main>header')).borderBottomWidth,
+                      slot:document.getElementById('menu').parentElement.id})""")
+                    self.assertEqual(geometries,{"rail":"0px","head":"0px","slot":"railToggleSlot"})
                     await pg.screenshot(path=str(output/"对话工作区.png"),animations="disabled")
+                    await pg.locator("#menu").focus();await pg.locator("#menu").press("Enter")
+                    await pg.wait_for_function("document.querySelector('#headerToggleSlot #menu')?.getAttribute('aria-expanded')==='false'")
+                    await pg.locator("#rail").wait_for(state="hidden")
+                    self.assertTrue(await pg.locator("#rail").is_hidden())
+                    await pg.locator("#menu").press("Enter")
+                    await pg.wait_for_function("document.querySelector('#railToggleSlot #menu')?.getAttribute('aria-expanded')==='true'")
+                    self.assertEqual(await pg.evaluate("document.activeElement.id"),"menu")
                     prompt=pg.get_by_label("对话输入")
                     async def say(text):
                         await prompt.fill(text);await prompt.press("Enter")
@@ -108,13 +119,20 @@ class ChatWorkspaceUI(unittest.IsolatedAsyncioTestCase):
                     await pg.locator('[data-page="settings"]').click()
                     await pg.locator(".prompt-library summary").click();await pg.locator("#systemPrompt").fill("用三点回答。")
                     await pg.locator("#presetName").fill("我的写作偏好");await pg.locator("#storePreset").click()
-                    await pg.locator("#presetNote").get_by_text("已保存预设。").wait_for()
+                    try:await pg.wait_for_function("document.getElementById('presetNote').textContent.includes('已保存预设')",timeout=4500)
+                    except Exception as e:
+                        raise AssertionError((await pg.locator("#toast").text_content(),await pg.locator("#presetNote").text_content(),errors,clicks[-15:],list(c.preset_catalog()))) from e
                     await pg.locator("#usePreset").click()
                     try:
-                        await pg.locator("#presetNote").get_by_text("正在使用",exact=False).wait_for(timeout=6000)
+                        await pg.wait_for_function("document.getElementById('presetNote').textContent.includes('正在使用')",timeout=4500)
                     except Exception as e:
                         raise AssertionError((await pg.locator("#toast").text_content(),await pg.locator("#presetNote").text_content(),clicks[-12:])) from e
                     self.assertEqual(c.cfg.SYSTEM_PROMPT,"用三点回答。")
+                    await pg.locator("#systemPrompt").focus()
+                    self.assertEqual(await pg.locator("#systemPrompt").evaluate("e=>getComputedStyle(e).outlineStyle"),"solid")
+                    await pg.locator("#systemPrompt").evaluate("e=>e.blur()")
+                    await pg.locator("#settings").evaluate("e=>e.scrollTop=0")
+                    await pg.screenshot(path=str(output/"设置与预设.png"),animations="disabled")
                     await pg.get_by_text("管理长期记忆",exact=True).click()
                     await pg.get_by_label("记忆名称").fill("语言");await pg.get_by_label("记忆内容").fill("简体中文")
                     await pg.locator("#saveNote").click();await pg.locator("#longNotes").get_by_text("简体中文",exact=False).wait_for()
@@ -129,6 +147,12 @@ class ChatWorkspaceUI(unittest.IsolatedAsyncioTestCase):
                     self.assertLessEqual(await pg.evaluate("document.documentElement.scrollWidth"),489)
                     self.assertTrue(await prompt.is_visible())
                     await pg.screenshot(path=str(output/"小窗工具.png"),animations="disabled")
+                    await pg.emulate_media(reduced_motion="reduce")
+                    await pg.locator("#menu").click()
+                    self.assertTrue(await pg.locator("#railToggleSlot #menu").is_visible())
+                    self.assertEqual(await pg.locator("#nav").evaluate("e=>getComputedStyle(e).animationName"),"none")
+                    await pg.keyboard.press("Escape")
+                    self.assertTrue(await pg.locator("#headerToggleSlot #menu").is_visible())
                     self.assertFalse(errors,errors)
                 finally:
                     await browser.close();await c.stop();await server.cleanup()

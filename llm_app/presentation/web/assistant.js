@@ -10,6 +10,8 @@
   };
   // 24px 原生矢量图标，中文名称与键盘操作独立保留。
   const icon = {
+    foldRail:'<path d="M5.5 5.5v13M16.7 7.2l-5 4.8 5 4.8"/>',
+    unfoldRail:'<path d="M5.5 5.5v13m6-11.3 5 4.8-5 4.8"/>',
     tools:'<path d="M12 5v14M5 12h14"/>',
     chat: '<path d="M7.3 4.8h9.4a4.1 4.1 0 0 1 4.1 4.1v4.9a4.1 4.1 0 0 1-4.1 4.1H10l-4.3 2.7.6-3a4 4 0 0 1-3.1-3.9V8.9a4.1 4.1 0 0 1 4.1-4.1Z"/><path d="M8 10h8m-8 3h5"/>',
     file: '<path d="M3.4 9V7.1a2.4 2.4 0 0 1 2.4-2.4h3.8c.8 0 1.2.3 1.7.9l1.2 1.3h5.8a2.3 2.3 0 0 1 2.3 2.3v1"/><path d="M4 9.6h15.5c.9 0 1.5.7 1.4 1.5l-1 6.2a2.4 2.4 0 0 1-2.4 2H6.1a2.4 2.4 0 0 1-2.4-2.1l-.9-6.1A1.3 1.3 0 0 1 4 9.6Z"/>',
@@ -74,6 +76,7 @@
   };
   let state = null,
     area = "chat",
+    navRevision=0,
     cacheHist = "",
     cacheBox = "",
     cacheAccounts = "",
@@ -94,20 +97,42 @@
     sidebarCollapsed = false,
     sidebarPending = false;
 
+  const reducedMotion=window.matchMedia("(prefers-reduced-motion: reduce)");
+  let lastRailOpen=null, railMotion=null, titleMotion=null, iconMotion=null;
+  function stopRailMotion(){
+    for(const a of [railMotion,titleMotion,iconMotion])a?.cancel();
+    railMotion=titleMotion=iconMotion=null;$("rail").classList.remove("rail-leaving");
+  }
+  reducedMotion.addEventListener("change",()=>{if(reducedMotion.matches)stopRailMotion();});
   function updateMenu() {
-    document.body.classList.toggle("sidebar-collapsed", sidebarCollapsed);
-    const open = narrow.matches
-      ? document.body.classList.contains("menu-open")
-      : !sidebarCollapsed;
-    const label = open ? "收起菜单栏" : "展开菜单栏";
-    const button = $("menu");
-    button.title = label;
-    button.setAttribute("aria-label", label);
-    button.setAttribute("aria-expanded", String(open));
-    const glyph = narrow.matches ? "menu" : open ? "rail" : "railOpen";
-    if (button.dataset.glyph !== glyph) {
-      button.innerHTML = svg(glyph);
-      button.dataset.glyph = glyph;
+    const button=$("menu"),focused=document.activeElement===button;
+    const open=narrow.matches?document.body.classList.contains("menu-open"):!sidebarCollapsed;
+    const changed=lastRailOpen!==null && lastRailOpen!==open;
+    const animate=changed && !reducedMotion.matches && Boolean(button.animate);
+    const title=$("titleGroup"),rail=$("rail");
+    const from=animate?title.getBoundingClientRect().left:0;
+    if(changed)stopRailMotion();
+    if(animate && !open)rail.classList.add("rail-leaving");
+    const slot=open?$("railToggleSlot"):$("headerToggleSlot");
+    const moved=button.parentElement!==slot, previous=button.dataset.glyph;
+    if(moved)slot.append(button);
+    document.body.classList.toggle("sidebar-collapsed",sidebarCollapsed);
+    $("rail").inert=!open;
+    $("rail").setAttribute("aria-hidden",String(!open));
+    const label=open?"收起菜单栏":"展开菜单栏";
+    button.title=label;button.setAttribute("aria-label",label);button.setAttribute("aria-expanded",String(open));
+    const glyph=open?"foldRail":"unfoldRail";
+    if(previous!==glyph){button.innerHTML=svg(glyph);button.dataset.glyph=glyph;}
+    if(moved && focused)button.focus({preventScroll:true});
+    $("shell").dataset.railOpen=String(open);lastRailOpen=open;
+    if(animate){
+      const timing={duration:open?165:135,easing:"cubic-bezier(.2,.72,.3,1)"};
+      const offset=Math.max(-18,Math.min(18,from-title.getBoundingClientRect().left));
+      titleMotion=title.animate([{transform:"translateX("+offset+"px)",opacity:.65},{transform:"none",opacity:1}],timing);
+      iconMotion=button.firstElementChild.animate([{opacity:.45,transform:"translateX("+(open?"3":"-3")+"px)"},{opacity:1,transform:"none"}],timing);
+      const anim=rail.animate(open?[{opacity:.15,transform:"translateX(-12px)"},{opacity:1,transform:"none"}]:
+        [{opacity:1,transform:"none"},{opacity:0,transform:"translateX(-12px)"}],timing);
+      railMotion=anim;anim.onfinish=()=>{if(railMotion===anim){rail.classList.remove("rail-leaving");railMotion=null;}};
     }
   }
   function updateLayout(mode) {
@@ -148,6 +173,7 @@
   function panel(id) {
     if (!names[id]) return;
     if (area !== id) {
+      navRevision++;
       clearTimeout(toc);
       $("toast").hidden = true;
     }
@@ -207,14 +233,15 @@
     call("cancel_plan").catch(() => {});
   });
   clicks("approve", async () => {
+    const navigation=navRevision, origin=area;
     const id = planToken;
     planToken = null;
     $("dialog").close();
     if (!id) return;
     const ans = await run("confirm", { token: id });
-    if (ans?.page) work.web(ans.page);
-    else if (typeof ans === "string") warn(ans);
-    if (area === "settings") await settingsRead();
+    if (ans?.page && navigation===navRevision && origin==="chat") work.web(ans.page);
+    else if (typeof ans === "string" && navigation===navRevision) warn(ans);
+    if (origin==="settings" && area === "settings" && navigation===navRevision) await settingsRead();
 
   });
   function chips() {

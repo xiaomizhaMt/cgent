@@ -33,7 +33,7 @@ def html_page(token):
         .replace(
             "__STYLE__",
             "\n".join(
-                (base / name).read_text(encoding="utf-8") for name in ("assistant.css", "activity.css","workspace.css")
+                (base / name).read_text(encoding="utf-8") for name in ("assistant.css", "activity.css","workspace.css","surfaces.css")
             ),
         )
         .replace("__WORK_UI__", (base / "workspace.js").read_text(encoding="utf-8"))
