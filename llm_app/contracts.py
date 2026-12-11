@@ -50,7 +50,7 @@ def validate_messages(messages: list[Message]) -> list[Message]:
 GenerationPurpose = Literal[
     "chat", "search_decision", "desktop_edit", "desktop_pick", "conversation_summary", "memory_edit",
     "message_reply", "outbound_draft", "message_search_decision", "inbox_tasks", "inbox_followup", "inbox_review",
-    "schedule_plan", "schedule_report", "computer_step", "fault_repair", "repair_expectation", "inbox_target", "inbox_answer",
+    "schedule_plan", "schedule_report", "computer_step", "fault_repair", "repair_expectation", "inbox_target", "inbox_answer", "chat_tool",
 ]
 _PURPOSES = get_args(GenerationPurpose)
 
@@ -153,6 +153,7 @@ class IncomingMessage:
     source_text: str = ""
     sender_name: str = ""
     file_names: tuple[str, ...] | None = None
+    replayed: bool = False
 
     def __post_init__(self):
         if not isinstance(self.target, ChatTarget) or not isinstance(self.message_id, str) or not self.message_id:

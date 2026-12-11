@@ -1,6 +1,7 @@
 """请求内的桌面展示事件。没有观察者时后台任务、QQ 和普通终端保持原有行为。"""
 
 import asyncio
+import math
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -72,6 +73,7 @@ class RunActivity:
         self.first = self.rate = self.tokens = None
         self.base_tokens = self.last_count = 0
         self.first_count = 1
+        self.backend_rate = False
         self.steps = []
         self.elapsed = None
 
@@ -84,6 +86,7 @@ class RunActivity:
             self.model = p["name"]
             self.base_tokens = self.tokens or 0
             self.first = self.rate = None
+            self.backend_rate = False
             self.first_count, self.last_count = 1, 0
         elif event == "decode_start":
             if self.first is None:
@@ -107,10 +110,13 @@ class RunActivity:
                 if n and self.first is None:
                     self.first = now
                     self.first_count = n
-                if self.first is not None and n > self.first_count and now - self.first >= 0.1:
+                if not self.backend_rate and self.first is not None and n > self.first_count and now - self.first >= 0.1:
                     self.rate = (n - self.first_count) / (now - self.first)
         elif event == "rate":
-            self.rate = p["value"]
+            value = p.get("value")
+            if type(value) in (int,float) and math.isfinite(value) and value>0:
+                self.rate = value
+                self.backend_rate = True
         elif event == "step" and len(self.steps) < 40:
             self.steps.append(
                 dict(key=p["key"], label=p["label"], detail=p.get("detail", ""), begin=now, status="running")
@@ -164,4 +170,6 @@ class RunActivity:
             )
         if self.image_count:
             data["imageCount"] = self.image_count
+        if self.rate is not None:
+            data["rateSource"] = "backend" if self.backend_rate else "estimated"
         return data

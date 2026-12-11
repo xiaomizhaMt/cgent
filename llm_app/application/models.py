@@ -10,7 +10,7 @@ from .conversation_memory import MAX_SUMMARY_TOKENS, SUMMARY_PROMPT
 from .mail_assistant import TODO_PROMPT
 from .followup import FOLLOWUP_PROMPT
 from .inbox_review import REVIEW_PROMPT, review_schema
-from .chat_sources import FACT_PROMPT, TARGET_PROMPT
+from .chat_sources import FACT_PROMPT, TARGET_PROMPT, TOOL_PROMPT
 from ..activity import emit, metrics_only, step
 from .schedules import PLAN_PROMPT
 from .computer_steps import PLANNER_PROMPT
@@ -89,10 +89,10 @@ class ModelService:
                 system_prompt = REVIEW_PROMPT
                 inference_options = replace(inference_options, thinking=False, temperature=0.0,
                                             max_tokens=min(options.max_tokens or 1600, 1800))
-            elif options.purpose in ("inbox_answer", "inbox_target"):
-                system_prompt = FACT_PROMPT if options.purpose == "inbox_answer" else TARGET_PROMPT
-                inference_options = replace(inference_options,thinking=False,temperature=0.0,
-                                            max_tokens=700 if options.purpose=="inbox_answer" else 80)
+            elif options.purpose in ("inbox_answer", "inbox_target", "chat_tool"):
+                system_prompt, limit = {"inbox_answer": (FACT_PROMPT,700), "inbox_target": (TARGET_PROMPT,80),
+                                        "chat_tool": (TOOL_PROMPT,48)}[options.purpose]
+                inference_options = replace(inference_options,thinking=False,temperature=0.0,max_tokens=limit)
             elif options.purpose == "memory_edit":
                 system_prompt = EDIT_PROMPT
                 inference_options = replace(inference_options, thinking=False, temperature=0.0, max_tokens=1000)
@@ -129,7 +129,7 @@ class ModelService:
             internal = options.purpose not in (None, "chat", "desktop_edit")
             labels = {"search_decision":"判断是否联网", "conversation_summary":"整理对话摘要",
                       "inbox_tasks":"提取待办","inbox_followup":"判断跟进","schedule_plan":"规划定时任务",
-                      "outbound_draft":"本地拟写消息","inbox_answer":"核对会话原文","inbox_target":"识别目标会话"}
+                      "outbound_draft":"本地拟写消息","inbox_answer":"核对会话原文","inbox_target":"识别目标会话","chat_tool":"选择聊天工具"}
             emit("model", name=backend.info.model)
             if options.purpose == "inbox_review":
                 # 批次的输入与校验结果由收件工作台记录，无需为同一次推理再加一个空折叠项。

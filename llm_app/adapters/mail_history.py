@@ -45,59 +45,106 @@ class QQHistory:
         """对话中按需读取选定会话及它引用的消息，不推进后台补收游标。"""
         action = "get_group_msg_history" if target.kind == "group" else "get_friend_msg_history"
         field = "group_id" if target.kind == "group" else "user_id"
-        page = await gateway.call_action(action, {field:target.number,"message_id":0,"count":limit,"reverse_order":True})
-        if not isinstance(page,dict) or not isinstance(page.get("messages"),list):
+        page = await gateway.call_action(
+            action, {field: target.number, "message_id": 0, "count": limit, "reverse_order": True}
+        )
+        if not isinstance(page, dict) or not isinstance(page.get("messages"), list):
             raise ValueError("QQ 未返回可核对的会话历史。")
         verified = {}
+
         def accept(obj, *, requested=None):
-            if not alive() or not isinstance(obj,dict):
+            if not alive() or not isinstance(obj, dict):
                 return
-            if str(obj.get("self_id",account))!=str(account) or obj.get("message_type",target.kind)!=target.kind:
+            if (
+                str(obj.get("self_id", account)) != str(account)
+                or obj.get("message_type", target.kind) != target.kind
+            ):
                 return
             sender = obj.get("sender") or {}
-            if not isinstance(sender,dict):
+            if not isinstance(sender, dict):
                 return
             uid = str(sender.get("user_id") or obj.get("user_id") or "")
             peer = str(target.number)
-            if target.kind=="group" and str(obj.get("group_id", "" if requested else peer))!=peer:
+            if target.kind == "group" and str(obj.get("group_id", "" if requested else peer)) != peer:
                 return
-            if target.kind=="private" and (uid not in {str(account),peer} or uid==str(account) and
-                    str(obj.get("target_id") or obj.get("peer_id") or ("" if requested else peer))!=peer):
+            if target.kind == "private" and (
+                uid not in {str(account), peer}
+                or uid == str(account)
+                and str(obj.get("target_id") or obj.get("peer_id") or ("" if requested else peer)) != peer
+            ):
                 return
-            mid = str(obj.get("message_id",""))
-            if not uid.isdigit() or not mid.removeprefix("-").isdigit() or (requested and mid!=requested):
+            mid = str(obj.get("message_id", ""))
+            if not uid.isdigit() or not mid.removeprefix("-").isdigit() or (requested and mid != requested):
                 return
             raw = obj.get("message") or obj.get("raw_message") or ""
             text = source_text(raw)
             stamp = obj.get("time")
-            if not text.strip() or type(stamp) not in (int,float) or not math.isfinite(stamp) or stamp <= 0:
+            if not text.strip() or type(stamp) not in (int, float) or not math.isfinite(stamp) or stamp <= 0:
                 return
-            verified[mid] = (uid,text,stamp,str(sender.get("card") or sender.get("nickname") or ""),raw)
+            verified[mid] = (uid, text, stamp, str(sender.get("card") or sender.get("nickname") or ""), raw)
 
         for obj in page["messages"]:
             accept(obj)
-        refs = dict.fromkeys(ref for _,body,_,_,_ in verified.values() for ref in re.findall(
-            r"(?:\[引用消息\s+|\[CQ:reply,id=)(-?\d+)",body) if ref not in verified)
-        for mid in list(refs)[:4 if limit>8 else 0]:
+        # 明确指定会话的查证可继续向前翻页；仅浏览近况时只取一页。
+        previous_cursor = None
+        for _ in range(2 if limit > 8 else 0):
+            if len(page["messages"]) < limit or not verified or not alive():
+                break
+            oldest = min(verified, key=lambda mid: verified[mid][2])
+            if oldest == previous_cursor:
+                break
+            previous_cursor = oldest
+            try:
+                page = await gateway.call_action(
+                    action,
+                    {field: target.number, "message_id": int(oldest), "count": limit, "reverse_order": True},
+                )
+            except (RuntimeError, ValueError, OSError, TimeoutError):
+                break
+            if not isinstance(page, dict) or not isinstance(page.get("messages"), list):
+                break
+            for obj in page["messages"]:
+                accept(obj)
+        refs = dict.fromkeys(
+            ref
+            for _, body, _, _, _ in verified.values()
+            for ref in re.findall(r"(?:\[引用消息\s+|\[CQ:reply,id=)(-?\d+)", body)
+            if ref not in verified
+        )
+        for mid in list(refs)[: 4 if limit > 8 else 0]:
             if not alive():
                 break
             try:
-                accept(await gateway.call_action("get_msg", {"message_id":int(mid)}), requested=mid)
+                accept(await gateway.call_action("get_msg", {"message_id": int(mid)}), requested=mid)
             except (RuntimeError, ValueError, OSError, TimeoutError):
                 continue
         if not alive():
             raise ValueError("QQ 连接或账号已变化。")
         rows = []
         with self.db.db() as db:
-            for mid,(uid,body,stamp,author,raw) in verified.items():
-                rid = -(len(rows)+1)
+            for mid, (uid, body, stamp, author, raw) in verified.items():
+                rid = -(len(rows) + 1)
                 if retain:
-                    key = ("QQ",str(account),target.kind,str(target.number))
-                    self.db.append(*key,name,uid,mid,body,stamp,"outgoing" if uid==str(account) else "incoming",
-                        target.kind=="private" or bool(re.search(r"@" + str(account) + r"(?!\d)",body)),
-                        origin="history",author=author,file_names=attachment_names(raw),connection=db)
-                    rid = db.execute("SELECT id FROM mail WHERE (channel,account,kind,target,remote_id)=(?,?,?,?,?)",(*key,mid)).fetchone()[0]
-                rows.append(dict(id=rid,remote_id=mid,stamp=stamp,text=body))
+                    key = ("QQ", str(account), target.kind, str(target.number))
+                    self.db.append(
+                        *key,
+                        name,
+                        uid,
+                        mid,
+                        body,
+                        stamp,
+                        "outgoing" if uid == str(account) else "incoming",
+                        target.kind == "private" or bool(re.search(r"@" + str(account) + r"(?!\d)", body)),
+                        origin="history",
+                        author=author,
+                        file_names=attachment_names(raw),
+                        connection=db,
+                    )
+                    rid = db.execute(
+                        "SELECT id FROM mail WHERE (channel,account,kind,target,remote_id)=(?,?,?,?,?)",
+                        (*key, mid),
+                    ).fetchone()[0]
+                rows.append(dict(id=rid, remote_id=mid, stamp=stamp, text=body))
         return rows
 
     async def sync(self, gateway, account, target, name, alive):
@@ -109,6 +156,8 @@ class QQHistory:
         else:
             floor = self.db.review_floor("QQ", account)
             baseline = floor if floor is not None else now - FIRST_REVIEW_SECONDS
+        # OneBot 时间戳通常只有整秒。后一次检查重叠边界秒，靠会话内的消息编号去重。
+        lower = math.floor(baseline) if prev and prev["anchor"] else baseline
         anchor = prev["anchor"] if prev else ""
         checkpoint = self.db.scan_page(key)
         upper = now if not checkpoint else checkpoint["upper"]
@@ -193,7 +242,7 @@ class QQHistory:
                 added = 0
                 with self.db.db() as connection:
                     for ts, mid, uid, sender, obj in entries:
-                        if not baseline <= ts <= upper:
+                        if not lower <= ts <= upper:
                             continue
                         event = {
                             **obj, "self_id": account, "message_type": target.kind,
@@ -214,7 +263,7 @@ class QQHistory:
                             )
                             added += rid is not None
                 count += added
-                if (anchor and any(e[1] == anchor for e in entries)) or entries[0][0] < baseline:
+                if (anchor and any(e[1] == anchor for e in entries)) or entries[0][0] < lower:
                     finished = True
                     note = (
                         "已核对至上次记录"

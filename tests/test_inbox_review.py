@@ -38,6 +38,7 @@ class InboxReviewTests(IsolatedAsyncioTestCase):
         )
         self.desk = MailDesk(app)
         self.db, self.scope = self.desk.db, self.desk.scopes()
+        self.db.begin_review(self.scope, now=datetime(2026,12,11,9).timestamp())
         self.seq = 0
 
     def append(self, text, channel="QQ", target="42000"):

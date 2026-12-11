@@ -73,7 +73,7 @@ window.cgentMail = function ({
         (e.channel === "微信" ? "读取于 " : "发送于 ") +
           stamp(e.stamp) +
           " · " +
-          (e.origin === "history" ? "历史补收" : "实时记录") +
+          (e.origin === "history" ? "历史补收" : e.origin === "replay" ? "连接前回放" : "实时记录") +
           " · 消息标识 " +
           e.remote_id,
       ),

@@ -196,7 +196,8 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
           .join(" · "),
         "run-meta",
       );
-      meta.title = r.model || "";
+      meta.title = [r.model, r.rate != null ? (r.rateSource === "backend" ? "模型后端报告的解码速度" : "从首个 token 估算的解码速度") : "",
+        "用时包含等待、读取资料和生成"].filter(Boolean).join(" · ");
       meta.dataset.part = "meta";
       parent.append(meta);
     }

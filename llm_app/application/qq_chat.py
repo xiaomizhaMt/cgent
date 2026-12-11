@@ -70,6 +70,7 @@ class QQChatService:
         self.self_id = 0
         self.stopping = False
         self.epoch = 0
+        self.connection_epoch = 0
         self.paused = set()
         self.revisions = {}
         self.histories = {}  # 每个好友或群独立保存历史，不相互混用。
@@ -93,6 +94,7 @@ class QQChatService:
 
     def connection_changed(self, connected: bool, self_id: int = 0):
         self.epoch += 1
+        self.connection_epoch += 1
         self._cancel_generation()
         self.connected = connected
         if connected:
@@ -162,6 +164,8 @@ class QQChatService:
         return None
 
     def _trigger_text(self, message):
+        if message.target.kind == "group" and not message.mentioned_self:
+            return None
         if message.poked_self and self.policy.poke_prompt.strip():
             # 戳一戳与 @ 一样可直接呼叫；有附言则使用附言，没有则补充事件说明。
             prefix = self.policy.private_prefix if message.target.kind == "private" else self.policy.group_prefix
@@ -177,7 +181,7 @@ class QQChatService:
             # 使用可配置的事件说明作为本轮输入；回复仍由模型结合系统提示和历史生成。
             # 留空 group_mention_prompt 可关闭这种触发，恢复为仅处理 @ + 正文。
             return text or self.policy.group_mention_prompt.strip()
-        return self._strip_prefix(message.text, self.policy.group_prefix) if self.policy.group_prefix else None
+        return None
 
     def handle_message(self, message: IncomingMessage):
         """此函数只做快速筛选和入队，不在 WebSocket 接收回调里等待模型。"""
@@ -213,6 +217,8 @@ class QQChatService:
             if self.on_incoming(message) is False:
                 self.activity(message.target, "已收录过的实时事件")
                 return
+        if message.target.kind == "group" and not message.mentioned_self:
+            return
         if not self.connected or not self.enabled or message.target in self.paused:
             if self.connected:
                 self.activity(message.target, "此会话已由人工接管" if message.target in self.paused else "收件时自动回复已关闭")
@@ -246,6 +252,7 @@ class QQChatService:
             and job.epoch == self.epoch
             and job.revision == self.revisions.get(target, 0)
             and target not in self.paused and self.policy.allows(target)
+            and (target.kind == "private" or job.message.mentioned_self)
             and time.monotonic() - job.queued_at <= self.policy.max_event_age
         )
 
@@ -266,6 +273,7 @@ class QQChatService:
         """唯一的生成工作协程：按顺序处理任务，避免同时加载多个大模型。"""
         while not self.stopping:
             job = await self._queue.get()
+            sending = False
             try:
                 if not self._current(job):
                     self.activity(job.message.target, "账号、开关或有效期已变化，本条已停止")
@@ -323,6 +331,8 @@ class QQChatService:
                     if len(self._own_texts) >= 2048:
                         self._own_texts.pop(next(iter(self._own_texts)))
                     self._own_texts[(job.message.target, text.strip())] = time.monotonic() + 60
+                    sending = True
+                    self.activity(job.message.target, "回复已生成，等待 QQ 发送回执")
                     sent_id = await self.sender.send_text(job.message.target, text)
                     self._remember(self._own_message_ids, (job.message.target, sent_id))
                     self.log(f"[已发送] {job.message.target}，message_id={sent_id}")
@@ -339,7 +349,7 @@ class QQChatService:
             except Exception as exc:
                 self.failed_replies += 1
                 reason = str(exc).splitlines()[0][:140] if str(exc) else type(exc).__name__
-                self.activity(job.message.target, "回复失败 · " + reason)
+                self.activity(job.message.target, ("QQ 发送回执未确认 · " if sending else "生成失败 · ") + reason)
                 # 诊断只显示在本地，不把堆栈、模型路径等错误发给 QQ 联系人。
                 self.log(f"[失败，未重试] {type(exc).__name__}: {exc}")
             finally:

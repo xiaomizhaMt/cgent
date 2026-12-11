@@ -37,7 +37,7 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
             c.add("answer", "演示回答", contextual=False)
             db = c.mail.db
             sc = c.mail.scopes()
-            ts = datetime(2026, 12, 7, 8).timestamp()
+            ts = datetime.now().timestamp() - 3600
             for key, channel, acct, title in [
                 (1, "QQ", "12000", "实验例会"),
                 (2, "微信", "本机微信", "项目会议"),

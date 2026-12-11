@@ -68,7 +68,12 @@ def bubble_direction(row_bounds, avatar_x, chat_width):
     return "incoming" if 0 <= fraction <= 0.23 else "outgoing" if 0.77 <= fraction <= 1 else "unknown"
 
 
-def _inspect(window, target, send=None, *, history=False):
+def _bubble_key(window, target, row):
+    raw = f"{window.pid}:{window.hwnd}:{target}:{row.uid}:{row.text}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _inspect(window, target, send=None, *, history=False, since=None, anchor=""):
     live = next(
         (w for w in _windows() if w.hwnd == window.hwnd and w.pid == window.pid and eligible(w)), None
     )
@@ -162,12 +167,16 @@ def _inspect(window, target, send=None, *, history=False):
             try:
                 scroll.SetScrollPercent(-1, 100.0)
                 time.sleep(0.15)
-                for _ in range(12):
+                for index in range(80):
                     part = capture()
                     addition = [b for b in part if (b.uid, b.text) not in known]
                     rows = addition + rows
                     known.update((b.uid, b.text) for b in part)
-                    if not addition or scroll.CurrentVerticalScrollPercent <= 0:
+                    reached = any((anchor and _bubble_key(window,target,b)==anchor) or
+                                  (since is not None and b.sent_stamp is not None and b.sent_stamp<since) for b in part)
+                    if reached or not addition or scroll.CurrentVerticalScrollPercent <= 0:
+                        break
+                    if index >= 11 and not anchor and not any(b.sent_stamp is not None for b in rows):
                         break
                     scroll.Scroll(2, 0)  # NoAmount, LargeDecrement
                     time.sleep(0.12)
@@ -251,14 +260,13 @@ class WeChatDesktop:
 
     def key(self, row):
         # HWND/PID 命名空间只标识当前客户端会话，不读取微信内部数据库。
-        raw = f"{self.window.pid}:{self.window.hwnd}:{self.target}:{row.uid}:{row.text}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        return _bubble_key(self.window,self.target,row)
 
-    async def history(self):
+    async def history(self, *, since=None, anchor=""):
         async with self._serial:
             if not self.window:
                 return []
-            snapshot = await asyncio.to_thread(_inspect, self.window, self.target, history=True)
+            snapshot = await asyncio.to_thread(_inspect, self.window, self.target, history=True,since=since,anchor=anchor)
             rows = [r if isinstance(r, Bubble) else Bubble(*r) for r in snapshot]
             self.history_times = {self.key(r):r.sent_stamp for r in rows if r.sent_stamp is not None}
             return [(self.key(r), r.text, r.direction) for r in rows]

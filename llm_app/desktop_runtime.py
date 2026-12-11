@@ -287,7 +287,7 @@ class DesktopSession:
 
     def snapshot(self):
         r = self.qq
-        if r and r.chat and r.chat.connected:
+        if r and r.chat and r.chat.connected and r.gateway and r.gateway.connected:
             prefix = "演示" if self.demo else "在线"
             state = f"{prefix} {r.chat.self_id} · 自动回复{'开' if r.chat.enabled else '关'}"
         else:

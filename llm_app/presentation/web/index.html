@@ -26,7 +26,7 @@
 <dialog id="imageViewer" aria-labelledby="imageTitle"><div class="image-viewer-head"><strong id="imageTitle"></strong><button type="button" id="imageScale">实际大小</button><button type="button" id="imageClose" aria-label="关闭图片预览">关闭</button></div><div id="imageCanvas" tabindex="0" aria-label="图片查看区域"><img id="largeImage" alt=""></div></dialog>
 <section id="messages" class="pane toolpane"><h2>消息</h2><div class="account-head"><div><h3>QQ 连接</h3><p class="note">启动后自动识别本机已登录的账号。连接成功即可收件。</p></div><button id="qqRetry">重新检测</button></div>
 <div class="note" id="qqState" role="status"></div><details id="qqChoices"><summary>账号选择</summary><div class="bar"><select id="qqAccount" aria-label="QQ 账号模式"></select><button id="useQQ">应用选择</button></div></details>
-<label><input type="checkbox" id="qqReply"> 开启 QQ 收件自动回复</label>
+<label><input type="checkbox" id="qqReply"> 开启 QQ 自动回复（私聊及群内 @ 我）</label>
 <h3>微信 · 当前会话</h3><div class="bar"><input id="wxProfileName" maxlength="60" aria-label="微信账号的本地名称" placeholder="微信账号的本地名称"><button id="wxRefresh">查找微信会话</button><select id="wxWindows" aria-label="微信独立聊天窗口"></select><button id="wxBind">绑定</button></div><div class="note" id="wxState"></div>
 <label><input type="checkbox" id="wxReply"> 开启当前微信会话自动回复</label>
 <h3><label for="messageReplyPreset">消息回复预设提示词</label></h3>

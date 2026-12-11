@@ -13,13 +13,20 @@ D32, U64, HANDLE = C.c_uint32, C.c_uint64, C.c_void_p
 
 
 class _Memory(C.Structure):
-    _fields_ = [("length", D32), ("load", D32), ("total", U64), ("available", U64),
-                ("rest", U64 * 5)]
+    _fields_ = [("length", D32), ("load", D32), ("total", U64), ("available", U64), ("rest", U64 * 5)]
 
 
 class _AdapterDesc(C.Structure):
-    _fields_ = [("name", C.c_wchar * 128), ("ids", D32 * 4), ("dedicated", C.c_size_t),
-                ("system", C.c_size_t), ("shared", C.c_size_t), ("low", D32), ("high", D32), ("flags", D32)]
+    _fields_ = [
+        ("name", C.c_wchar * 128),
+        ("ids", D32 * 4),
+        ("dedicated", C.c_size_t),
+        ("system", C.c_size_t),
+        ("shared", C.c_size_t),
+        ("low", D32),
+        ("high", D32),
+        ("flags", D32),
+    ]
 
 
 def _method(ptr, index, result, *args):
@@ -86,7 +93,10 @@ class _GpuCounters:
         self.primed = False
         if not self.adapter or self.pdh.PdhOpenQueryW(None, 0, C.byref(self.query)):
             return
-        paths = {"vram": r"\GPU Adapter Memory(*)\Dedicated Usage", "gpu": r"\GPU Engine(*)\Utilization Percentage"}
+        paths = {
+            "vram": r"\GPU Adapter Memory(*)\Dedicated Usage",
+            "gpu": r"\GPU Engine(*)\Utilization Percentage",
+        }
         for key in fields:
             counter = HANDLE()
             if not self.pdh.PdhAddEnglishCounterW(self.query, paths[key], 0, C.byref(counter)):
@@ -105,8 +115,11 @@ class _GpuCounters:
         if get(*args, buf) != 0:
             return []
         items = C.cast(buf, C.POINTER(_Item))
-        return [(v.name, v.value.number) for v in items[:count.value]
-                if v.name and v.value.status in (0, 1) and math.isfinite(v.value.number) and v.value.number >= 0]
+        return [
+            (v.name, v.value.number)
+            for v in items[: count.value]
+            if v.name and v.value.status in (0, 1) and math.isfinite(v.value.number) and v.value.number >= 0
+        ]
 
     def read(self):
         if not self.adapter:
@@ -120,7 +133,7 @@ class _GpuCounters:
             result["gpu"] = busiest_engine(self.values("gpu"), luid)
         self.primed = True
         if "vram" in self.counters and total:
-            sizes = [v for key,v in self.values("vram") if key.lower().startswith(luid + "_phys_")]
+            sizes = [v for key, v in self.values("vram") if key.lower().startswith(luid + "_phys_")]
             if sizes:
                 result["vram"] = [round(sum(sizes)), total]
         return result
@@ -141,12 +154,21 @@ class HardwareUsage:
     def close(self):
         if self.gpu:
             self.gpu.close()
-        self.__init__()
+        self.gpu = self.previous_cpu = None
+        self.fields = ()
+        self.last = {}
+        self.sampled = float("-inf")
 
     def read(self, fields):
         fields = tuple(fields)
         if fields != self.fields:
-            self.close()
+            if self.gpu and (set(fields) ^ set(self.fields)) & {"gpu", "vram"}:
+                self.gpu.close()
+                self.gpu = None
+            if "cpu" not in fields or "cpu" not in self.fields:
+                self.previous_cpu = None
+            self.last = {}
+            self.sampled = float("-inf")
             self.fields = fields
         now = time.monotonic()
         if not fields or now - self.sampled < 2:

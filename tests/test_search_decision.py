@@ -76,11 +76,18 @@ class AutomaticSearchTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_model_decides_plain_answer_without_network(self):
         answerer, backend, _, search = fixture(plan='{"search":false,"query":""}')
-        reply = await answerer.answer(messages("你好"), text="你好")
+        reply = await answerer.answer(messages("解释函数的参数"), text="解释函数的参数")
         self.assertEqual(len(backend.calls), 2)
         self.assertEqual(search.queries, [])
         self.assertEqual(reply.text, backend.answer)
-        self.assertEqual(backend.calls[-1][0][-1]["content"], "你好")
+        self.assertEqual(backend.calls[-1][0][-1]["content"], "解释函数的参数")
+
+    async def test_greeting_and_private_lookup_skip_the_web_decision(self):
+        for text in ("你好", "查看qq的聊天", "不要联网，帮我改写这段话"):
+            answerer, backend, _, search = fixture(plan="invalid")
+            await answerer.answer(messages(text), text=text)
+            self.assertEqual(len(backend.calls), 1)
+            self.assertEqual(search.queries, [])
 
     async def test_manual_search_bypasses_even_an_invalid_decider(self):
         answerer, backend, _, search = fixture(plan="invalid")

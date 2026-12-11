@@ -56,7 +56,8 @@ class QQRuntime:
                     msg=await self.gateway.next_message()
                     # 接入端可能在握手后回放最近事件。桌面版只收录这些事件，不追发自动回复。
                     if self.chat.on_incoming and msg.timestamp<int(attached) and self.chat.policy.allows(msg.target):
-                        self.chat.on_incoming(msg)
+                        from dataclasses import replace
+                        self.chat.on_incoming(replace(msg,replayed=True))
                         self.chat.activity(msg.target, "连接前的历史回放，仅收录")
                     else:self.chat.handle_message(msg)
             except asyncio.CancelledError:

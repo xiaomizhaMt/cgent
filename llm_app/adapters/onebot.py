@@ -156,7 +156,10 @@ def parse_message(event: dict, self_id: int) -> IncomingMessage | None:
                 has_poke = True
     elif isinstance(message, str):
         # 兼容 CQ 字符串格式。推荐在 QQ 接入工具中选择“消息段数组”。
-        mentioned = bool(re.search(r"\[CQ:at,qq=" + str(self_id) + r"(?:,|\])", message))
+        mentioned = any(
+            ("qq=" + str(self_id)) in segment[1].split(",")
+            for segment in re.finditer(r"\[CQ:at,([^\]]+)\]", message)
+        )
         has_poke = bool(re.search(r"\[CQ:poke(?:,|\])", message))
         text = re.sub(r"\[CQ:[^\]]*\]", "", message)
         for encoded, decoded in (("&#91;", "["), ("&#93;", "]"), ("&#44;", ","), ("&amp;", "&")):

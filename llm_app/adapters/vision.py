@@ -121,6 +121,8 @@ class LocalVision:
                     + read_chat_template(self.model)
                 )
                 args.extend(["--jinja", "--chat-template", template])
+            if observer.get() and q4:
+                args.append("--perf")
             for i, img in enumerate(images):
                 path = folder / f"input-{i}.png"
                 path.write_bytes(img.pixels)

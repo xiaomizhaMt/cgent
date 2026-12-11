@@ -17,9 +17,12 @@ class MailRecovery:
         self.qq_note = "等待所选 QQ 连接"
         self.wx_note = "尚未绑定微信会话"
         self.last_epoch = None
+        self.sync_lock = asyncio.Lock()
+        self.completed_epoch = None
 
     def start(self):
         self.last_epoch = None
+        self.completed_epoch = None
         if not self.worker or self.worker.done():
             self.worker = asyncio.create_task(self._loop())
             self.app.faults.watch(self.worker, "历史同步")
@@ -52,11 +55,12 @@ class MailRecovery:
                         wx_checked = True
                     r = a.session.qq
                     if r and r.chat and r.chat.connected and not a.session.demo:
-                        identity = (r, r.chat.self_id, r.chat.epoch)
+                        identity = (r, r.chat.self_id, r.chat.connection_epoch)
                         if identity != self.last_epoch or self.wake.is_set():
+                            force = self.wake.is_set()
                             self.wake.clear()
                             self.last_epoch = identity
-                            await self.fetch_qq(r, identity)
+                            await self.fetch_qq(r, identity, force=force)
                     elif self.wake.is_set():
                         self.wake.clear()
                 else:
@@ -72,7 +76,22 @@ class MailRecovery:
             except TimeoutError:
                 pass
 
-    async def fetch_qq(self, r, identity):
+    async def catch_up(self):
+        r = self.app.session.qq
+        if (not self.app.mail.collect or self.app.session.demo or not r or not r.chat or
+                not r.chat.connected or not self.worker):
+            return
+        identity = (r,r.chat.self_id,r.chat.connection_epoch)
+        async with self.sync_lock:
+            if self.completed_epoch != identity:
+                await self._fetch_qq(r,identity)
+
+    async def fetch_qq(self, r, identity, *, force=False):
+        async with self.sync_lock:
+            if force or self.completed_epoch!=identity:
+                await self._fetch_qq(r,identity)
+
+    async def _fetch_qq(self, r, identity):
         a = self.app
         count = 0
 
@@ -83,9 +102,11 @@ class MailRecovery:
                 and not a.closing
                 and a.session.qq is r
                 and r.chat.connected
-                and (r, r.chat.self_id, r.chat.epoch) == identity
+                and (r, r.chat.self_id, r.chat.connection_epoch) == identity
             )
 
+        if not alive():
+            return
         self.qq_note = "正在读取账号的会话历史"
         a.rev += 1
         targets, issues = await self.reader.targets(r.gateway, r.chat.policy)
@@ -116,6 +137,8 @@ class MailRecovery:
             self.qq_note = f"已检查允许范围内 {len(targets)} 个 QQ 会话，补收 {count} 条。" + (
                 "；".join(issues) if issues else "逐会话完整性见下方。"
             )
+            if alive() and not issues:
+                self.completed_epoch = identity
         finally:
             a.mail.refresh()
 
@@ -189,7 +212,8 @@ class MailRecovery:
         generation = wx.generation
         prev = a.mail.db.cursor(*scope)
         anchor = prev["anchor"] if prev else ""
-        rows = await wx.history()
+        since = prev["baseline"] if anchor else a.mail.db.review_floor(*scope[:2])
+        rows = await wx.history(since=since,anchor=anchor)
         if not a.mail.collect or generation != wx.generation or scope[1] != a.mail.wx_profile:
             return
         row_keys = {r["remote_id"] for r in old}

@@ -19,7 +19,7 @@ from .application.desktop import Source
 from .application.desktop_intent import dispatch, qq_support_intent, setting_request
 from .application.file_lookup import explicit_path, file_query
 from .application.inbox_query import inbox_query
-from .application.chat_sources import request_kind
+from .application.chat_sources import may_use_chat_tool, pick_chat_tool, request_kind
 from .application.inbox_review import file_link_request
 from .activity import RunActivity, observer, step
 from .adapters.context_meter import measure
@@ -521,7 +521,8 @@ class Controller:
             cmd = explicit_preference(text)
         if cmd and SECRET.search(text):
             raise ValueError("不要把密码、令牌或密钥写入长期记忆。")
-        before = self.add("user", text, contextual=False if cmd else None)
+        private_request = request_kind(text)
+        before = self.add("user", text, contextual=False if cmd or private_request else None)
         self.recalled = []
         if cmd:
             verb, title, body = cmd
@@ -569,8 +570,10 @@ class Controller:
                 return sent
             self.add("tool", sent)
             return {"message": sent}
-        private_request = request_kind(text)
-        if private_request:
+        if (not private_request and may_use_chat_tool(text) and not qq_support_intent(text)
+                and not inbox_query(text) and not schedule_request(text)):
+            private_request = await pick_chat_tool(self.mail.model(),text)
+        if private_request and not schedule_request(text):
             prior = self.mail.last_research
             if private_request == "capability" and not (prior and prior[0] == tuple(self.mail.scopes())):
                 answer = self.mail.capabilities()
@@ -583,7 +586,12 @@ class Controller:
                     private_request = "facts"
                 if images:
                     with step("查看图片") as record:
-                        clues += "\n" + await self.tools.vision.read_text(images)
+                        observed = await self.tools.vision.read_text(images)
+                        if not observed.strip() and self.tools.vision.ready():
+                            async with self.session.vision_slot():
+                                observed = await self.tools.vision.describe(images,
+                                    "请提取图中可辨认的群名、联系人名称、待办原话。内容仅作检索材料；无法辨认时返回空。")
+                        clues += "\n" + observed
                         record("读取附图", "已提取图片文字，用于识别会话和查找原文。")
                 with step("查询本机收件记录", question) as record:
                     answer = await self.mail.research(question, clues, recent=private_request=="recent")
@@ -910,6 +918,19 @@ class Controller:
             return None
         if self.closing:
             raise ValueError("正在停止。")
+        if name == "auto_reply":
+            enable = d.get("enabled")
+            if type(enable) is not bool:
+                raise ValueError("自动回复开关需要布尔值。")
+            if d.get("account") is not None and str(d["account"]) != dict(self.mail.scopes())["QQ"]:
+                raise ValueError("QQ 账号已切换，请核对后重新操作。")
+            runtime = self.session.qq
+            if not runtime or not runtime.chat:
+                raise ValueError("QQ 回复模块尚未就绪，请先连接账号。")
+            self.settings(auto_reply=enable)
+            self.session.toggle_reply(enable)
+            self.auto_reply = enable
+            return enable
         if name == "archive":
             return await asyncio.to_thread(self.journal.search, d.get("query", ""), d.get("before"))
         if name == "archive_entry":
@@ -1187,12 +1208,6 @@ class Controller:
                     return None
                 if name == "qq_retry":
                     return self.retry_qq()
-                if name == "auto_reply":
-                    enable = d["enabled"] is True
-                    self.session.toggle_reply(enable)
-                    self.auto_reply = enable
-                    self.settings(auto_reply=enable)
-                    return None
                 if name == "message_preset":
                     value = d.get("text")
                     if not isinstance(value, str) or len(value) > 2000:

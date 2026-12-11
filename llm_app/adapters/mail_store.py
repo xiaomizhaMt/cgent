@@ -190,7 +190,7 @@ class MailStore(TaskLedger):
                 if db.execute("SELECT 1 FROM review_scope WHERE channel=? AND account=?", key).fetchone():
                     continue
                 # 已用旧版整理过的账号承接其未完成队列，包括很久以前失败的原文。
-                reviewed = db.execute("SELECT 1 FROM mail WHERE channel=? AND account=? AND processed=1 LIMIT 1", key).fetchone()
+                reviewed = db.execute("SELECT 1 FROM mail WHERE channel=? AND account=? AND (processed=1 OR retry_after>0) LIMIT 1", key).fetchone()
                 since = initial
                 if reviewed:
                     earliest = db.execute("SELECT min(stamp) FROM mail WHERE channel=? AND account=?", key).fetchone()[0]
@@ -198,6 +198,9 @@ class MailStore(TaskLedger):
                     since = min(initial, earliest, checkpoint if checkpoint is not None else initial)
                 db.execute("INSERT INTO review_scope VALUES(?,?,?)", (*key, since))
                 db.execute("UPDATE mail SET processed=2 WHERE channel=? AND account=? AND processed=0 AND stamp<?", (*key, since))
+                if channel=="微信" and not reviewed:
+                    db.execute("""UPDATE mail SET processed=2 WHERE channel=? AND account=? AND processed=0
+                                  AND origin='history' AND (sent_stamp IS NULL OR sent_stamp<?)""", (*key,since))
 
     def review_floor(self, channel, account):
         with self.db() as db:

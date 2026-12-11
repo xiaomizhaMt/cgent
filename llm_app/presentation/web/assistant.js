@@ -671,7 +671,7 @@
         let display = "—", info = "等待读数或设备未提供";
         if (memory && Array.isArray(value) && value[1] > 0) {
           const [used, total] = value.map(n => (n / 2 ** 30).toFixed(1));
-          display = used + "/" + total + " G";
+          display = used + "/" + total + " GiB";
           info = used + " / " + total + " GiB · " + Math.round(100 * value[0] / value[1]) + "%";
         } else if (!memory && Number.isFinite(value)) {
           display = info = value + "%";
@@ -1282,12 +1282,18 @@
   });
   clicks("clearMail", () => run("clear_mail"));
   $("qqReply").onchange = async () => {
+    const input = $("qqReply"), prior = !!state?.autoReply;
+    input.disabled = true;
     try {
-      await run("auto_reply", { enabled: $("qqReply").checked });
+      const value = await call("auto_reply", { enabled: input.checked, account: state.account });
+      input.checked = value;
+      if (state) state.autoReply = value;
+      await sync();
     } catch (e) {
+      input.checked = prior;
       warn(e.message);
       await sync();
-    }
+    } finally { input.disabled = false; }
   };
   clicks("wxRefresh", async () => {
     const v = await call("wx_windows");

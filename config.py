@@ -64,7 +64,7 @@ ALLOWED_GROUP_IDS = set()  # 本机取值可由忽略上传的 config.local.json
 DRY_RUN = True  # 本机取值可由忽略上传的 config.local.json 覆盖。
 AUTO_REPLY_ENABLED = False  # 本机取值可由忽略上传的 config.local.json 覆盖。
 
-GROUP_TRIGGER_PREFIX = "/ai"  # 群聊文字触发前缀，@ 和戳也可触发。
+GROUP_TRIGGER_PREFIX = "/ai"  # 群聊需明确 @ 本账号；此时可在正文前加此前缀。
 # 仅 @ 时补给模型的输入；空字符串关闭仅 @ 触发。
 GROUP_MENTION_PROMPT = "对方在群聊中 @ 了你，没有附加文字。请根据当前聊天上下文简短回应。"
 # 被戳且无附言时的模型输入；空字符串关闭戳触发。
