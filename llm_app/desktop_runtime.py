@@ -34,6 +34,8 @@ class DesktopSession:
         self.model_label = self.qq_error = ""
         self.started = False
         self.external_context = None
+        self.configure_qq = None
+        self.qq_wake = asyncio.Event()
         self._lifecycle = asyncio.Lock()
 
     async def start(self, account, *, auto_reply, auto_attach, use_qq=True):
@@ -84,7 +86,7 @@ class DesktopSession:
                 self.answerer = build_answerer(cfg, generator, self.log)
                 self.started = True
                 if use_qq:
-                    self.qq_task = asyncio.create_task(self._run_qq(account, auto_reply, auto_attach))
+                    self.qq_task = asyncio.create_task(self._maintain_qq(account, auto_reply, auto_attach))
                 else:
                     self.qq_error = "本次未启用"
             except BaseException:
@@ -97,7 +99,17 @@ class DesktopSession:
                 raise ValueError("请先启动助手。")
             await self._stop_qq()
             self.qq_error = ""
-            self.qq_task = asyncio.create_task(self._run_qq(account, auto_reply, auto_attach))
+            self.qq_task = asyncio.create_task(self._maintain_qq(account, auto_reply, auto_attach))
+
+    async def _maintain_qq(self, account, auto_reply, auto_attach):
+        while self.started:
+            self.qq_error = "正在连接本机 QQ 接口…"
+            await self._run_qq(account, auto_reply, auto_attach)
+            if self.demo or not self.started: return
+            self.qq_error = (self.qq_error or "QQ 接入未就绪") + " · 稍后自动重试"
+            try: await asyncio.wait_for(self.qq_wake.wait(),15)
+            except TimeoutError: pass
+            self.qq_wake.clear()
 
     async def _run_qq(self, account, auto_reply, auto_attach):
         cfg = self.cfg
@@ -120,6 +132,8 @@ class DesktopSession:
                 )
                 self.qq = runtime
                 if runtime.chat:
+                    if self.configure_qq and not self.demo:
+                        self.configure_qq(runtime)
                     if self.owned_service:
                         from .adapters.provider_route import DesktopMessageModel
                         from .contracts import GenerationOptions
@@ -155,6 +169,10 @@ class DesktopSession:
             self.qq = self.outbox = None
 
     def _qq_log(self, line):
+        if line.startswith(("[连接中断]","[账号不符]")):
+            self.qq_error = line.split("]",1)[-1].strip()
+        elif line.startswith("[已连接]"):
+            self.qq_error = ""
         # SnowLuma 的原始控制台可能含初始口令和未筛选的聊天；面板只转发项目状态。
         if line.startswith(
             (
@@ -205,7 +223,7 @@ class DesktopSession:
             self.outbox.cancel()
         if self.qq:
             self.qq.request_stop()
-        elif self.qq_task and not self.qq_task.done():
+        if self.qq_task and not self.qq_task.done():
             self.qq_task.cancel()
         if self.qq_task:
             await asyncio.gather(self.qq_task, return_exceptions=True)

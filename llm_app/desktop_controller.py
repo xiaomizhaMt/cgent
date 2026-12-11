@@ -24,6 +24,7 @@ from .desktop_models import ModelPanel
 from .desktop_mail import MailDesk
 from .adapters.provider_vault import ProviderVault
 from .adapters.assistant_accounts import account_choices
+from .adapters.desktop_qq_accounts import DesktopQQAccounts, local_client
 from .adapters.assistant_store import DesktopStore
 from .adapters.conversation_store import ConversationJournal
 from .application.conversation_memory import ConversationMemory, Recall
@@ -62,6 +63,8 @@ class Controller:
             self.choices[0] if self.choices else (cfg.EXPECTED_SELF_ID, cfg.ONEBOT_WS_URL),
         )
         self.auto_reply = self.prefs.get("auto_reply", False) is True
+        self.qq_pinned = self.prefs.get("qq_account_mode") == "pinned"
+        self.session.configure_qq = self._configure_qq
         self.rev = 0
         self.gate = asyncio.Lock()
         self.active = None
@@ -136,6 +139,36 @@ class Controller:
         self.prefs = updated
         self.rev += 1
 
+    def _configure_qq(self, runtime):
+        if self.cfg.ONEBOT_TOKEN_SOURCE != "snowluma":
+            return
+        def candidates():
+            self.choices = account_choices(self.cfg)
+            return self.choices
+        def preferred():
+            return (self.account if self.qq_pinned or self.prefs.get("account") else None, self.qq_pinned)
+        def selected(account):
+            changed = self.account != account
+            if changed:
+                self.tools.plans.clear()
+                self.delivery.batch = ""
+                self.auto_reply = False
+                runtime.chat.pause()
+            runtime.chat.policy = replace(runtime.chat.policy, expected_self_id=account[0])
+            self.account = account
+            if changed or self.prefs.get("account") != account[0] or self.prefs.get("endpoint") != account[1]:
+                self.settings(account=account[0],endpoint=account[1],auto_reply=self.auto_reply)
+            if changed: self.mail.refresh()
+        gateway=DesktopQQAccounts(candidates,preferred,lambda a:local_client(self.cfg,a),selected)
+        runtime.gateway=runtime.chat.sender=gateway
+
+    def retry_qq(self):
+        if self.no_qq: return "本次以不连接 QQ 的模式启动。正常打开 Cgent 后会自动连接。"
+        if self.mail.qq_connected(): return self.session.snapshot()[1]
+        self.session.qq_wake.set()
+        if self.session.qq: self.session.qq.retry_connection()
+        return "正在检测已登录的 QQ。接口就绪后会自动连接；自动回复开关保持原状。"
+
     async def start(self):
         if self.closing:
             raise ValueError("正在停止。")
@@ -186,6 +219,7 @@ class Controller:
             ],
             accountIndex=self.choices.index(self.account) if self.account in self.choices else -1,
             autoReply=self.auto_reply,
+            qqPinned=self.qq_pinned,
             logs=list(self.logs),
             inbox=self.mail.items,
             todos=self.mail.todos,
@@ -298,6 +332,10 @@ class Controller:
                 self.latest_draft = answer
                 self.add("answer", answer)
             return {"message": answer, "imagesConsumed": True}
+        if re.fullmatch(r"(?:请|帮我|请帮我)?(?:自动)?(?:重新)?(?:连接|连上|接入)(?:我(?:当前)?(?:已)?登录的|我现在登录的|我的)?\s*QQ(?:账号)?[。！! ]*",text,re.I):
+            result=self.retry_qq()
+            self.add("tool",result)
+            return {"message":result}
         attachment = self.delivery.parse(text)
         if attachment:
             query, who, channel = attachment
@@ -648,17 +686,25 @@ class Controller:
                     self.add("tool", result["message"] if isinstance(result, dict) else str(result))
                     return result
                 if name == "switch_account":
+                    if d.get("automatic") is True:
+                        self.qq_pinned = False
+                        self.settings(qq_account_mode="auto")
+                        return self.retry_qq()
                     acct = t.item(self.choices, d["index"])
                     if not acct[0]:
                         raise ValueError("此配置未指定账号。")
                     t.plans.clear()
                     if self.latest_draft:
                         self.log("已切换发件身份，请核对后续消息的收件人。")
+                    if self.account != acct: self.auto_reply = False
+                    self.qq_pinned = True
                     self.account = acct
-                    self.settings(account=acct[0], endpoint=acct[1])
+                    self.settings(account=acct[0], endpoint=acct[1],qq_account_mode="pinned",auto_reply=self.auto_reply)
                     await self.session.change_account(acct, self.auto_reply, True)
                     self.mail.refresh()
                     return None
+                if name == "qq_retry":
+                    return self.retry_qq()
                 if name == "auto_reply":
                     enable = d["enabled"] is True
                     self.session.toggle_reply(enable)

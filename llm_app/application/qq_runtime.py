@@ -21,6 +21,7 @@ class QQRuntime:
             raise ValueError("QQ 回复用例需要模型连接和消息连接。")
         self._ready = asyncio.Event()
         self._stop = asyncio.Event()
+        self._retry = asyncio.Event()
         self._demo_number = 0
 
     async def wait_ready(self):
@@ -28,6 +29,10 @@ class QQRuntime:
 
     def request_stop(self):
         self._stop.set()
+        self._retry.set()
+
+    def retry_connection(self):
+        self._retry.set()
 
     async def _network_loop(self):
         delay = 1
@@ -61,9 +66,10 @@ class QQRuntime:
                 self.chat.connection_changed(False)
                 await self.gateway.close()
             try:
-                await asyncio.wait_for(self._stop.wait(), timeout=delay)
+                await asyncio.wait_for(self._retry.wait(), timeout=delay)
             except TimeoutError:
                 pass
+            self._retry.clear()
             delay = min(delay * 2, 30)
 
     async def run(self):
