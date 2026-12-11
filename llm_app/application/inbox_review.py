@@ -21,10 +21,14 @@ class ReviewFormatError(ModelError):
 
 def file_link_request(text):
     """主人在桌面对话指明的文件与事项。收件正文永不进入此入口。"""
+    if not re.search("关联|绑定|添加|附加", text):
+        return None
     task = r"(?:待办|事项|任务)\s*(?:[#＃]?(\d+)|[「《“\"]([^」》”\"]+)[」》”\"])"
     prefix = r"(?:请帮我|帮我|请)?\s*"
     attach = r"(?:关联|绑定|添加|附加)"
-    match = re.fullmatch(prefix + r"(?:把|将)?(.+?)\s*" + attach + r"(?:到|至|给)\s*" + task + r"[。！ ]*", text)
+    match = re.fullmatch(
+        prefix + r"(?:把|将)?(.+?)\s*" + attach + r"(?:到|至|给)\s*" + task + r"[。！ ]*", text
+    )
     if match:
         name, number, title = match.groups()
     else:
@@ -54,9 +58,12 @@ def review_schema(payload):
     ids = [r["id"] for r in payload["messages"]]
     options = [t["id"] for t in payload["tasks"]]
     text = {"type": "string"}
-    fields = {"source": {"enum": ids},
-              "state": {"enum": ["mine", "theirs", "review", "done", "revised", "cancelled", "link"]},
-              "title": text, "quote": text}
+    fields = {
+        "source": {"enum": ids},
+        "state": {"enum": ["mine", "theirs", "review", "done", "revised", "cancelled", "link"]},
+        "title": text,
+        "quote": text,
+    }
     if options:
         fields["for"] = {"enum": [0, *options]}
         fields["candidates"] = {"type": "array", "items": {"enum": options}}
@@ -65,9 +72,23 @@ def review_schema(payload):
     fields.update(deadline=text, basis=text, appointment=text, remind_at=text)
     if payload["files"]:
         fields["files"] = {"type": "array", "items": {"enum": list(payload["files"])}}
-    return {"type": "object", "properties": {"seen": {"const": ids}, "actions": {"type": "array", "items": {
-        "type": "object", "properties": fields, "required": ["source", "state", "title", "quote"],
-        "additionalProperties": False}}}, "required": ["seen", "actions"], "additionalProperties": False}
+    return {
+        "type": "object",
+        "properties": {
+            "seen": {"const": ids},
+            "actions": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": fields,
+                    "required": ["source", "state", "title", "quote"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["seen", "actions"],
+        "additionalProperties": False,
+    }
 
 
 def batches(rows):
@@ -112,9 +133,15 @@ def _actions(raw, rows, context, files, now):
             raise ValueError("引文未匹配原消息")
         target, previous = action.get("for", 0), action.get("previous", 0)
         candidates, linked = action.get("candidates", []), action.get("files", [])
-        if (type(target) is not int or target not in options | {0} or type(previous) is not int
-                or previous and (target or previous not in sources or rows.index(sources[previous]) >= rows.index(row))
-                or not isinstance(candidates, list) or any(type(i) is not int or i not in options for i in candidates)):
+        if (
+            type(target) is not int
+            or target not in options | {0}
+            or type(previous) is not int
+            or previous
+            and (target or previous not in sources or rows.index(sources[previous]) >= rows.index(row))
+            or not isinstance(candidates, list)
+            or any(type(i) is not int or i not in options for i in candidates)
+        ):
             raise ValueError("事项不在当前会话")
         if not isinstance(linked, list) or any(not isinstance(k, str) or k not in files for k in linked):
             raise ValueError("文件未匹配来源")
@@ -124,11 +151,23 @@ def _actions(raw, rows, context, files, now):
             raise ValueError("缺少明确的文件关联")
         if candidates and not (target or previous) and state not in {"revised", "cancelled"}:
             state = "review"
-        if (row["direction"] == "unknown" or row["kind"] == "group" and not row["addressed"]
-                and row["direction"] != "outgoing") and not (target or previous) and state != "link":
+        if (
+            (
+                row["direction"] == "unknown"
+                or row["kind"] == "group"
+                and not row["addressed"]
+                and row["direction"] != "outgoing"
+            )
+            and not (target or previous)
+            and state != "link"
+        ):
             state = "review"
         due, basis = action.get("deadline", ""), action.get("basis", "")
-        if not isinstance(due, str) or not isinstance(basis, str) or not isinstance(action.get("remind_at", ""), str):
+        if (
+            not isinstance(due, str)
+            or not isinstance(basis, str)
+            or not isinstance(action.get("remind_at", ""), str)
+        ):
             raise ValueError("时间字段无效")
         if due:
             deadline_value(due)
@@ -137,9 +176,19 @@ def _actions(raw, rows, context, files, now):
         slot = action.get("appointment", "")
         if not isinstance(slot, str) or len(slot) > 100 or slot not in row["text"]:
             raise ValueError("日程未匹配原文")
-        plan = dict(source=row["id"], state=state, title=title.strip(), quote=quote, time_quote="" if due else slot,
-                    remind_at=action.get("remind_at", ""), candidates=candidates, previous=previous,
-                    deadline=due, basis=basis, files=[files[k] for k in dict.fromkeys(linked)])
+        plan = dict(
+            source=row["id"],
+            state=state,
+            title=title.strip(),
+            quote=quote,
+            time_quote="" if due else slot,
+            remind_at=action.get("remind_at", ""),
+            candidates=candidates,
+            previous=previous,
+            deadline=due,
+            basis=basis,
+            files=[files[k] for k in dict.fromkeys(linked)],
+        )
         plan["for"] = target
         if due and (plan["remind_at"] == due or len(due) == 10 and plan["remind_at"][:10] == due):
             plan["remind_at"] = ""
@@ -149,24 +198,51 @@ def _actions(raw, rows, context, files, now):
 
 async def review_batch(model, rows, context, *, budget=1600, focus=None):
     now = datetime.now().replace(second=0, microsecond=0)
-    files = file_candidates([*rows, *context.get("file_sources", []), *context["messages"]])
-    parts = ([{**rows[0], "text": part}] for part in chunks(rows[0]["text"], TEXT_BUDGET)) if len(rows) == 1 else [rows]
+    history_files = file_candidates([*context.get("file_sources", []), *context["messages"]])
+    parts = (
+        ([{**rows[0], "text": part}] for part in chunks(rows[0]["text"], TEXT_BUDGET))
+        if len(rows) == 1
+        else [rows]
+    )
     plans = {}
     for subset in parts:
-        payload = dict(now=now.isoformat(timespec="minutes"), tasks=context["tasks"],
-                       history=context["messages"], files=files, channel=rows[0]["channel"],
-                       kind=rows[0]["kind"], messages=[
-                           dict(id=r["id"], direction=r["direction"], addressed=bool(r["addressed"]),
-                                time=datetime.fromtimestamp(r["stamp"]).isoformat(timespec="minutes"),
-                                text=r["text"]) for r in subset])
+        files = dict(list(history_files.items())[:48])
+        files.update(file_candidates(subset))
+        payload = dict(
+            now=now.isoformat(timespec="minutes"),
+            tasks=context["tasks"],
+            history=context["messages"],
+            files=files,
+            channel=rows[0]["channel"],
+            kind=rows[0]["kind"],
+            messages=[
+                dict(
+                    id=r["id"],
+                    direction=r["direction"],
+                    addressed=bool(r["addressed"]),
+                    time=datetime.fromtimestamp(r["stamp"]).isoformat(timespec="minutes"),
+                    text=r["text"],
+                )
+                for r in subset
+            ],
+        )
         if focus is not None:
             payload["指定任务"] = f"只为已有事项 #{focus} 核对相关文件和建议截止时间，for 填 {focus}。"
         payload["本批应核对的编号"] = [r["id"] for r in subset]
-        reply = await model.generate([{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-                                     GenerationOptions(False, min(1800, budget), "inbox_review", 0.0))
+        reply = await model.generate(
+            [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+            GenerationOptions(False, min(1800, budget), "inbox_review", 0.0),
+        )
         try:
             for p in _actions(reply.text, subset, context, files, now):
-                plans[(p["source"], p["quote"], p["state"], p["title"])] = p
+                key = (p["source"], p["quote"], p["state"], p["title"])
+                if key in plans:
+                    for file in plans[key]["files"]:
+                        if file not in p["files"]:
+                            p["files"].append(file)
+                    if not p["deadline"]:
+                        p["deadline"], p["basis"] = plans[key]["deadline"], plans[key]["basis"]
+                plans[key] = p
         except (TypeError, KeyError, ValueError, OverflowError) as exc:
             raise ReviewFormatError("整理结果未通过编号、原文或日期校验。") from exc
     return list(plans.values())

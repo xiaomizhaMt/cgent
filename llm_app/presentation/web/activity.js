@@ -82,6 +82,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
   function pieces(parent, r, text, live, kind) {
     const steps = r.steps || [];
     for (const s of steps) {
+      if (s.key === "action" && steps.length > 1) continue;
       if (
         s.label === "规划定时任务" &&
         steps.some((other) => other.label.includes("安排定时任务"))

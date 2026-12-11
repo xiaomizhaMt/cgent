@@ -47,8 +47,9 @@ class ScheduleDesk:
         now = datetime.now()
         plan = explicit_inbox_plan(text, now)
         if plan is None:
-            with step("用本地模型安排定时任务"):
+            with step("用本地模型安排定时任务") as report:
                 plan = await plan_schedule(self.app.mail.model(), text, now=now)
+                report("时间表", f"{plan['title']} · 下次 {datetime.fromtimestamp(plan['next']):%Y-%m-%d %H:%M}")
         plan.update(
             id=uuid4().hex, status="active", scopes=dict(self.app.mail.scopes()), last="", request=text
         )

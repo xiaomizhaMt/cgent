@@ -16,20 +16,31 @@ def file_name(data):
 
 def attachment_names(message):
     if isinstance(message, str):
-        segments = (dict(pair.split("=", 1) for pair in match[1].split(",") if "=" in pair)
-                    for match in re.finditer(r"\[CQ:file,([^\]]+)\]", message))
+        segments = (
+            dict(pair.split("=", 1) for pair in match[1].split(",") if "=" in pair)
+            for match in re.finditer(r"\[CQ:file,([^\]]+)\]", message)
+        )
         names = (unescape(file_name(data)) for data in segments)
     else:
-        names = (file_name(s["data"]) for s in message or [] if isinstance(s, dict)
-                 and s.get("type") == "file" and isinstance(s.get("data"), dict))
+        names = (
+            file_name(s["data"])
+            for s in message or []
+            if isinstance(s, dict) and s.get("type") == "file" and isinstance(s.get("data"), dict)
+        )
     return tuple(dict.fromkeys(name for name in names if name))
 
 
 # 文件名是来源索引，不是本机路径。只接受原文中可辨认的名称。
-_CARD = re.compile(r"\[(?:file\s+|文件[：:\s]+)([^\]\r\n]{1,240})\]|(?:\[文件\]|(?:^|\n)文件[：:\n])\s*([^\r\n\[\]]{1,180}\.\w{1,12})", re.I)
+_CARD = re.compile(
+    r"\[(?:file\s+|文件[：:\s]+)([^\]\r\n]{1,240})\]|(?:\[文件\]|(?:^|\n)文件[：:\n])\s*([^\r\n\[\]]{1,180}\.\w{1,12})",
+    re.I,
+)
 _QUOTED = re.compile(r'[《「“"\x60]([^《》「」“”"\x60\r\n]{1,150}\.[a-z0-9]{1,12})[》」”"\x60]', re.I)
 _FILE_SIZE = re.compile(r"^([^\r\n/\\]{1,180}\.[a-z0-9]{1,12})\s+\d+(?:\.\d+)?\s*[KMGT]?B\s*$", re.I)
-_NAME = re.compile(r"(?<![\w./\\])[\w-][\w.()-]{0,119}\.(?:docx?|xlsx?|pptx?|pdf|zip|7z|rar|txt|md|csv|png|jpe?g|py|cpp|json)(?![\w.])", re.I)
+_NAME = re.compile(
+    r"(?<![\w./\\])[\w-][\w.()-]{0,119}\.(?:docx?|xlsx?|pptx?|pdf|zip|7z|rar|txt|md|csv|png|jpe?g|py|cpp|json)(?![\w.])",
+    re.I,
+)
 
 
 def file_candidates(rows):
@@ -41,7 +52,7 @@ def file_candidates(rows):
         seen.add(row["id"])
         text = row["text"]
         metadata = row["file_names"] if "file_names" in row.keys() else None
-        names = {name:"聊天附件" for name in json.loads(metadata)} if metadata else {}
+        names = {name: "聊天附件" for name in json.loads(metadata)} if metadata else {}
         label = "聊天附件" if metadata is None else "提及文件"
         for m in _CARD.finditer(text):
             names.setdefault((m[1] or m[2]).strip(), label)

@@ -454,15 +454,17 @@ class Controller:
                     raise ValueError("微信会话已变化，请重新核对。")
                 return await self.tools.wechat.send(msg.target, body)
 
-            with step("发送微信消息"):
+            with step("发送微信消息", msg.target) as report:
                 result = await deliver()
+                report("客户端回执", result)
             return f"微信 · {msg.target}\n{result}"
         box = self.session.outbox
         if box is None or self.session.identity() != identity:
             raise ValueError("发送前 QQ 身份已变化，请重新下达指令。")
         draft = box.prepare(msg.kind, msg.target, body)
-        with step("预览 QQ 消息" if box.dry_run else "发送 QQ 消息"):
+        with step("预览 QQ 消息" if box.dry_run else "发送 QQ 消息", str(draft.target)) as report:
             receipt = await box.confirm(draft)
+            report("预览结果" if box.dry_run else "客户端回执", receipt)
         return (
             f"{'预览' if box.dry_run else '已发送'} · QQ {draft.account} → {draft.target}\n{body}\n{receipt}"
         )
@@ -598,8 +600,9 @@ class Controller:
             return await self._workspace_result(context, before)
         full_path = explicit_path(text)
         if full_path:
-            with step("读取本地文件", full_path):
+            with step("读取本地文件", full_path) as report:
                 opened = await self.tools.open_file(path=self.tools.finder.explicit_file(full_path))
+                report("读取结果", f"{opened['name']} · {len(opened['text'])} 个字符")
             self.add("tool", "已读取「" + opened["name"] + "」，可以继续提问或编辑正文。")
             return await self._workspace_result(
                 {
@@ -631,8 +634,9 @@ class Controller:
                 and not (found["partial"] or found["unreadable"])
                 and files[0]["readable"]
             ):
-                with step("读取本地文件", files[0]["path"]):
+                with step("读取本地文件", files[0]["path"]) as report:
                     opened = await self.tools.open_hit(files[0]["key"])
+                    report("读取结果", f"{opened['name']} · {len(opened['text'])} 个字符")
                 self.add("tool", "已读取「" + opened["name"] + "」，可以继续提问或编辑正文。")
                 self.workspace.last_summary = ""
                 return await self._workspace_result(

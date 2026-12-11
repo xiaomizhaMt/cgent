@@ -123,8 +123,11 @@ class ModelService:
                         return await backend.generate(cleaned, inference_options, json_schema=schema)
                     return await backend.generate(cleaned, inference_options)
             if internal:
-                with step(labels.get(options.purpose, "执行模型辅助任务")), metrics_only():
-                    return await backend.generate(cleaned, inference_options)
+                with step(labels.get(options.purpose, "执行模型辅助任务"), backend.info.model) as report:
+                    with metrics_only():
+                        reply = await backend.generate(cleaned, inference_options)
+                    report("生成结果", f"输入 {len(cleaned)-1} 条消息 · 返回 {len(reply.text)} 个字符")
+                    return reply
             return await backend.generate(cleaned, inference_options)
 
     async def generate(self, messages: list[Message], options: GenerationOptions | None = None):

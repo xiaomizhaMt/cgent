@@ -39,8 +39,12 @@ class WorkTools:
         async def perform():
             from .activity import step
 
-            with step(title):
-                return await execute()
+            with step(title, detail.splitlines()[0][:240] if detail else "") as report:
+                result = await execute()
+                message = result.get("message") if isinstance(result, dict) else result
+                if isinstance(message, str) and message:
+                    report("执行结果", message)
+                return result
 
         self.plans[token] = perform
         return dict(plan=token, title=title, detail=detail)
