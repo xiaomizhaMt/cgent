@@ -10,6 +10,7 @@ from .followup import FOLLOWUP_PROMPT
 from ..activity import emit, observer, step
 from .schedules import PLAN_PROMPT
 from .computer_steps import PLANNER_PROMPT
+from .fault_diagnosis import REPAIR_PROMPT
 
 
 class ModelService:
@@ -73,6 +74,9 @@ class ModelService:
                 system_prompt = SUMMARY_PROMPT
                 inference_options = replace(inference_options, thinking=False, temperature=0.0,
                                             max_tokens=min(options.max_tokens or MAX_SUMMARY_TOKENS, MAX_SUMMARY_TOKENS))
+            elif options.purpose == "fault_repair":
+                system_prompt = REPAIR_PROMPT
+                inference_options = replace(inference_options, thinking=False, temperature=0.0, max_tokens=900)
             elif options.purpose == "computer_step":
                 system_prompt=PLANNER_PROMPT
                 inference_options=replace(inference_options,thinking=False,temperature=0.0,max_tokens=320)

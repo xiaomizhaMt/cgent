@@ -1,11 +1,13 @@
 """本机单一对话的控制器。后台循环串行处理有副作用的动作，消息通道没有桌面权限。"""
 
 import asyncio
+import os
 from collections import deque
 from datetime import datetime
 from dataclasses import replace
 import re
 import sqlite3
+import sys
 from pathlib import Path
 from .agenda import calendar_file
 from .desktop_recovery import MailRecovery
@@ -24,6 +26,7 @@ from .memory_text import SECRET
 from .desktop_runtime import DesktopSession
 from .desktop_qq_repair import QQConnectionRepair
 from .desktop_maintenance import DesktopMaintenance, maintenance_request
+from .desktop_faults import FaultMonitor
 from .desktop_tools import WorkTools
 from .desktop_workspace import ChatWorkspace
 from .desktop_computer import ComputerDesk
@@ -87,6 +90,7 @@ class Controller:
         self.active_action = ""
         self.watcher = None
         self.closing = False
+        self.faults = FaultMonitor(self)
         self.busy = ""
         self.mail = MailDesk(self)
         self.recovery = MailRecovery(self)
@@ -100,6 +104,11 @@ class Controller:
     def log(self, msg):
         self.logs.append(str(msg)[:600])
         self.rev += 1
+        if hasattr(self, "faults") and re.search(r"失败|异常|中断|未启动|\b(?:error|critical|exception)\b", str(msg), re.I):
+            caller = sys._getframe(1)
+            module = caller.f_globals.get("__name__", "")
+            if module.startswith("llm_app.") and not any(p in module for p in ("maintenance", "repair", "fault")):
+                self.faults.notice("服务日志", origin=caller)
 
     def received(self, event):
         try:
@@ -277,12 +286,14 @@ class Controller:
         self.mail.start()
         self.recovery.start()
         self.schedules.start()
+        self.faults.start()
         self.rev += 1
 
     async def stop(self):
         self.closing = True
         current = self.active
         try:
+            await self.faults.stop()
             if current and current is not asyncio.current_task() and not current.done():
                 current.cancel()
                 await asyncio.gather(current, return_exceptions=True)
@@ -727,6 +738,42 @@ class Controller:
         self.watcher = asyncio.create_task(self._wechat_watch())
 
     async def execute(self, name, d):
+        try:
+            result = await self._execute(name, d)
+        except Exception as exc:
+            # 来自表单的显式输入校验仍直接反馈；解析老数据等意外 ValueError/KeyError 也进入诊断。
+            import traceback
+            trace = traceback.extract_tb(exc.__traceback__, limit=-1)
+            expected = isinstance(exc, ValueError) and trace and (trace[0].line or "").strip().startswith("raise ValueError")
+            if not expected:
+                self.faults.notice(name, exc)
+            if name == "start" and self.faults.boot_cases:
+                self.faults.boot_failed()
+            raise
+        if name in {"start", "state"} and self.session.started and self.faults.boot_cases:
+            self.faults.boot_ready()
+        return result
+
+    async def _execute(self, name, d):
+        if name == "repair_log":
+            def listing():
+                rows = []
+                for case, state in self.faults.history.cases():
+                    rows.append({"id": case.folder.name, **{k: state.get(k, "") for k in (
+                        "time", "stage", "note", "file")}})
+                    if len(rows) >= 30:
+                        break
+                return rows
+            return {"cases": await asyncio.to_thread(listing), "runtime": list(self.logs),
+                    "maintenance": self.maintenance.events[-20:], "folder": str(self.faults.history.root)}
+        if name == "open_repair_folder":
+            folder = self.faults.history.root
+            if d.get("id"):
+                folder = next((c.folder for c, _ in self.faults.history.cases() if c.folder.name == d["id"]), None)
+            if not folder or not folder.is_dir():
+                raise ValueError("该修复档案暂不可用。")
+            os.startfile(str(folder))
+            return None
         if name=="computer_command":
             return await self.computer.command(d.get("op"),d.get("id"),d.get("token"))
         if name == "run_progress":

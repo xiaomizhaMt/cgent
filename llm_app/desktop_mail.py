@@ -125,6 +125,7 @@ class MailDesk:
         self._replies.put_nowait((self._wx_epoch, wx.generation, wx.target, time.monotonic(), row))
         if self._respond is None or self._respond.done():
             self._respond = asyncio.create_task(self._wx_replies())
+            self.app.faults.watch(self._respond, "微信回复任务")
 
     def model(self):
         obj = self.app.session.service or self.app.session.owned_service or self.app.session.client
@@ -181,6 +182,7 @@ class MailDesk:
                 await asyncio.sleep(max(0.0, self.app.cfg.MIN_REPLY_INTERVAL))
             except (ValueError, OSError, RuntimeError) as exc:
                 self.app.log("微信自动回复未完成 · " + str(exc)[:220])
+                self.app.faults.notice("微信回复", exc)
             finally:
                 self._replies.task_done()
 
@@ -232,6 +234,7 @@ class MailDesk:
         if self._analysis is None or self._analysis.done():
             self._signal.set()
             self._analysis = asyncio.create_task(self._auto_loop())
+            self.app.faults.watch(self._analysis, "收件整理")
 
     async def _auto_loop(self):
         while self.app.session.started and not self.app.closing:
@@ -254,6 +257,7 @@ class MailDesk:
                     self._signal.set()
             except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
                 self.status = "整理未完成，可以重试 · " + str(exc)[:140]
+                self.app.faults.notice("收件整理", exc)
                 self.app.rev += 1
                 await asyncio.sleep(60)
                 self._signal.set()

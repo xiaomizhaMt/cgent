@@ -22,6 +22,7 @@ class MailRecovery:
         self.last_epoch = None
         if not self.worker or self.worker.done():
             self.worker = asyncio.create_task(self._loop())
+            self.app.faults.watch(self.worker, "历史同步")
 
     async def stop(self):
         if self.worker:
@@ -46,6 +47,7 @@ class MailRecovery:
                             await self.restore_wx(check_current=self.wake.is_set())
                         except (RuntimeError, ValueError, OSError) as exc:
                             self.wx_note = "微信历史未能核对 · " + str(exc)[:120]
+                            a.faults.notice("微信历史读取", exc)
                             a.rev += 1
                         wx_checked = True
                     r = a.session.qq
@@ -64,6 +66,7 @@ class MailRecovery:
                     self.wake.clear()
             except (RuntimeError, ValueError, OSError, TypeError) as exc:
                 a.log("历史同步未完成，可重试 · " + type(exc).__name__)
+                a.faults.notice("历史同步", exc)
             try:
                 await asyncio.wait_for(self.wake.wait(), 2)
             except TimeoutError:

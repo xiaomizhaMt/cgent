@@ -423,3 +423,21 @@ dialog button:not(.primary) {
     background-image: none;
   }
 }
+.toolpane button.log-link, #logDialog .log-link {
+  padding: 4px 7px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted, #746e65);
+  font-size: .82em;
+}
+.toolpane button.log-link:hover, #logDialog .log-link:hover { text-decoration: underline; }
+#logDialog { width: min(620px, calc(100vw - 32px)); max-height: 80vh; padding: 0; }
+#logDialog .dialoginside { display: grid; max-height: 78vh; grid-template-rows: auto minmax(0, 1fr); }
+.log-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.log-heading h3 { margin: 0; }
+.log-body { overflow: auto; overflow-wrap: anywhere; }
+.log-body h4 { margin: 18px 0 7px; }
+.log-body pre { white-space: pre-wrap; font-size: .86em; }
+.log-case { padding-block: 7px; }
+.log-case time { font-size: .8em; color: var(--muted, #746e65); }

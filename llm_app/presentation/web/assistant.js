@@ -687,7 +687,7 @@
         m.summary || "暂时没有摘要。短对话直接保留原文。";
     }
     personal.update(s);
-    $("logs").textContent = s.logs.join("\n");
+    if ($("logDialog").open) $("logs").textContent = s.logs.join("\n") || "暂无运行日志";
     const key = JSON.stringify([s.accounts, s.accountIndex, s.qqPinned]);
     if (key !== cacheAccounts) {
       cacheAccounts = key;
@@ -881,6 +881,38 @@
   }
   clicks("power", power);
   clicks("power2", power);
+  async function readLogs() {
+    const view = await call("repair_log");
+    const stages = { queued: "待诊断", waiting_model: "等待本地模型", diagnosing: "诊断中", testing: "验证中",
+      applying: "正在应用", installed: "等待重启核验", booting: "试启动", healthy: "启动已核验",
+      reported: "待复查", rolling_back: "正在回退", rolled_back: "已回退", conflict: "存在后续编辑" };
+    const list = $("repairCases");
+    list.replaceChildren();
+    if (!view.cases.length) list.textContent = "暂无源码修复记录";
+    for (const item of view.cases) {
+      const row = document.createElement("div");
+      row.className = "log-case";
+      const title = document.createElement("strong");
+      title.textContent = (stages[item.stage] || item.stage) + (item.file ? " · " + item.file : "");
+      const detail = document.createElement("div");
+      detail.textContent = item.note;
+      const link = document.createElement("button");
+      link.className = "log-link";
+      link.textContent = "打开档案";
+      link.setAttribute("aria-label", "打开修复档案 " + item.id);
+      link.onclick = () => call("open_repair_folder", { id: item.id }).catch(e => warn(e.message));
+      const time = document.createElement("time");
+      time.dateTime = item.time;
+      time.textContent = new Date(item.time).toLocaleString();
+      row.append(title, detail, time, link);
+      list.append(row);
+    }
+    $("maintenanceLogs").textContent = view.maintenance.map(r => r.time + " · " + r.component + " · " + r.result).join("\n") || "暂无维护记录";
+    $("logs").textContent = view.runtime.join("\n") || "暂无运行日志";
+  }
+  clicks("openLogs", async () => { await readLogs(); $("logDialog").showModal(); });
+  clicks("closeLogs", () => $("logDialog").close());
+  $("logDialog").addEventListener("close", () => $("openLogs").focus());
   clicks("attachBtn", () => $("imageFile").click());
   clicks("attachFile", async () => {
     const v = await run("pick_file");

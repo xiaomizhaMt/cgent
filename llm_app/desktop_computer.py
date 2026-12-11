@@ -154,6 +154,7 @@ class ComputerDesk:
             self.finish("failed","达到本轮 16 步上限，尚未验证任务完成。")
         except asyncio.CancelledError:raise
         except Exception as e:
+            self.app.faults.notice("电脑操作", e)
             # 不把供应商响应、控件树、凭据或截图作为错误日志。
             reason=str(e).splitlines()[0][:230] if isinstance(e,(ValueError,RuntimeError,OSError)) and str(e) else type(e).__name__
             self.finish("failed","任务未完成 · "+reason)

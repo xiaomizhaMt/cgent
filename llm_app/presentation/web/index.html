@@ -85,9 +85,10 @@
 <div class="list" id="archiveList"></div><div class="bar"><button id="olderRecords" hidden>更早的记录</button></div>
 <details id="archiveDetail" hidden><summary id="archiveTitle">原文</summary><pre id="archiveText"></pre><button id="useArchive">把原文或选段带入对话</button></details>
 </div><h3>Windows 用户设置</h3><div class="bar"><button id="refreshSettings">读取当前值</button><select id="settingKey" aria-label="设置项"></select><input type="number" id="settingValue" placeholder="新值"><button id="setWin">查看更改</button></div>
-<h3>服务</h3><div id="serviceInfo" class="note"></div><div class="bar"><button id="power2">停止服务</button><button id="clear">清空连续对话</button></div><h3>运行记录</h3><pre id="logs"></pre></section>
+<h3>服务</h3><div id="serviceInfo" class="note"></div><div class="bar"><button id="power2">停止服务</button><button id="clear">清空连续对话</button><button id="openLogs" class="log-link" aria-haspopup="dialog">查看日志</button></div></section>
 </div></section></div><div id="toast" role="status" hidden></div>
 <dialog id="dialog"><div class="dialoginside"><h3 id="dialogTitle"></h3><pre id="detail"></pre><div class="bar"><button id="dismiss">取消</button><button class="primary" id="approve">确认执行</button></div></div></dialog>
 <dialog id="taskDialog"><div class="dialoginside"><div class="bar"><h3 id="taskTitle">事项详情</h3><button id="closeTask">关闭</button></div><div id="taskContent"></div></div></dialog>
+<dialog id="logDialog" aria-labelledby="logTitle"><div class="dialoginside"><div class="log-heading"><h3 id="logTitle">日志</h3><button id="closeLogs" aria-label="关闭日志" autofocus>关闭</button></div><div class="log-body"><h4>源码修复</h4><div id="repairCases"></div><h4>维护记录</h4><pre id="maintenanceLogs"></pre><h4>运行日志</h4><pre id="logs"></pre></div></div></dialog>
 <button id="reminderBadge" hidden aria-live="polite"></button>
 <script nonce="__NONCE__">__MAIL_UI__</script><script nonce="__NONCE__">__ACTIVITY_UI__</script><script nonce="__NONCE__">__WORK_UI__</script><script nonce="__NONCE__">__PREFS_UI__</script><script nonce="__NONCE__">__SCRIPT__</script></body></html>

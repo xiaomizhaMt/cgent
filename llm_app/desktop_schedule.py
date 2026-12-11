@@ -71,6 +71,7 @@ class ScheduleDesk:
     def start(self):
         if self.loop is None or self.loop.done():
             self.loop = asyncio.create_task(self.worker())
+            self.app.faults.watch(self.loop, "定时任务调度")
 
     async def stop(self):
         if self.loop:
@@ -134,6 +135,7 @@ class ScheduleDesk:
                 state = "unchanged" if result == job.get("last") and job["kind"] != "reminder" else "done"
             except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
                 state, result = "failed", str(exc)[:350]
+                self.app.faults.notice("定时任务执行", exc)
             stamp = time.time()
             upcoming = advance(job, stamp)
             if upcoming is None:
