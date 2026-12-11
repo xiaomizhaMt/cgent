@@ -224,7 +224,7 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                         await page.screenshot(path=str(report / f"关联资料-{width}.png"))
                     await page.locator("#closeTask").click()
                     await page.set_viewport_size({"width":1110,"height":760})
-                    notices=["周五上午交流课程设计","改到下周一上午九点交流"]
+                    notices=["周五上午交流课程设计","改到2026-12-14上午九点交流"]
                     source_ids=[];task_ids=[]
                     for n, notice in enumerate(notices):
                         rid=db.append("QQ","12000","group","49000","课程设计测试群","44000",str(90+n),notice,ts+9+n,
@@ -237,9 +237,10 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                             data=json.loads(messages[-1]["content"])
                             d={str(t["id"]):("reschedule" if str(t["id"])==b else None) for t in data}
                         else:
-                            d={b:dict(same_as=task_ids[0],title="交流课程设计",quote=notices[1],anchor_quote=notices[0],
-                                     change=dict(kind="appointment",at="2026-12-14T09:00",time_quote="下周一上午九点",
-                                                 prior_source=source_ids[0],prior_quote=notices[0],retained=[]))}
+                            t=json.loads(messages[-1]["content"])
+                            oldkey=next(k for k,v in t["prior"].items() if v["source"]==source_ids[0])
+                            d=dict(kind="活动改期",prior_key=oldkey,current_key="N1",from_key="",title="交流课程设计",when="",keep=[])
+                            return ModelReply(json.dumps({"decision":d},ensure_ascii=False),"",0)
                         return ModelReply(json.dumps(dict(assignments=d),ensure_ascii=False),"",0)
                     c.session.service.generate.side_effect=amendments
                     c.mail.refresh()

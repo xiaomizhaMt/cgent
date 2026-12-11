@@ -236,6 +236,8 @@ class TaskLedger:
         for retained in change["retained"]:
             if retained["quote"] not in old["text"]:
                 raise ValueError("其他安排无法在被改原文中核对。")
+            if not retained["at"]:
+                continue  # 没有可核验日期的其他说明随完整原通知展示。
             if db.execute(
                 "SELECT 1 FROM todos WHERE mail_id=? AND quote=? AND id!=?",
                 (old["id"], retained["quote"], tid),

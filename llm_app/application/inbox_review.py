@@ -51,7 +51,7 @@ incoming 是对方发给我：对方请我交报告是 mine，对方承诺发报
 state 可选 mine、theirs、review（有实际待办但归属不清）、supplement（补充同一事项）、done、revised、cancelled、link（仅关联文件）。
 已有事项用可选字段 "for":事项编号；若指向本批前一条创建的事项，用 "previous":较早消息id。存在多个可能对象时用 review 和 candidates 编号列表。不要把确认收到当成完成。
 结合会话、发布人、发布时间和引用的 remote_id 判断后续通知是否更正已有安排。已能对应的时间变动用 revised，写回原事项，勿另建待办。
-改期时提供 change={"kind":"appointment或deadline","at":"YYYY-MM-DD 或 YYYY-MM-DDTHH:MM","time_quote":"本条改期的时间原话","prior_source":被改原文id,"prior_quote":"被改的行动原话","retained":[{"title":"同一旧通知里的其他有效行动","quote":"其连续原话","at":"其原定时间或空串","time_quote":"其中的原定时间措辞或空串"}]}。发布时间用于解析相对日期，未给钟点保留到日。不要把一次局部变更扩展到同一通知里的其他事项。
+改期时提供 change={"kind":"活动安排或提交截止","at":"YYYY-MM-DD 或 YYYY-MM-DDTHH:MM","time_quote":"新的时段原话","from_time_quote":"新通知中指出的原时段或空串","prior_source":被改原文id,"prior_quote":"被改的行动原话","retained":[{"title":"同一旧通知里的其他有效行动","quote":"其连续原话","at":"其原定时间或空串","time_quote":"其中的原定时间措辞或空串"}]}。何时开展或参加活动属于活动安排，交付的最后期限才是提交截止。用原文的 dates 核对日期，未给钟点保留到日。不要把一次局部变更扩展到同一通知里的其他事项。
 日期根据消息时间判断，微信只有读取时间。需要截止的待办请提出合理建议，即使是推测也必须由本人确认。可选字段
 "deadline":"YYYY-MM-DD 或 YYYY-MM-DDTHH:MM","basis":"依据或推测理由"。保留仅到日的精度，不随意补时分。原文没有足够依据时留空。
 真实会议、课程等日程可用 "appointment":原文时间措辞。个人复查用独立的 "remind_at":"YYYY-MM-DDTHH:MM"，勿用尚待确认的截止时间冒充已确定提醒。
@@ -205,7 +205,10 @@ def _actions(raw, rows, context, files, now):
                 raise ValueError("时间变更缺少唯一主事项。")
             originals = ({s["id"]:s["quote"] for t in context["tasks"] if t["id"]==target for s in t.get("sources",[])}
                          if target else {previous:sources[previous]["text"]})
-            plan["change"] = verified_change(action["change"],row["id"],row["text"],originals)
+            stamp = row["stamp"] if row["channel"]=="QQ" else row.get("sent_stamp")
+            original_stamps=({s["id"]:s["stamp"] for t in context["tasks"] if t["id"]==target for s in t.get("sources",[]) if s["clock"]=="发布时间"}
+                             if target else {previous:sources[previous]["stamp"] if row["channel"]=="QQ" else sources[previous].get("sent_stamp")})
+            plan["change"] = verified_change(action["change"],row["id"],row["text"],originals,new_stamp=stamp,original_stamps=original_stamps)
             plan["change"]["title"] = title.strip()
         if due and (plan["remind_at"] == due or len(due) == 10 and plan["remind_at"][:10] == due):
             plan["remind_at"] = ""

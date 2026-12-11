@@ -17,34 +17,45 @@ _DAY = re.compile(r"(?P<year>20\d{2})[-/.年](?P<month>\d{1,2})[-/.月](?P<day>\
 
 def calendar_mentions(text, stamp):
     """计算原文日期词的日历坐标，不据此决定两条消息是否相关。"""
-    base=datetime.fromtimestamp(stamp).date()
-    result=[]
+    base = datetime.fromtimestamp(stamp).date()
+    result = []
     for match in _DAY.finditer(text):
         if match["year"]:
             try:
-                day=date(int(match["year"]),int(match["month"]),int(match["day"]))
+                day = date(int(match["year"]), int(match["month"]), int(match["day"]))
             except ValueError:
                 continue
         elif match["relative"]:
-            n={"今天":0,"今日":0,"昨天":-1,"昨日":-1,"明天":1,"明日":1,"后天":2,"前天":-2}[match["relative"]]
-            day=base+timedelta(days=n)
+            n = {"今天": 0, "今日": 0, "昨天": -1, "昨日": -1, "明天": 1, "明日": 1, "后天": 2, "前天": -2}[
+                match["relative"]
+            ]
+            day = base + timedelta(days=n)
         else:
-            idx="一二三四五六日".index(match["weekday"].replace("天","日"))
-            n={"下下":2,"下":1,"上":-1,"本":0,"这":0,None:0}[match["week"]]
-            day=base+timedelta(days=idx-base.weekday()+7*n)
-            if not match["week"] and day<base:
-                day+=timedelta(days=7)
-        result.append(dict(text=match[0],date=day.isoformat()))
+            idx = "一二三四五六日".index(match["weekday"].replace("天", "日"))
+            n = {"下下": 2, "下": 1, "上": -1, "本": 0, "这": 0, None: 0}[match["week"]]
+            day = base + timedelta(days=idx - base.weekday() + 7 * n)
+            if not match["week"] and day < base:
+                day += timedelta(days=7)
+        result.append(dict(text=match[0], date=day.isoformat()))
     return result
 
 
 def appointment(text, stamp):
     """只推导原文有日期和可辨认钟点的时间段；其他期限保留原话。"""
-    dates=calendar_mentions(text,stamp)
+    dates = calendar_mentions(text, stamp)
     if not dates:
         return None
-    explicit=next((m for m in dates if m["text"][:1].isdigit()),dates[0])
-    day=date.fromisoformat(explicit["date"])
+    explicit = next((m for m in dates if m["text"][:1].isdigit()), dates[0])
+    day = date.fromisoformat(explicit["date"])
+    def clock_number(m):
+        digits="零一二三四五六七八九"
+        word=m[0].replace("两","二")
+        if "十" in word:
+            tens,ones=word.split("十",1)
+            if len(tens)<=1 and len(ones)<=1 and (not tens or tens in digits) and (not ones or ones in digits):
+                return str((digits.index(tens) if tens else 1)*10+(digits.index(ones) if ones else 0))
+        return str(digits.index(word)) if len(word)==1 and word in digits else word
+    text=re.sub(r"[零一二两三四五六七八九十]{1,3}(?=[点时])",clock_number,text)
     matches = list(
         re.finditer(
             r"(上午|下午|晚上|中午|早上)?\s*(?<!\d)(\d{1,2})(?:[:：](\d{2})|[点时](半|\d{1,2}分?)?)", text

@@ -238,7 +238,7 @@ class ResidentModel(unittest.IsolatedAsyncioTestCase):
             {"content": "正文", "stop": False, "timings": {"predicted_n": 2, "predicted_per_second": 18.5}},
         ]
         if self.mode != "partial":
-            packets.append({"content": "", "stop": True})
+            packets.append({"content": "", "stop": True, "tokens_evaluated": 85, "tokens_predicted": 2})
         body = "".join("data: " + json.dumps(p) + "\n\n" for p in packets)
         return web.Response(text=body, content_type="text/event-stream")
 
@@ -248,6 +248,7 @@ class ResidentModel(unittest.IsolatedAsyncioTestCase):
         try:
             self.assertEqual(await self.server.complete("模板\n\n", self.settings), "公开正文")
             self.assertEqual((record.text, record.tokens, record.rate), ("公开正文", 2, 18.5))
+            self.assertEqual(record.view()["contextUsage"],dict(window=self.settings.context_size,input=85,output=2))
             self.mode = "partial"
             with self.assertRaisesRegex(ModelError, "中断"):
                 await self.server.complete("第二次", self.settings)

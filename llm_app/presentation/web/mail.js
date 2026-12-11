@@ -187,6 +187,8 @@ window.cgentMail = function ({
       );
     root.append(headline);
     if (t.scheduled_for) root.append(make("strong","通知安排 · " + t.scheduled_for.replace("T"," ")));
+    if (t.follow_locked && t.starts && t.scheduled_for && t.starts !== t.scheduled_for)
+      root.append(note("手动日程 · " + t.starts.replace("T"," ")));
     for (const change of t.time_changes || []) {
       const label = change.kind === "deadline" ? "截止建议" : "安排变更";
       root.append(note(label + " · " + (change.author || change.sender || t.channel) + " · " + stamp(change.stamp)),

@@ -4,18 +4,28 @@ from html import unescape
 from datetime import datetime, timedelta
 import json
 import re
+from .agenda import calendar_mentions
 
 
 def source_fields(row):
     entry = dict(row)
     sent = entry.get("sent_stamp")
-    stamp = row["stamp"] if entry.get("channel")=="QQ" or sent is None else sent
+    stamp = row["stamp"] if entry.get("channel") == "QQ" or sent is None else sent
     when = datetime.fromtimestamp(stamp)
-    return dict(stamp=stamp,time=when.isoformat(timespec="minutes"),weekday="星期"+"一二三四五六日"[when.weekday()],
-                week_monday=(when.date()-timedelta(days=when.weekday())).isoformat(),
-                clock="发布时间" if entry.get("channel")=="QQ" or sent is not None else "读取时间",
-                sender=entry.get("sender",""),author=entry.get("author",""),remote_id=entry.get("remote_id",""),
-                reply_to=re.findall(r"(?:\[引用消息\s+|\[CQ:reply,id=)(-?\d+)",row["text"]))
+    return dict(
+        stamp=stamp,
+        time=when.isoformat(timespec="minutes"),
+        weekday="星期" + "一二三四五六日"[when.weekday()],
+        week_monday=(when.date() - timedelta(days=when.weekday())).isoformat(),
+        clock="发布时间" if entry.get("channel") == "QQ" or sent is not None else "读取时间",
+        sender=entry.get("sender", ""),
+        author=entry.get("author", ""),
+        remote_id=entry.get("remote_id", ""),
+        dates=calendar_mentions(row["text"][:1800], stamp)
+        if entry.get("channel") == "QQ" or sent is not None
+        else [],
+        reply_to=re.findall(r"(?:\[引用消息\s+|\[CQ:reply,id=)(-?\d+)", row["text"]),
+    )
 
 
 def file_name(data):

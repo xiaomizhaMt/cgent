@@ -1,7 +1,7 @@
 """验证多条原文对应同一事项、同群追问及上下文计量，数据仅写入临时目录。"""
 
 import json
-import time
+from datetime import datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -33,7 +33,8 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         self.mail = self.c.mail
         self.scopes = self.mail.scopes()
         self.db = self.mail.db
-        self.t = time.time() - 20
+        self.t = datetime(2026,12,11,7).timestamp()
+        self.db.begin_review(self.scopes,now=self.t)
 
     def source(self, mid, body, target=42000):
         return self.db.append(
@@ -74,8 +75,9 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         }
 
         def decide(messages, options):
-            result = assigned if options.purpose == "inbox_group" else {str(b): assigned[str(b)]}
-            return ModelReply(json.dumps({"assignments": result}, ensure_ascii=False), "", 0)
+            obj = {"assignments":assigned} if options.purpose=="inbox_group" else {"decision":dict(
+                kind="补充",prior_key="P1",current_key="N1",from_key="",title="提交纸质作业",when="",keep=[])}
+            return ModelReply(json.dumps(obj,ensure_ascii=False),"",0)
 
         self.c.session.service.generate.side_effect = decide
         report = await self.mail.review()
@@ -251,42 +253,24 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
 
     async def test_model_moves_existing_schedule_and_preserves_other_action_and_all_sources(self):
         # 旧通知后入库，主事项仍按模型选中的原通知定位，不能按较小的自增编号选择。
-        new_body = "今天的集中交流改到下周一上午9点。"
+        new_body = "今天不集中交流了，改到下周一上午9点。"
         later, duplicate = self.task(9, new_body)
         old_body = "本周五上午9点集中交流。下周五交项目报告。"
         old, base = self.task(1, old_body)
         ((key, items, digest),) = self.db.ungrouped_batches(self.scopes)
         self.assertEqual(items[0]["id"], base)
         engine = AsyncMock()
-        change = dict(
-            kind="appointment",
-            at="2026-12-14T09:00",
-            time_quote="下周一上午9点",
-            prior_source=old,
-            prior_quote="本周五上午9点集中交流",
-            retained=[
-                dict(title="交项目报告", quote="下周五交项目报告", at="2026-12-18", time_quote="下周五")
-            ],
-        )
-
         def route(messages, options):
             data = json.loads(messages[-1]["content"])
             if options.purpose == "inbox_group":
                 self.assertEqual(data[0]["chat"]["target"], "42000")
                 self.assertEqual(data[0]["sources"][0]["sender"], "44000")
                 self.assertTrue(data[0]["sources"][0]["time"] and data[0]["sources"][0]["weekday"])
-                decision = {str(base): None, str(duplicate): "reschedule"}
+                obj={"assignments":{str(base):None,str(duplicate):"reschedule"}}
             else:
-                decision = {
-                    str(duplicate): dict(
-                        same_as=base,
-                        title="集中交流",
-                        quote="改到下周一上午9点",
-                        anchor_quote="本周五上午9点集中交流",
-                        change=change,
-                    )
-                }
-            return ModelReply(json.dumps({"assignments": decision}, ensure_ascii=False), "", 0)
+                obj={"decision":dict(kind="活动改期",prior_key="P1",current_key="N2",from_key="N1",
+                                     title="集中交流",when="",keep=["P2"])}
+            return ModelReply(json.dumps(obj,ensure_ascii=False),"",0)
 
         engine.generate.side_effect = route
         groups = await group_tasks(engine, items)
@@ -350,30 +334,11 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         self.db.complete(self.scopes, archived)
         ((key, items, digest),) = self.db.ungrouped_batches(self.scopes)
         self.assertEqual([r["status"] for r in items], ["open", "done"])
-        change = dict(
-            kind="appointment",
-            at="2026-12-14",
-            time_quote="下周一检查",
-            prior_source=old,
-            prior_quote="周五来现场检查作品",
-            retained=[],
-        )
-        model = AsyncMock()
-        decisions = [
-            {str(base): None, str(archived): None},
-            {
-                str(archived): dict(
-                    same_as=base,
-                    title="现场检查作品",
-                    quote="下周一检查",
-                    anchor_quote="周五来现场检查作品",
-                    change=change,
-                )
-            },
-        ]
-        model.generate.side_effect = [
-            ModelReply(json.dumps({"assignments": d}, ensure_ascii=False), "", 0) for d in decisions
-        ]
+        model=AsyncMock()
+        decisions=[{"assignments":{str(base):None,str(archived):None}},
+                   {"decision":dict(kind="活动改期",prior_key="P1",current_key="N2",from_key="N1",
+                                    title="现场检查作品",when="",keep=[])}]
+        model.generate.side_effect=[ModelReply(json.dumps(d,ensure_ascii=False),"",0) for d in decisions]
         self.assertEqual(self.db.group_if_current(key, digest, await group_tasks(model, items)), 1)
         self.assertEqual(self.db.details(self.scopes, base)["scheduled_for"], "2026-12-14")
         self.assertEqual(self.db.details(self.scopes, archived)["status"], "done")
