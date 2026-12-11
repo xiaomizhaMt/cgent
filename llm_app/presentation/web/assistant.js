@@ -1388,6 +1388,7 @@
           (j.running ? labels.running : labels[j.status]) +
             " · " +
             (labels[j.repeat] || "每 " + j.minutes + " 分钟") +
+            (j.times?.length ? " " + j.times.join("、") : "") +
             (j.status === "active" ? " · 下次 " + timeLabel(j.next) : ""),
           "note",
         ),

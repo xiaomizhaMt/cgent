@@ -541,9 +541,9 @@ class Controller:
         if text in {"/定时", "查看定时任务", "我的定时任务"}:
             return {"panel": "schedules"}
         if schedule_request(text):
-            with step("用本地模型安排定时任务"):
-                job = await self.schedules.create(text)
-            result = f"已安排「{job['title']}」，下次运行于 {datetime.fromtimestamp(job['next']):%Y-%m-%d %H:%M}。可在「定时任务」查看或暂停。"
+            job = await self.schedules.create(text)
+            times = "、".join(job.get("times", []))
+            result = f"已安排「{job['title']}」{('，执行时刻 ' + times) if times else ''}，下次运行于 {datetime.fromtimestamp(job['next']):%Y-%m-%d %H:%M}。可在「定时任务」查看或暂停。"
             self.add("tool", result)
             return {"message": result}
         query = inbox_query(text)

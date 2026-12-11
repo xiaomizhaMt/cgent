@@ -2,10 +2,11 @@
 
 import asyncio
 import time
+from datetime import datetime
 from uuid import uuid4
-from .activity import observer
+from .activity import observer, step
 from .application.inbox_query import InboxQuery
-from .application.schedules import advance, plan_schedule
+from .application.schedules import advance, explicit_inbox_plan, plan_schedule
 from .contracts import GenerationOptions
 
 
@@ -26,7 +27,7 @@ class ScheduleDesk:
         keys = ("id", "title", "instruction", "kind", "repeat", "minutes", "status", "next")
         return {
             "jobs": [
-                {**{k: j[k] for k in keys}, "running": self.running == j["id"]} for j in self.data["jobs"]
+                {**{k: j[k] for k in keys}, "times": j.get("times", []), "running": self.running == j["id"]} for j in self.data["jobs"]
             ],
             "events": [
                 {**e, "result": e["result"][:260], "more": len(e["result"]) > 260}
@@ -41,7 +42,13 @@ class ScheduleDesk:
         return event["result"]
 
     async def create(self, text):
-        plan = await plan_schedule(self.app.mail.model(), text)
+        if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1800:
+            raise ValueError("请输入 1～1800 字的定时要求。")
+        now = datetime.now()
+        plan = explicit_inbox_plan(text, now)
+        if plan is None:
+            with step("用本地模型安排定时任务"):
+                plan = await plan_schedule(self.app.mail.model(), text, now=now)
         plan.update(
             id=uuid4().hex, status="active", scopes=dict(self.app.mail.scopes()), last="", request=text
         )
