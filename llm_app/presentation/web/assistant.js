@@ -82,7 +82,6 @@
     cacheAccounts = "",
     page = null,
     pics = [],
-    selectedSetting = [],
     toc = 0,
     lastDraft = "",
     onlineBusy = false,
@@ -301,12 +300,6 @@
     if (ans?.page && navigation === navRevision && origin === "chat")
       work.web(ans.page);
     else if (typeof ans === "string" && navigation === navRevision) warn(ans);
-    if (
-      origin === "settings" &&
-      area === "settings" &&
-      navigation === navRevision
-    )
-      await settingsRead();
   });
   function chips() {
     const e = $("contextRow");
@@ -881,15 +874,18 @@
   }
   clicks("power", power);
   clicks("power2", power);
-  async function readLogs() {
-    const view = await call("repair_log");
+  let logTimer = null, logGeneration = 0, lastLogCases = "";
+  function renderLogCases(cases) {
+    const signature = JSON.stringify(cases);
+    if (signature === lastLogCases) return;
+    lastLogCases = signature;
     const stages = { queued: "待诊断", waiting_model: "等待本地模型", diagnosing: "诊断中", testing: "验证中",
       applying: "正在应用", installed: "等待重启核验", booting: "试启动", healthy: "启动已核验",
       reported: "待复查", rolling_back: "正在回退", rolled_back: "已回退", conflict: "存在后续编辑" };
     const list = $("repairCases");
     list.replaceChildren();
-    if (!view.cases.length) list.textContent = "暂无源码修复记录";
-    for (const item of view.cases) {
+    if (!cases.length) list.textContent = "暂无源码修复记录";
+    for (const item of cases) {
       const row = document.createElement("div");
       row.className = "log-case";
       const title = document.createElement("strong");
@@ -907,12 +903,27 @@
       row.append(title, detail, time, link);
       list.append(row);
     }
+  }
+  async function readLogs() {
+    const view = await call("repair_log");
+    renderLogCases(view.cases);
     $("maintenanceLogs").textContent = view.maintenance.map(r => r.time + " · " + r.component + " · " + r.result).join("\n") || "暂无维护记录";
     $("logs").textContent = view.runtime.join("\n") || "暂无运行日志";
   }
-  clicks("openLogs", async () => { await readLogs(); $("logDialog").showModal(); });
+  clicks("openLogs", async () => {
+    await readLogs();
+    if (area !== "settings" || $("logDialog").open) return;
+    $("logDialog").showModal();
+    const generation = ++logGeneration;
+    const refresh = async () => {
+      if (!$("logDialog").open) return;
+      try { await readLogs(); } catch (e) { warn(e.message); }
+      if ($("logDialog").open && generation === logGeneration) logTimer = setTimeout(refresh, 3000);
+    };
+    logTimer = setTimeout(refresh, 3000);
+  });
   clicks("closeLogs", () => $("logDialog").close());
-  $("logDialog").addEventListener("close", () => $("openLogs").focus());
+  $("logDialog").addEventListener("close", () => { logGeneration++; clearTimeout(logTimer); $("openLogs").focus(); });
   clicks("attachBtn", () => $("imageFile").click());
   clicks("attachFile", async () => {
     const v = await run("pick_file");
@@ -1065,32 +1076,6 @@
       text: $("outgoing").value,
     }),
   );
-  async function settingsRead() {
-    selectedSetting = await call("settings_read");
-    opts(
-      $("settingKey"),
-      selectedSetting.map((s) => s.name + " · " + s.value),
-    );
-    changeSetting();
-  }
-  function changeSetting() {
-    const item = selectedSetting[$("settingKey").selectedIndex];
-    if (item) {
-      $("settingValue").min = item.min;
-      $("settingValue").max = item.max;
-      $("settingValue").value = item.value;
-    }
-  }
-  $("settingKey").onchange = changeSetting;
-  clicks("refreshSettings", settingsRead);
-  clicks("setWin", () => {
-    const item = selectedSetting[$("settingKey").selectedIndex];
-    if (!item) throw Error("请先读取当前设置。");
-    return run("setting", {
-      key: item.key,
-      value: Number($("settingValue").value),
-    });
-  });
   let archiveCursor = null,
     archiveQuery = "",
     archiveId = null,
@@ -1182,17 +1167,17 @@
     }
   });
   const fields = {
-    NUM_CTX: "上下文 token",
-    NUM_PREDICT: "输出上限 token",
-    TEMPERATURE: "温度",
-    TOP_P: "Top P",
-    TOP_K: "Top K",
-    MIN_P: "Min P",
-    GPU_LAYERS: "GPU 层数",
-    CPU_THREADS: "CPU 线程数",
-    FLASH_ATTN: "Flash Attention",
-    THINK: "本地思考",
-    BOT_THINK: "QQ 思考",
+    NUM_CTX: ["上下文 token", "一次推理能容纳的输入与输出总量。"],
+    NUM_PREDICT: ["输出上限 token", "每次回答最多生成的 token 数。"],
+    TEMPERATURE: ["温度", "调低更稳定，调高则更有变化。"],
+    TOP_P: ["Top P", "累计概率阈值，调低会缩小候选范围。"],
+    TOP_K: ["Top K", "保留概率最高的 K 项，0 表示关闭筛选。"],
+    MIN_P: ["Min P", "滤去概率低于最高概率 × 此值的词元。"],
+    GPU_LAYERS: ["GPU 层数", "交给 GPU 的层数，越多越占显存。"],
+    CPU_THREADS: ["CPU 线程数", "生成文本时使用的 CPU 线程数。"],
+    FLASH_ATTN: ["Flash Attention", "优化注意力计算，可减少显存占用。"],
+    THINK: ["本地思考", "让支持推理的模型先思考再回答。"],
+    BOT_THINK: ["QQ 思考", "让模型在生成 QQ 回复前先思考。"],
   };
   let formProfile = {},
     selectedFolder = "";
@@ -1230,6 +1215,8 @@
     chooser.id = input.id + "Choices";
     chooser.setAttribute("aria-label", label + "常用值");
     input.setAttribute("aria-label", label + "自定义值");
+    if (input.hasAttribute("aria-describedby"))
+      chooser.setAttribute("aria-describedby", input.getAttribute("aria-describedby"));
     for (const v of values)
       chooser.add(
         new Option(v === "" || v === "auto" ? "自动" : String(v), String(v)),
@@ -1252,11 +1239,16 @@
     };
     input.syncChoice();
   }
-  for (const [k, title] of Object.entries(fields)) {
+  for (const [k, [title, description]] of Object.entries(fields)) {
+    const group = make("div", undefined, "model-param");
     const label = make("label", title);
     const bool = ["THINK", "BOT_THINK"].includes(k);
     const input = make(bool || k === "FLASH_ATTN" ? "select" : "input");
     input.id = "pref" + k;
+    label.htmlFor = presets[k] ? input.id + "Choices" : input.id;
+    const help = make("small", description, "param-help");
+    help.id = input.id + "Help";
+    input.setAttribute("aria-describedby", help.id);
     if (bool) {
       for (const [v, n] of [
         ["true", "开启"],
@@ -1278,9 +1270,9 @@
       input.type = "number";
       input.step = "any";
     }
-    label.append(input);
+    group.append(label, input, help);
     if (presets[k]) presetSelect(input, presets[k], title);
-    $("modelFields").append(label);
+    $("modelFields").append(group);
   }
   function fillParams(p, keepEdits = false) {
     for (const [k, v] of Object.entries(p)) {
@@ -1376,7 +1368,7 @@
     for (const k of Object.keys(fields)) {
       const v = $("pref" + k).value;
       if (v === "" && k !== "CPU_THREADS")
-        throw Error("请填写" + fields[k] + "，或选择一个常用值。");
+        throw Error("请填写" + fields[k][0] + "，或选择一个常用值。");
       p[k] = ["THINK", "BOT_THINK"].includes(k)
         ? v === "true"
         : k === "FLASH_ATTN" || (k === "GPU_LAYERS" && v === "auto")

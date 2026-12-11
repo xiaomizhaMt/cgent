@@ -37,10 +37,14 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as exc:
+        message = "电脑助手未能启动 · " + str(exc)[:900]
+        archive = Path(__file__).resolve().parent / ".assistant-runtime" / "repairs"
+        if archive.is_dir():
+            message += f"\n源码修复档案位于 {archive}"
         if sys.stderr is not None:
-            print(f"电脑助手未能启动 · {exc}", file=sys.stderr)
+            print(message, file=sys.stderr)
         if sys.platform == "win32":
             import ctypes
 
-            ctypes.windll.user32.MessageBoxW(None, str(exc)[:900], "电脑助手", 0x30)
+            ctypes.windll.user32.MessageBoxW(None, message, "电脑助手", 0x30)
         sys.exit(1)

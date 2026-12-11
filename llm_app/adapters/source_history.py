@@ -10,6 +10,13 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
+PROTECTED = re.compile(
+    r"__init__\.py|repair|fault|source_history|desktop_controller|desktop_maintenance|bootstrap|contracts|"
+    r"auth|secret|token|vault|permission|instance_lock|process_guard|delivery|outbox|"
+    r"computer|qq_|onebot|snowluma|wechat|provider|desktop_intent|user_settings|model_rpc|"
+    r"windows_desktop|assistant_browser|/models\.py|/presentation/"
+)
+
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -28,6 +35,11 @@ def atomic(path, data, *, expected=None):
             os.fsync(out.fileno())
         if expected is not None and digest(path.read_bytes()) != expected:
             raise ValueError("文件已被其他操作更改。")
+        if expected is not None:
+            # CPython 可能用秒级 mtime 与文件长度校验 pyc，照顾同秒、等长的修复和回退。
+            old_time = int(path.stat().st_mtime)
+            if int(os.stat(name).st_mtime) == old_time:
+                os.utime(name, (old_time + 1, old_time + 1))
         os.replace(name, path)
     finally:
         Path(name).unlink(missing_ok=True)
@@ -43,8 +55,13 @@ def read_json(path):
 
 def source_path(project, relative):
     parts = PurePosixPath(relative).parts
-    if (not parts or parts[0] != "llm_app" or not relative.endswith(".py") or "\\" in relative
-            or not all(s.isidentifier() for s in (*parts[:-1], parts[-1][:-3]))):
+    if (
+        not parts
+        or parts[0] != "llm_app"
+        or not relative.endswith(".py")
+        or "\\" in relative
+        or not all(s.isidentifier() for s in (*parts[:-1], parts[-1][:-3]))
+    ):
         raise ValueError("目标须是 Cgent 项目内的 Python 模块。")
     root = Path(project).resolve()
     path = root.joinpath(*parts)
@@ -80,14 +97,19 @@ class RepairCase:
         delta = difflib.unified_diff(
             before.decode("utf-8-sig").splitlines(keepends=True),
             after.decode("utf-8-sig").splitlines(keepends=True),
-            fromfile="before/" + relative, tofile="after/" + relative,
+            fromfile="before/" + relative,
+            tofile="after/" + relative,
         )
         atomic(folder / "change.diff", "".join(delta).encode("utf-8"))
-        self.event("testing", reason, attempt=number, file=relative, before=digest(before), after=digest(after))
+        self.event(
+            "testing", reason, attempt=number, file=relative, before=digest(before), after=digest(after)
+        )
         return folder
 
     def _files(self, project):
         state = self.state
+        if PROTECTED.search(state["file"]):
+            raise ValueError("该源码属于修复或权限边界。")
         path = source_path(project, state["file"])
         if not isinstance(state["attempt"], int) or not 1 <= state["attempt"] <= 2:
             raise ValueError("无效的修复轮次。")
@@ -123,9 +145,11 @@ class RepairCase:
 class SourceHistory:
     def __init__(self, project, runtime):
         self.project = Path(project).resolve()
-        self.root = Path(runtime) / "repairs"
+        self.root = Path(runtime).resolve() / "repairs"
 
     def create(self, incident):
+        if self.root.resolve() != self.root:
+            raise ValueError("修复档案目录指向其他位置。")
         name = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid4().hex[:12]
         case = RepairCase(self.root / name)
         case.folder.mkdir(parents=True)
@@ -134,27 +158,40 @@ class SourceHistory:
         return case
 
     def cases(self):
-        if not self.root.is_dir():
+        try:
+            folders = sorted(self.root.iterdir(), reverse=True)
+        except OSError:
             return
-        for folder in sorted(self.root.iterdir(), reverse=True):
-            if (re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{12}", folder.name) and folder.resolve() == folder
-                    and (folder / "state.json").is_file()):
+        for folder in folders:
+            if (
+                re.fullmatch(r"\d{8}-\d{6}-[a-f0-9]{12}", folder.name)
+                and folder.resolve() == folder
+                and (folder / "state.json").is_file()
+            ):
                 case = RepairCase(folder)
                 try:
-                    yield case, case.state
+                    state = case.state
+                    if not isinstance(state, dict) or not all(
+                        isinstance(state.get(k), str) for k in ("fingerprint", "time", "stage", "note")
+                    ):
+                        continue
                 except (OSError, ValueError):
                     continue
+                yield case, state
 
     def begin_boot(self):
         trials = []
         for case, state in self.cases():
-            if state["stage"] in {"applying", "rolling_back", "booting"}:
-                case.rollback(self.project, "上次写入或试启动中断")
-            elif state["stage"] == "installed":
-                path = source_path(self.project, state["file"])
-                if digest(path.read_bytes()) == state["after"]:
-                    case.event("booting", "启动入口开始加载新版本。")
-                    trials.append(case)
-                else:
-                    case.event("conflict", "启动前检测到后续源码编辑，保留当前版本。")
+            try:
+                if state["stage"] in {"applying", "rolling_back", "booting"}:
+                    case.rollback(self.project, "上次写入或试启动中断")
+                elif state["stage"] == "installed":
+                    path = source_path(self.project, state["file"])
+                    if digest(path.read_bytes()) == state["after"]:
+                        case.event("booting", "启动入口开始加载新版本。")
+                        trials.append(case)
+                    else:
+                        case.event("conflict", "启动前检测到后续源码编辑，保留当前版本。")
+            except (OSError, KeyError, TypeError, ValueError) as exc:
+                case.event("conflict", "启动前无法确认备份或源码版本 · " + type(exc).__name__)
         return trials

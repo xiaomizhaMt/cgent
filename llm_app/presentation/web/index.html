@@ -61,7 +61,7 @@
 <div class="bar"><select id="providerMode" aria-label="模型来源"><option value="local">本地 llama.cpp</option><option value="api">第三方 API（兼容 Chat Completions）</option></select></div>
 <div id="providerFields" hidden><div class="bar"><input id="providerBase" aria-label="API 基础地址" placeholder="https://服务地址/v1"><input id="providerModel" aria-label="API 模型 ID" placeholder="模型 ID"></div>
 <div class="bar"><input type="password" id="providerKey" aria-label="API 密钥" placeholder="API 密钥（已有密钥时留空保留）" autocomplete="off"></div>
-<div class="bar"><label>上下文 <input type="number" id="providerCtx" value="32768"></label><label>输出上限 <input type="number" id="providerLimit" value="2048"></label></div>
+<div class="bar provider-budgets"><label>上下文 <input type="number" id="providerCtx" value="32768" aria-describedby="providerCtxHelp"><small class="param-help" id="providerCtxHelp">服务商支持的输入与输出总长度。</small></label><label>输出上限 <input type="number" id="providerLimit" value="2048" aria-describedby="providerLimitHelp"><small class="param-help" id="providerLimitHelp">单次 API 回答最多生成的 token 数。</small></label></div>
 <p class="note">本次 API 对话及你主动选入的文字材料会发给服务商。本地聊天档案、长期摘要、图片和待办提取留在本机。</p>
 <label><input type="checkbox" id="providerPrivate"> 也允许该 API 处理 QQ / 微信回复内容与消息人设</label></div>
 <div class="bar"><button id="saveProvider">保存模型来源</button><button id="testProvider">测试 API</button><button id="forgetProvider">移除 API 配置</button></div><div class="note" id="providerState"></div>
@@ -84,7 +84,7 @@
 <div class="bar"><button id="compactMemory">立即整理</button><input id="historyQuery" placeholder="输入旧对话中的关键词" aria-label="搜索聊天原文"><button id="searchArchive">查找原文</button></div>
 <div class="list" id="archiveList"></div><div class="bar"><button id="olderRecords" hidden>更早的记录</button></div>
 <details id="archiveDetail" hidden><summary id="archiveTitle">原文</summary><pre id="archiveText"></pre><button id="useArchive">把原文或选段带入对话</button></details>
-</div><h3>Windows 用户设置</h3><div class="bar"><button id="refreshSettings">读取当前值</button><select id="settingKey" aria-label="设置项"></select><input type="number" id="settingValue" placeholder="新值"><button id="setWin">查看更改</button></div>
+</div>
 <h3>服务</h3><div id="serviceInfo" class="note"></div><div class="bar"><button id="power2">停止服务</button><button id="clear">清空连续对话</button><button id="openLogs" class="log-link" aria-haspopup="dialog">查看日志</button></div></section>
 </div></section></div><div id="toast" role="status" hidden></div>
 <dialog id="dialog"><div class="dialoginside"><h3 id="dialogTitle"></h3><pre id="detail"></pre><div class="bar"><button id="dismiss">取消</button><button class="primary" id="approve">确认执行</button></div></div></dialog>

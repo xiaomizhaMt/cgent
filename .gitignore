@@ -19,6 +19,9 @@ mode/
 tools/
 services/searxng/data/
 .assistant-runtime/
+*.[lL][oO][gG]
+*.[lL][oO][gG].*
+[lL][oO][gG][sS]/
 assistant-output/
 .ruff_cache/
 .pytest_cache/

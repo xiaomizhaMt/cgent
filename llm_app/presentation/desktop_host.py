@@ -65,6 +65,13 @@ class LocalBridge:
     def _run(self):
         loop = self._loop
         asyncio.set_event_loop(loop)
+        def unhandled(current_loop, context):
+            exc = context.get("exception")
+            monitor = self._c.faults
+            if isinstance(exc, Exception) and context.get("future") is not monitor.task and not self._closed:
+                monitor.notice("后台协程", exc)
+            current_loop.default_exception_handler(context)
+        loop.set_exception_handler(unhandled)
         self._ready.set()
         try:
             loop.run_forever()

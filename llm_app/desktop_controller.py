@@ -108,7 +108,7 @@ class Controller:
             caller = sys._getframe(1)
             module = caller.f_globals.get("__name__", "")
             if module.startswith("llm_app.") and not any(p in module for p in ("maintenance", "repair", "fault")):
-                self.faults.notice("服务日志", origin=caller)
+                self.faults.notice("服务日志", sys.exception(), origin=caller)
 
     def received(self, event):
         try:
@@ -750,7 +750,7 @@ class Controller:
             if name == "start" and self.faults.boot_cases:
                 self.faults.boot_failed()
             raise
-        if name in {"start", "state"} and self.session.started and self.faults.boot_cases:
+        if name == "start" and self.session.started and self.faults.boot_cases:
             self.faults.boot_ready()
         return result
 

@@ -14,12 +14,29 @@ def run(spec):
     sys.path[:0] = [str(workspace), str(workspace / "tests")]
     file, name = spec["file"], spec["function"]
     target = (workspace / file).as_posix()
-    result = {"tests": 0, "skipped": 0, "covered": False, "failures": [], "probes": []}
+    result = {
+        "python": sys.version.split()[0],
+        "platform": sys.platform,
+        "tests": 0,
+        "skipped": 0,
+        "covered": False,
+        "failures": [],
+        "probes": [],
+    }
+    covered_tests = set()
+
     def observe(frame, event, _arg):
         if event == "call" and frame.f_code.co_filename == target and frame.f_code.co_qualname == name:
             result["covered"] = True
+            covered_tests.add(outcomes.current)
 
     class Outcomes(unittest.TestResult):
+        current = ""
+
+        def startTest(self, test):
+            super().startTest(test)
+            self.current = test.id()
+
         def record(self, test, err):
             trace = err[2]
             matched = False
@@ -27,7 +44,15 @@ def run(spec):
                 code = trace.tb_frame.f_code
                 matched |= code.co_filename == target and code.co_qualname == name
                 trace = trace.tb_next
-            result["failures"].append({"test": test.id()[:180], "error": err[0].__name__, "target": matched})
+            result["failures"].append(
+                {
+                    "test": test.id()[:180],
+                    "error": err[0].__name__,
+                    "target": matched,
+                    "covered": test.id() in covered_tests,
+                }
+            )
+
         addError = addFailure = record
 
     suite = unittest.TestLoader().loadTestsFromNames(spec["tests"])
@@ -48,8 +73,18 @@ def run(spec):
                 if len(packed) > 8192:
                     raise ValueError("回放结果过长")
                 import hashlib
-                result["probes"].append({"ok": True, "type": type(value).__name__,
-                                         "hash": hashlib.sha256(packed.encode()).hexdigest()})
+
+                checked = {
+                    "ok": True,
+                    "type": type(value).__name__,
+                    "hash": hashlib.sha256(packed.encode()).hexdigest(),
+                }
+                if "expected" in spec and not result["probes"]:
+                    expected = spec["expected"]
+                    checked["matches_expected"] = value == expected and isinstance(
+                        value, bool
+                    ) == isinstance(expected, bool)
+                result["probes"].append(checked)
             except Exception as exc:
                 result["probes"].append({"ok": False, "error": type(exc).__name__})
     return result
