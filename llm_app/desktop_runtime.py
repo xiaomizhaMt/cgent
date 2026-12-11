@@ -1,6 +1,7 @@
 """桌面入口的组装及资源所有权。所有方法在同一个 asyncio 循环内调用。"""
 
 import asyncio
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -35,7 +36,7 @@ class DesktopSession:
         self.started = False
         self.external_context = None
         self.configure_qq = None
-        self.prepare_qq_ports = None
+        self.qq_repair = None
         self.qq_preferences = None
         self.qq_wake = asyncio.Event()
         self.qq_checked = asyncio.Event()
@@ -129,10 +130,10 @@ class DesktopSession:
             self.qq.retry_connection()
 
     async def _try_port_repair(self, guard):
-        if not self.prepare_qq_ports or not guard():
+        if not self.qq_repair or not guard():
             return False
         try:
-            return bool(await self.prepare_qq_ports(guard))
+            return bool(await self.qq_repair.prepare(guard))
         except (OSError, ValueError, TimeoutError) as exc:
             self.log("QQ 端口检测暂缓 · " + str(exc)[:200])
             return False
@@ -158,7 +159,8 @@ class DesktopSession:
         verified_gateway = None
         try:
             lock = InstanceLock(cfg.PROJECT_DIR, "onebot")
-            with lock:
+            repair = self.qq_repair if not self.demo and cfg.ONEBOT_TOKEN_SOURCE == "snowluma" else None
+            with lock, repair.lifecycle() if repair else nullcontext():
                 uin, url = account
                 options = {key: value for key, value in vars(cfg).items() if key.isupper()}
                 options.update(EXPECTED_SELF_ID=uin, ONEBOT_WS_URL=url, AUTO_REPLY_ENABLED=auto_reply)
@@ -207,14 +209,17 @@ class DesktopSession:
                     )
                 if runtime.bridge and verified_gateway and await verified_gateway.prime():
                     runtime.bridge = None
-                elif runtime.bridge and verified_gateway and self.prepare_qq_ports:
+                elif runtime.bridge and verified_gateway and self.qq_repair:
                     # 只在即将启动本组的桥接器时调整，运行中的外部实例由原启动者管理。
                     ui = urlsplit(runtime.bridge.webui_url)
-                    if ui.hostname and not await listening(ui.hostname,ui.port or 80):
+                    if ui.hostname and not await listening(ui.hostname, ui.port or 80):
                         await self._try_port_repair(lambda: self.started and self.qq is runtime)
                 if verified_gateway:
                     runtime.on_connection_failure = lambda: self._on_qq_unavailable(runtime)
-                await runtime.run()
+                if verified_gateway and self.qq_repair:
+                    await self.qq_repair.supervise(runtime)
+                else:
+                    await runtime.run()
                 if self.started:
                     self.qq_error = "QQ 服务已退出，详见运行记录"
         except Exception as exc:

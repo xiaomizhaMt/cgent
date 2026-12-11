@@ -23,6 +23,7 @@ from .application.durable_memory import memory_command, explicit_preference, sup
 from .memory_text import SECRET
 from .desktop_runtime import DesktopSession
 from .desktop_qq_repair import QQConnectionRepair
+from .desktop_maintenance import DesktopMaintenance, maintenance_request
 from .desktop_tools import WorkTools
 from .desktop_workspace import ChatWorkspace
 from .desktop_computer import ComputerDesk
@@ -66,6 +67,7 @@ class Controller:
         self.workspace = ChatWorkspace(self)
         self.computer = ComputerDesk(self)
         self.models = ModelPanel(self)
+        self.maintenance = DesktopMaintenance(self)
         self.choices = account_choices(cfg)
         saved = self.prefs.get("account"), self.prefs.get("endpoint")
         self.account = self.choices[0] if self.choices else (cfg.EXPECTED_SELF_ID, cfg.ONEBOT_WS_URL)
@@ -77,7 +79,7 @@ class Controller:
         self.qq_pinned = self.prefs.get("qq_account_mode") == "pinned"
         self.qq_repair = QQConnectionRepair(self)
         self.session.configure_qq = self._configure_qq
-        self.session.prepare_qq_ports = self.qq_repair.prepare
+        self.session.qq_repair = self.qq_repair
         self.session.qq_preferences = lambda: (self.account, self.auto_reply)
         self.rev = 0
         self.gate = asyncio.Lock()
@@ -222,6 +224,8 @@ class Controller:
             return self.choices
 
         def preferred():
+            if self.qq_repair.pending and self.qq_repair.state.get("uid") == self.account[0]:
+                return self.account, True
             return (self.account if self.qq_pinned or self.prefs.get("account") else None, self.qq_pinned)
 
         def selected(account):
@@ -259,9 +263,17 @@ class Controller:
     async def start(self):
         if self.closing:
             raise ValueError("正在停止。")
-        await self.session.start(
-            self.account, auto_reply=self.auto_reply, auto_attach=True, use_qq=not self.no_qq
-        )
+        options = dict(auto_reply=self.auto_reply, auto_attach=True, use_qq=not self.no_qq)
+        try:
+            await self.session.start(self.account, **options)
+        except (OSError, ValueError, RuntimeError):
+            old = self.cfg.MODEL_FILE
+            if (Path(self.cfg.MODELS_DIR) / old).is_file():
+                raise
+            await self.maintenance.model(True)
+            if self.cfg.MODEL_FILE == old:
+                raise
+            await self.session.start(self.account, **options)
         self.mail.start()
         self.recovery.start()
         self.schedules.start()
@@ -428,6 +440,13 @@ class Controller:
             op={"停止电脑任务":"stop","暂停电脑任务":"pause","继续电脑任务":"resume"}[text]
             await self.computer.command(op,self.computer.job["id"])
             return {"message":self.computer.job["stage"] or self.computer.job["result"]}
+        maintenance = maintenance_request(text) if not self.tools.images else None
+        if maintenance:
+            self.add("user", text, contextual=False)
+            with step("本机维护"):
+                result = await self.maintenance.run(text, maintenance)
+            self.add("tool", result, contextual=False)
+            return {"message": result}
         cmd = memory_command(text)
         if (
             not cmd
@@ -496,6 +515,7 @@ class Controller:
         if support:
             with step("检查 QQ 连接" if support == "diagnose" else "诊断与恢复 QQ 连接"):
                 result = await self.qq_repair.run(text, support)
+            self.maintenance.record("QQ", result)
             self.add("tool", result, contextual=False)
             return {"message": result}
         setting = setting_request(text)
@@ -922,6 +942,8 @@ class Controller:
                     t.plans.clear()
                     self.rev += 1
                     return None
+                if name == "turn" and not self.session.started and maintenance_request(d.get("text", "")):
+                    return await self.turn(d["text"])
                 if not self.session.started:
                     raise ValueError("请先点击启动。")
                 if name == "archive_use":
@@ -1227,6 +1249,8 @@ class Controller:
                 raise
             except Exception as exc:
                 status = "failed"
+                if not isinstance(exc, (ValueError, KeyError)):
+                    self.maintenance.failure(name, exc)
                 if name == "turn":
                     self.add("tool", "本轮未完成 · " + str(exc)[:400])
                 raise

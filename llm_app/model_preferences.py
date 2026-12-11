@@ -108,14 +108,22 @@ def save_profile(project, profile, sync_ui=True):
     update_local_config(project, model_profile=profile, sync_llama_ui=bool(sync_ui))
 
 
-def update_local_config(project, **updates):
+_ANY_REVISION = object()
+
+
+def update_local_config(project, *, expected_raw=_ANY_REVISION, **updates):
     p = Path(project) / "config.local.json"
-    data = json.loads(p.read_text(encoding="utf-8-sig")) if p.exists() else {}
+    original = p.read_bytes() if p.exists() else None
+    if expected_raw is not _ANY_REVISION and original != expected_raw:
+        raise ValueError("检查期间模型设置已更改，请重新诊断。")
+    data = json.loads(original.decode("utf-8-sig")) if original is not None else {}
     data.update(updates)
     fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".cgent-prefs-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+        if expected_raw is not _ANY_REVISION and (p.read_bytes() if p.exists() else None) != original:
+            raise ValueError("模型设置已被其他操作更新。")
         os.replace(tmp, p)
     finally:
         Path(tmp).unlink(missing_ok=True)

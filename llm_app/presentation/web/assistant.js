@@ -595,6 +595,10 @@
       list.append(b);
     });
   }
+  function updateSendButton() {
+    const offlineRequest = /修复|修好|自检|检查|诊断|排查|恢复|处理/.test($("prompt").value);
+    $("sendBtn").disabled = onlineBusy || sending || (!state?.started && !offlineRequest);
+  }
   function render(s) {
     if (state && Number.isInteger(s.rev) && s.rev < state.rev) return;
     state = s;
@@ -623,7 +627,7 @@
       (s.provider?.active === "api" ? "第三方文本 API" : "本地推理") +
         (s.vision ? " · 本机识图" : "");
     $("cancelBtn").hidden = !s.busy;
-    $("sendBtn").disabled = !s.started || !!s.busy || sending;
+    updateSendButton();
     $("topModel").textContent = s.started
       ? s.model
           .replace(/^本次启动 |^复用 /, "")
@@ -764,6 +768,7 @@
     }
   }
   clicks("sendBtn", send);
+  $("prompt").addEventListener("input", updateSendButton);
   $("prompt").addEventListener("keydown", (e) => {
     if (
       e.key === "Enter" &&

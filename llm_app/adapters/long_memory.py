@@ -12,23 +12,61 @@ class LongMemory:
         db.execute("""CREATE TABLE IF NOT EXISTS saved_notes(id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL COLLATE NOCASE UNIQUE, body TEXT NOT NULL, source_id INTEGER,
             changed TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        index_existed = bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='recall_index'").fetchone())
         try:
             db.execute("CREATE VIRTUAL TABLE IF NOT EXISTS recall_index USING fts5(terms)")
             self.fts = True
         except sqlite3.OperationalError:
             self.fts = False
-        if self.fts and not db.execute("SELECT 1 FROM metadata WHERE key='recall-v1'").fetchone():
+        if self.fts and (not index_existed or not db.execute("SELECT 1 FROM metadata WHERE key='recall-v1'").fetchone()):
+            db.execute("DELETE FROM recall_index")
             for rid, text in db.execute(
                 "SELECT id,text FROM messages WHERE kind IN ('user','answer') AND contextual=1"
             ):
                 self.index_source(db, rid, text)
-            db.execute("INSERT INTO metadata VALUES('recall-v1')")
+            db.execute("INSERT INTO recall_index(recall_index) VALUES('integrity-check')")
+            db.execute("INSERT OR IGNORE INTO metadata VALUES('recall-v1')")
+
+    @staticmethod
+    def _index_terms(text):
+        if SECRET.search(text):
+            return ""
+        return " ".join(terms(text[:16000] + (" " + text[-4000:] if len(text) > 16000 else "")))
 
     def index_source(self, db, rid, text):
-        if self.fts and not SECRET.search(text):
-            parts = terms(text[:16000] + (" " + text[-4000:] if len(text) > 16000 else ""))
-            if parts:
-                db.execute("INSERT INTO recall_index(rowid,terms) VALUES(?,?)", (rid, " ".join(parts)))
+        if self.fts and (value := self._index_terms(text)):
+            db.execute("INSERT INTO recall_index(rowid,terms) VALUES(?,?)", (rid, value))
+
+    def check_recall_index(self, *, repair=False, cancelled=None):
+        if not self.fts:
+            raise ValueError("当前 SQLite 未提供 FTS5，记忆检索使用备用查询。")
+        with self._db() as db:
+            if cancelled is not None:
+                db.set_progress_handler(cancelled.is_set, 1000)
+            db.execute("BEGIN IMMEDIATE" if repair else "BEGIN")
+            db.execute("CREATE TEMP TABLE expected(id INTEGER PRIMARY KEY, terms TEXT NOT NULL)")
+            rows = db.execute("SELECT id,text FROM messages WHERE contextual=1 AND kind IN ('user','answer')")
+            db.executemany("INSERT INTO expected VALUES(?,?)", (
+                (row[0], value) for row in rows if (value := self._index_terms(row[1]))
+            ))
+            extra = "SELECT rowid,terms FROM recall_index EXCEPT SELECT id,terms FROM expected"
+            missing = "SELECT id,terms FROM expected EXCEPT SELECT rowid,terms FROM recall_index"
+
+            def difference():
+                return sum(db.execute(f"SELECT count(*) FROM ({query})").fetchone()[0] for query in (extra, missing))
+
+            count = difference()
+            if not count:
+                db.execute("INSERT INTO recall_index(recall_index) VALUES('integrity-check')")
+            if count and repair:
+                db.execute("DELETE FROM recall_index")
+                db.execute("INSERT INTO recall_index(rowid,terms) SELECT id,terms FROM expected")
+                if difference():
+                    raise sqlite3.DatabaseError("重建后的检索索引与原文不一致。")
+                db.execute("INSERT INTO recall_index(recall_index) VALUES('integrity-check')")
+            if cancelled is not None and cancelled.is_set():
+                raise sqlite3.OperationalError("索引检查已取消。")
+            return count
 
     def notes(self):
         with self._db() as db:

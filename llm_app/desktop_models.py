@@ -101,6 +101,64 @@ class ModelPanel:
             raise ValueError("请先从目录列表选择模型。")
         return self.presets.read(model)
 
+    async def recover_path(self, repair):
+        """只认同一文件名的唯一主模型。用临时后端做本地推理后才提交路径。"""
+        from .adapters.vision import LocalVision
+        from .contracts import GenerationOptions
+
+        cfg, session = self.cfg, self.owner.session
+        folder = Path(cfg.MODELS_DIR).resolve()
+        source = resolve_model_path(cfg.MODEL_FILE, folder)
+        if source.is_file():
+            return "配置的本地模型文件存在。"
+        prefs = cfg.PROJECT_DIR / "config.local.json"
+        original = prefs.read_bytes() if prefs.is_file() else None
+        if not folder.is_dir():
+            return "配置的模型目录不存在，请在设置中指定 GGUF 所在目录。"
+        try:
+            available = await asyncio.to_thread(list_models, folder, source)
+        except RuntimeError as exc:
+            if "没有找到主模型" in str(exc):
+                return "配置的目录中未找到有效主模型，请在设置中选择包含 GGUF 的目录。"
+            raise
+        matches = [p for p in available if p.is_relative_to(folder) and p.name.casefold() == source.name.casefold()]
+        if len(matches) != 1:
+            return f"配置的模型路径失效，模型目录里有 {len(matches)} 个同名候选，需要手动选择。"
+        if not repair:
+            return "配置的模型路径失效，模型目录中找到了唯一同名 GGUF。"
+        profile = {**model_profile(cfg), "MODEL_FILE": matches[0].relative_to(folder).as_posix()}
+        values = dict(vars(cfg))
+        overlay_model_profile(values, profile, validate_files=True)
+        proposed = SimpleNamespace(**values)
+        trial = await asyncio.to_thread(LlamaCppBackend, llama_settings(proposed, matches[0]))
+        service = session.service
+        try:
+            if service and service.status()["pending"]:
+                return "本地模型正在处理其他请求，路径修复已暂缓。"
+            await trial.generate([{"role": "user", "content": "只回答数字 1。"}], GenerationOptions(False, 8))
+            vision = LocalVision.for_profile(proposed)
+            if service is not session.service or (service and service.status()["pending"]):
+                return "模型状态已变化，请稍后重新诊断。"
+            update_local_config(cfg.PROJECT_DIR, expected_raw=original, model_profile=profile)
+            cfg.MODEL_FILE = profile["MODEL_FILE"]
+            self.owner.tools.vision = vision
+            if service:
+                route = service.backend
+                if hasattr(route, "for_task"):
+                    old, route.local = route.local, trial
+                else:
+                    old, service.backend = route, trial
+                trial = None
+                session.model_label = "本次启动 " + matches[0].name
+                try:
+                    await old.close()
+                except (RuntimeError, OSError):
+                    self.owner.log("新模型路径已验证并生效，旧后端退出时报告异常。")
+        finally:
+            if trial is not None:
+                await trial.close()
+        return "已找回原模型文件，本地短回答验证通过，已保存新路径。"
+
     async def apply(self, data):
         from .application.desktop import DesktopEditor
         from .presentation.qq_console import make_thinking_logger

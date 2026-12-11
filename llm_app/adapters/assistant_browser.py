@@ -1,7 +1,7 @@
 """助手自己的浏览器会话；不接管日常浏览器配置，不注入任意脚本。"""
 
 from urllib.parse import urlsplit
-from playwright.async_api import async_playwright
+from playwright.async_api import Error as BrowserError, async_playwright
 
 
 class AssistantBrowser:
@@ -12,18 +12,34 @@ class AssistantBrowser:
         self.headless = headless
         self.refs = []
 
-    async def _ensure(self):
+    async def ensure_connected(self):
         if self.browser and self.browser.is_connected():
-            return
-        await self.close()
-        self.driver = await async_playwright().start()
+            return False
+        driver = await async_playwright().start()
+        browser = None
         try:
-            self.browser = await self.driver.chromium.launch(channel=self.channel, headless=self.headless)
-            self.context = await self.browser.new_context(accept_downloads=False)
-            self.context.set_default_timeout(5000)
+            browser = await driver.chromium.launch(channel=self.channel, headless=self.headless)
+            context = await browser.new_context(accept_downloads=False)
+            context.set_default_timeout(5000)
+            page = await context.new_page()
+            await page.title()
+            await page.close()
         except BaseException:
-            await self.close()
+            try:
+                if browser:
+                    await browser.close()
+            finally:
+                await driver.stop()
             raise
+        previous = self.driver
+        self.driver, self.browser, self.context = driver, browser, context
+        self.page, self.refs = None, []
+        if previous:
+            try:
+                await previous.stop()
+            except BrowserError:
+                pass  # 已断开的旧驱动可能已经退出。
+        return True
 
     @staticmethod
     def safe_url(raw):
@@ -39,7 +55,7 @@ class AssistantBrowser:
 
     async def open(self, address):
         url = self.safe_url(address)
-        await self._ensure()
+        await self.ensure_connected()
         self.page = await self.context.new_page()
         self.refs = []
         await self.page.goto(url, wait_until="domcontentloaded", timeout=25000)
