@@ -47,8 +47,7 @@ class ComputerDesk:
         rid=self.app.add("tool","电脑任务 · "+reason,contextual=False)
         meta=dict(label="多步电脑操作",model="",status="done" if status=="done" else "cancelled" if status=="cancelled" else "failed",
                   seconds=0,tokens=None,rate=None,steps=[dict(key=str(i),label=s["action"],status="done",detail=s["result"]) for i,s in enumerate(self.job["steps"])])
-        self.app.journal.save_run(rid,meta)
-        if self.app.history and self.app.history[-1]["id"]==rid:self.app.history[-1]["run"]=meta
+        self.app.record_run(rid, meta)
 
     async def command(self,op,job_id,token=None):
         if not self.job or job_id!=self.job["id"]:raise ValueError("这份任务已经过期。")

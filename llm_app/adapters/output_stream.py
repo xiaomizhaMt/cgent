@@ -12,7 +12,9 @@ _EVAL_RATE = re.compile(rb":\s+eval time\s*=[^(]+\([^,]+,\s*([\d.]+) tokens per 
 class OutputParts:
     markers = ("<think>", "</think>", "<|im_end|>", "<|endoftext|>", "[end of text]")
 
-    def __init__(self, thinking=False):
+    def __init__(self, thinking=False, *, cli_footer=True):
+        if not cli_footer:
+            self.markers = self.markers[:-1]
         self.part = "thought" if thinking else "text"
         self.tail = ""
 

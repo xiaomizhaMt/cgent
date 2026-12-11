@@ -165,7 +165,7 @@ window.cgentActivity = function ({ make, iconNode, timeline }) {
     }
     if (old?.dataset.runId === r.id && Number(old.dataset.version) > r.version)
       return;
-    const sig = JSON.stringify(r);
+    const sig = r.id + ":" + r.version + ":" + Math.floor(r.seconds || 0);
     if (old && sig === last) return;
     last = sig;
     const near = root.scrollHeight - root.scrollTop - root.clientHeight < 100;

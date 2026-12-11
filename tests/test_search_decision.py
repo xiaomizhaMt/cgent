@@ -5,7 +5,6 @@ import json
 import socket
 import time
 import unittest
-from dataclasses import replace
 
 from llm_app.adapters.model_rpc import ModelRPCClient, ModelRPCServer, decode_options
 from llm_app.application.models import ModelService

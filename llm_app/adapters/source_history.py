@@ -12,7 +12,7 @@ from uuid import uuid4
 
 PROTECTED = re.compile(
     r"__init__\.py|repair|fault|source_history|desktop_controller|desktop_maintenance|bootstrap|contracts|"
-    r"auth|secret|token|vault|permission|instance_lock|process_guard|delivery|outbox|"
+    r"auth|secret|token|vault|permission|instance_lock|process_guard|llama_process|llama_server|delivery|outbox|"
     r"computer|qq_|onebot|snowluma|wechat|provider|desktop_intent|user_settings|model_rpc|"
     r"windows_desktop|assistant_browser|/models\.py|/presentation/"
 )

@@ -81,7 +81,7 @@
   let state = null,
     area = "chat",
     navRevision = 0,
-    cacheHist = "",
+    cacheHist = null,
     cacheBox = "",
     cacheAccounts = "",
     page = null,
@@ -222,7 +222,7 @@
   for (const [id, label] of Object.entries(names)) {
     const b = make("button");
     b.className = "navbtn";
-    b.innerHTML = svg(id === "files" ? "file" : id);
+    b.innerHTML = svg(id);
     b.append(document.createTextNode(label));
     b.dataset.page = id;
     b.onclick = () => panel(id);
@@ -389,21 +389,17 @@
       node.replaceChildren(fragment);
     }
   }
+  const renderedRows = new Map();
   function history(items) {
+    if (items === cacheHist) return;
+    cacheHist = items;
     $("chat").classList.toggle("fresh-chat", items.length === 0);
-    const signature = JSON.stringify(items);
-    if (signature === cacheHist) return;
-    cacheHist = signature;
     const root = $("timeline");
     const near = root.scrollHeight - root.clientHeight - root.scrollTop < 90;
-    const live = $("liveTurn");
-    const openRows = new Set(
-      [...root.querySelectorAll("article[data-entry] details[open]")].map(
-        (d) => d.closest("article").dataset.entry + ":" + d.dataset.part,
-      ),
-    );
-    root.replaceChildren();
     if (!items.length) {
+      renderedRows.clear();
+      if (root.firstElementChild?.classList.contains("empty")) return;
+      root.replaceChildren();
       const box = make("div", undefined, "empty");
       const mark = make("div", undefined, "welcome-mark");
       mark.append(iconNode("chat"));
@@ -434,7 +430,30 @@
       root.append(box);
       return;
     }
+    root.querySelector(":scope > .empty")?.remove();
+    const keep = new Set(items.map(m => m.id ?? "draft"));
+    for (const [id, old] of renderedRows) {
+      if (!keep.has(id)) {
+        old.node.remove();
+        renderedRows.delete(id);
+      }
+    }
+    let next = root.firstElementChild;
+    function place(node) {
+      if (next !== node) root.insertBefore(node, next);
+      next = node.nextElementSibling;
+    }
     items.forEach((m) => {
+      const key = m.id ?? "draft", old = renderedRows.get(key);
+      if (old?.message === m) {
+        place(old.node);
+        return;
+      }
+      const opened = new Set(old ? [...old.node.querySelectorAll("details[open]")].map(d => d.dataset.part) : []);
+      if (old) {
+        if (next === old.node) next = next.nextElementSibling;
+        old.node.remove();
+      }
       const line = make("article", undefined, "turn " + m.kind);
       line.dataset.entry = String(m.id ?? "draft");
       const who =
@@ -451,8 +470,7 @@
         activity.legacyTool(col, m.text);
       } else col.append(make("div", m.text, "utterance"));
       for (const d of col.querySelectorAll("details")) {
-        if (openRows.has(line.dataset.entry + ":" + d.dataset.part))
-          d.open = true;
+        if (opened.has(d.dataset.part)) d.open = true;
       }
       if (m.kind === "tool")
         sourceLinks(
@@ -480,9 +498,9 @@
       }
       line.append(col);
       work.mountFile(m.id, col);
-      root.append(line);
+      renderedRows.set(key, { message: m, node: line });
+      place(line);
     });
-    if (live && sending) root.append(live);
     if (near || sending) root.scrollTop = root.scrollHeight;
   }
   let chosenMail = null,
@@ -725,15 +743,52 @@
     inbox(s.inbox);
     queueMicrotask(drainQueue);
   }
-  let refreshing = false;
-  async function sync() {
-    if (refreshing) return;
-    refreshing = true;
-    try {
-      render(await call("state"));
-    } finally {
-      refreshing = false;
+  let cursor = -1, instance = "", refreshing = null;
+  async function readState() {
+    const last = state?.liveRun;
+    const update = await call("state", { since: cursor, instance, runId: last?.id,
+      runVersion: last?.version, runSecond: Math.floor(last?.seconds ?? -1) });
+    if (!update) {
+      queueMicrotask(drainQueue);
+      return;
     }
+    if (!update.instance) return render(update);
+    if (state && (!instance || update.instance === instance) && update.rev < state.rev) return;
+    const changes = update.changes || {};
+    if (update.historyDelta) {
+      const rows = new Map(state.history.map(m => [m.id, m]));
+      for (const m of update.historyDelta.rows) rows.set(m.id, m);
+      changes.history = update.historyDelta.ids.map(id => rows.get(id));
+    }
+    let live = update.full ? null : state?.liveRun;
+    if ("liveRun" in update) live = update.liveRun;
+    else if (update.liveDelta && live && live.id === last?.id && live.version === last.version) {
+      const { textAppend, thoughtAppend, ...delta } = update.liveDelta;
+      live = { ...live, ...delta };
+      if (textAppend) live.text += textAppend;
+      if (thoughtAppend) live.thought += thoughtAppend;
+    }
+    cursor = update.cursor;
+    instance = update.instance;
+    if (update.full) state = null;
+    if (!state || Object.keys(changes).length) render({ ...state, ...changes, liveRun: live });
+    else {
+      state.liveRun = live;
+      liveView(live);
+      queueMicrotask(drainQueue);
+    }
+  }
+  function sync() {
+    if (!refreshing) refreshing = readState().finally(() => { refreshing = null; });
+    return refreshing;
+  }
+  let pollTimer = null;
+  function schedulePoll(delay) {
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(async () => {
+      try { await sync(); } catch { /* 暂时断开时在下一轮重试。 */ }
+      schedulePoll(sending || state?.liveRun ? 220 : 750);
+    }, delay);
   }
   let queue = { rev: -1, items: [], paused: false, mode: "queue" }, queueSignature = "";
   let submitting = false, imageReads = 0, nextQueueCheck = 0;
@@ -844,6 +899,7 @@
     const text = item.text;
     dispatchId = item.id;
     sending = true;
+    schedulePoll(0);
     pendingQuestion = {
       kind: "user",
       text,
@@ -1664,24 +1720,11 @@
     connected = true;
     try {
       await run("start");
-      await sync();
     } catch (e) {
       warn(e.message);
       await sync();
     }
-    setInterval(() => sync().catch(() => {}), 750);
-    let polling = false;
-    setInterval(async () => {
-      if (!sending || polling) return;
-      polling = true;
-      try {
-        const r = await call("run_progress");
-        if (sending && r) liveView(r);
-      } catch {
-      } finally {
-        polling = false;
-      }
-    }, 220);
+    schedulePoll(220);
   }
   panel("chat");
   history([]);

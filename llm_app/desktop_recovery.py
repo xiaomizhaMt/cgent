@@ -89,19 +89,25 @@ class MailRecovery:
         self.qq_note = "正在读取账号的会话历史"
         a.rev += 1
         targets, issues = await self.reader.targets(r.gateway, r.chat.policy)
-        for idx, (target, name) in enumerate(targets):
-            if not alive():
-                return
-            count += await self.reader.sync(r.gateway, r.chat.self_id, target, name, alive)
-            self.qq_note = f"已检查 {idx + 1}/{len(targets)} 个 QQ 会话，本轮补收 {count} 条"
+        last_refresh = time.monotonic()
+        try:
+            for idx, (target, name) in enumerate(targets):
+                if not alive():
+                    return
+                added = await self.reader.sync(r.gateway, r.chat.self_id, target, name, alive)
+                count += added
+                self.qq_note = f"已检查 {idx + 1}/{len(targets)} 个 QQ 会话，本轮补收 {count} 条"
+                if added:
+                    a.mail._signal.set()
+                if time.monotonic() - last_refresh >= 1:
+                    a.mail.refresh()
+                    last_refresh = time.monotonic()
+                await asyncio.sleep(0.07)
+            self.qq_note = f"已检查允许范围内 {len(targets)} 个 QQ 会话，补收 {count} 条。" + (
+                "；".join(issues) if issues else "逐会话完整性见下方。"
+            )
+        finally:
             a.mail.refresh()
-            if count:
-                a.mail._signal.set()
-            await asyncio.sleep(0.07)
-        self.qq_note = f"已检查允许范围内 {len(targets)} 个 QQ 会话，补收 {count} 条。" + (
-            "；".join(issues) if issues else "逐会话完整性见下方。"
-        )
-        a.mail.refresh()
 
     async def restore_wx(self, *, check_current=False):
         a = self.app
@@ -196,15 +202,12 @@ class MailRecovery:
                 for j in range(block.size):
                     overlap[block.b + j] = old[block.a + j]["remote_id"]
         count = 0
-        for idx, (key, text, direction) in enumerate(rows):
-            if idx in overlap:
-                continue
-            count += (
-                a.mail.db.append(
-                    *scope, wx.target, "", key, text, time.time(), direction, False, origin="history"
-                )
-                is not None
-            )
+        with a.mail.db.db() as connection:
+            for idx, (key, text, direction) in enumerate(rows):
+                if idx not in overlap:
+                    rid = a.mail.db.append(*scope, wx.target, "", key, text, time.time(), direction,
+                                           False, origin="history", connection=connection)
+                    count += rid is not None
         reached = bool(anchor and any(r[0] == anchor for r in rows))
         self.wx_note = f"微信本次补收 {count} 条。" + (
             "已找到上次记录。客户端只公开了可读取的文字。"

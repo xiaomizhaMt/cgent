@@ -1,6 +1,6 @@
 """来信及其待办的本地存储。账号、通道和目标均参与去重，避免跨账号串线。"""
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 import sqlite3
 import time
@@ -19,6 +19,7 @@ class MailStore(TaskLedger):
                 text TEXT NOT NULL, stamp REAL NOT NULL, direction TEXT NOT NULL, addressed INTEGER NOT NULL,
                 processed INTEGER NOT NULL DEFAULT 0, UNIQUE(channel,account,kind,target,remote_id));
               CREATE INDEX IF NOT EXISTS by_profile ON mail(channel,account,id);
+              CREATE INDEX IF NOT EXISTS by_profile_stamp ON mail(channel,account,stamp,id);
               CREATE INDEX IF NOT EXISTS by_conversation ON mail(channel,account,kind,target,stamp,id);
               CREATE INDEX IF NOT EXISTS awaiting ON mail(processed,channel,account,id);
               CREATE TABLE IF NOT EXISTS todos(
@@ -61,10 +62,11 @@ class MailStore(TaskLedger):
         *,
         origin="live",
         author="",
+        connection=None,
     ):
         if direction not in {"incoming", "outgoing", "unknown"} or not text.strip() or not account:
             return None
-        with self.db() as db:
+        with (self.db() if connection is None else nullcontext(connection)) as db:
             c = db.execute(
                 """INSERT OR IGNORE INTO mail(channel,account,kind,target,name,sender,remote_id,text,
                   stamp,direction,addressed,processed,origin,author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -99,7 +101,13 @@ class MailStore(TaskLedger):
             ]
 
     def recent(self, scopes):
-        where, params = self.scope(scopes)
+        accounts = {(channel, str(account)) for channel, account in scopes if account}
+        if not accounts:
+            return []
+        # 先按账号索引各取最新 80 个编号，跨账号排序只涉及这一小批候选。
+        recent_ids = "id IN (SELECT id FROM mail WHERE channel=? AND account=? ORDER BY stamp DESC,id DESC LIMIT 80)"
+        where = " OR ".join([recent_ids] * len(accounts))
+        params = [value for pair in accounts for value in pair]
         with self.db() as db:
             return [
                 dict(r)

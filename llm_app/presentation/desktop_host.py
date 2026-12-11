@@ -10,10 +10,10 @@ from threading import Event, Lock, Thread
 
 PUBLIC = frozenset(
     """state start stop cancel_job turn queue_submit queue_action cancel_plan confirm switch_account auto_reply qq_retry work_targets work_choose work_action work_file computer_start computer_command repair_log open_repair_folder
-files open_file paragraph edit_draft write detach image remove_image windows capture controls
-suggest act screenshot pointer browser_open browser_tabs browser_switch browser_act page_source wx_windows wx_bind
-settings_read setting model_view model_read_ui model_apply clear archive archive_entry
-memory_compact memory_toggle memory_options memory_note memory_adjust prompt_library archive_use sidebar find_locations find_files open_hit message_preset system_preset run_progress schedule_create schedule_action schedule_result
+files open_file paragraph edit_draft write detach image remove_image
+act pointer browser_tabs browser_switch browser_act page_source wx_windows wx_bind
+model_view model_read_ui model_apply clear archive archive_entry
+memory_compact memory_toggle memory_options memory_note memory_adjust prompt_library archive_use sidebar message_preset system_preset schedule_create schedule_action schedule_result
 collect_mail auto_tasks review_tasks complete_task clear_mail wx_auto provider_save provider_test
 retry_sync resolve_change task_detail task_listing task_edit task_auto task_url task_opened task_open_resource task_link_mail matched_resources task_link_hit mail_source mail_search delivery_preview""".split()
 )
@@ -121,7 +121,6 @@ class LocalBridge:
                 raise ValueError("请求参数格式错误。")
             w = self._w
             if name in (
-                "pick_root",
                 "pick_file",
                 "pick_save",
                 "pick_models",
@@ -130,7 +129,6 @@ class LocalBridge:
                 "pick_delivery",
             ):
                 mode = {
-                    "pick_root": webview.FileDialog.FOLDER,
                     "pick_file": webview.FileDialog.OPEN,
                     "pick_save": webview.FileDialog.SAVE,
                     "pick_models": webview.FileDialog.FOLDER,
@@ -153,7 +151,6 @@ class LocalBridge:
                     return {"ok": True, "value": None}
                 data = {**data, "path": result[0]}
                 name = {
-                    "pick_root": "new_root",
                     "pick_file": "open_picked",
                     "pick_save": "save_as",
                     "pick_models": "model_folder",

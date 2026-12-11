@@ -46,7 +46,7 @@ class MailDesk:
         scopes = self.scopes()
         self.items = [{**r, "text": r["text"][:600]} for r in self.db.recent(scopes)]
         self.todos = self.db.tasks(scopes, limit=-1)
-        self.agenda = self.db.agenda(scopes)
+        self.agenda = self.db.agenda(scopes, active=self.todos)
         self.candidates = self.db.candidates(scopes)
         self.coverage = self.db.coverage(scopes)
         self.remaining = self.db.unprocessed_count(scopes)

@@ -2,7 +2,6 @@
 import asyncio
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from dataclasses import dataclass, replace
@@ -13,7 +12,8 @@ from jinja2 import nodes
 from jinja2.ext import Extension
 from ..contracts import GenerationOptions, Message, ModelError, ModelInfo, ModelReply, validate_messages
 from .gguf import read_chat_template
-from .process_guard import ProcessGuard
+from .llama_process import LlamaProcess, finish_cleanup
+from .llama_server import LocalLlamaServer, ServerUnsupported, server_command
 from ..activity import observer, step
 from .output_stream import read_completion
 
@@ -39,13 +39,23 @@ class LlamaSettings:
     flash_attention: str = "auto"
     timeout: float = 300.0
     seed: int | None = None
+    keep_alive_seconds: int = 60
 
-def split_model_output(output: str, thinking_requested: bool) -> tuple[str, str]:
+    def engine_args(self):
+        args = ["-m", str(self.model_path), "--ctx-size", str(self.context_size),
+                "--gpu-layers", str(self.gpu_layers), "--flash-attn", self.flash_attention,
+                "--special", "--no-context-shift"]
+        if self.cpu_threads is not None:
+            args += ["--threads", str(self.cpu_threads)]
+        return args
+
+def split_model_output(output: str, thinking_requested: bool, *, cli_footer=True) -> tuple[str, str]:
     """分离思考和最终回答，避免将思考过程直接发送到 QQ。"""
     output = output.strip()
     # 当前 llama-completion 会在正常结束时向 stdout 追加这段终端提示。
     # 只去掉末尾的一次标记，不能全局替换正文中可能出现的同名文字。
-    output = output.removesuffix("[end of text]").rstrip()
+    if cli_footer:
+        output = output.removesuffix("[end of text]").rstrip()
     # --special 同时显示 Qwen 的思考标签与消息结束 token。
     # 结束 token 属于聊天格式，不属于回答正文；只移除末尾的一个。
     for marker in ("<|im_end|>", "<|endoftext|>"):
@@ -89,6 +99,8 @@ def validate_llama_settings(s: LlamaSettings):
         raise ValueError("CPU_THREADS 必须为 None 或正整数。")
     if s.flash_attention not in ("auto", "on", "off"):
         raise ValueError("FLASH_ATTN 必须为 auto、on 或 off。")
+    if type(s.keep_alive_seconds) is not int or not 0 <= s.keep_alive_seconds <= 2**31 - 1:
+        raise ValueError("模型空闲释放时间应为非负整数秒。")
 
 
 class _GenerationSpan(Extension):
@@ -105,12 +117,16 @@ class LlamaCppBackend:
 
     def __init__(self, settings: LlamaSettings):
         self.settings = settings
-        self._process = None
+        self.cli = LlamaProcess()
         self._lock = asyncio.Lock()
-        self._validate_settings()
+        self._active = None
+        self._closing = False
+        validate_llama_settings(settings)
         self.executable = shutil.which(settings.executable)
         if not self.executable:
             raise ModelError("找不到 llama-completion，请检查 config.py 中的 LLAMA_EXE。")
+        command = server_command(self.executable) if settings.keep_alive_seconds else None
+        self.server = LocalLlamaServer(command, settings) if command else None
 
         # 这里只读取 GGUF 的模板元数据，不把整份权重加载进 Python。
         template_text = read_chat_template(settings.model_path)
@@ -129,10 +145,8 @@ class LlamaCppBackend:
         return {"MODEL_FILE": str(s.model_path), "NUM_CTX": s.context_size, "NUM_PREDICT": s.max_tokens,
                 "TEMPERATURE": s.temperature, "TOP_P": s.top_p, "TOP_K": s.top_k, "MIN_P": s.min_p,
                 "THINK": s.thinking, "GPU_LAYERS": s.gpu_layers, "FLASH_ATTN": s.flash_attention,
-                "CPU_THREADS": s.cpu_threads, "executable": self.executable}
-
-    def _validate_settings(self, settings=None):
-        validate_llama_settings(settings or self.settings)
+                "CPU_THREADS": s.cpu_threads, "executable": self.server.command[0] if self.server else self.executable,
+                "transport": "server" if self.server else "completion", "keep_alive_seconds": s.keep_alive_seconds if self.server else 0}
 
     def render_prompt(self, messages: list[Message], settings=None) -> str:
         """把角色消息转换成 Qwen 真正接收的文本；历史由调用者维护。"""
@@ -158,133 +172,87 @@ class LlamaCppBackend:
         if Path(self.executable).stem.lower() == "llama":
             prefix.append("completion")  # Llama App 安装的是统一入口。
         command = [
-            *prefix, "-m", str(s.model_path),
+            *prefix, *s.engine_args(),
             "--no-conversation", "--no-jinja",  # Python 已经完成聊天模板渲染。
             "--no-display-prompt", "--simple-io", "--color", "off",
-            # 原生程序默认隐藏特殊 token，连 </think> 也可能一起隐藏。
-            # 保留它们才能可靠分离思考与回答；上方函数会移除末尾的协议标记。
-            "--special",
             "--no-escape",  # 保留用户文本中的反斜杠，不把字面的 \n 再次解释。
-            "--no-context-shift",
             "--file", str(prompt_file),
-            "--ctx-size", str(s.context_size),
             "--n-predict", str(s.max_tokens),
             "--temp", str(s.temperature), "--top-p", str(s.top_p),
             "--top-k", str(s.top_k), "--min-p", str(s.min_p),
-            "--gpu-layers", str(s.gpu_layers), "--flash-attn", s.flash_attention,
             "--log-verbosity", "2", "--no-perf",
         ]
-        if s.cpu_threads is not None:
-            command += ["--threads", str(s.cpu_threads)]
         if s.seed is not None:
             command += ["--seed", str(s.seed)]
         return command
 
-    @staticmethod
-    async def _stop_process(process):
-        if process.returncode is None:
-            try:
-                process.terminate()
-            except ProcessLookupError:
-                pass
-            try:
-                await asyncio.wait_for(process.wait(), timeout=5)
-            except TimeoutError:
-                process.kill()
-                await process.wait()
-
     async def generate(self, messages: list[Message], options: GenerationOptions | None = None) -> ModelReply:
         """调用模型并返回结构化结果；超时或取消时清理自己启动的进程。"""
         async with self._lock:
+            if self._closing:
+                raise ModelError("本地模型正在关闭。")
             settings = replace(self.settings, **options.as_dict()) if options is not None else self.settings
-            self._validate_settings(settings)
+            validate_llama_settings(settings)
             prompt = self.render_prompt(messages, settings)
             started = time.monotonic()
-            # Windows 命令行长度有限，长历史通过临时 UTF-8 文件传入。
-            # 临时目录由本次调用创建，进程结束后自动删除，不保存聊天记录。
-            temp_root = Path(tempfile.gettempdir()).resolve()
-            with tempfile.TemporaryDirectory(prefix="llm-prompt-", dir=temp_root) as directory:
-                directory = Path(directory).resolve()
-                if directory.parent != temp_root:
-                    raise ModelError("临时目录位置异常。")
-                prompt_file = directory / "prompt.txt"
-                prompt_file.write_text(prompt, encoding="utf-8")
-                creationflags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-                process = None
-                guard = None
-                command = self._command(prompt_file, settings)
-                live = observer.get() is not None
-                if live:
-                    command[command.index("--log-verbosity")+1] = "5"
-                    command[command.index("--no-perf")] = "--perf"
-                spawn_task = asyncio.create_task(asyncio.create_subprocess_exec(
-                    *command,
-                    stdin=asyncio.subprocess.DEVNULL,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    cwd=settings.work_dir,
-                    creationflags=creationflags,
-                ))
-                try:
-                    # 防止在“进程刚启动、尚未返回句柄”的瞬间取消而留下孤立进程。
-                    process = await asyncio.shield(spawn_task)
-                    self._process = process
-                    guard = ProcessGuard()
-                    guard.attach(process.pid)
-                    shown = command.copy()
-                    shown[0] = Path(shown[0]).name
-                    shown[shown.index("-m")+1] = settings.model_path.name
-                    shown[shown.index("--file")+1] = "<本轮临时输入文件>"
-                    with step("运行本地模型", subprocess.list2cmdline(shown)):
-                        stdout, stderr = await asyncio.wait_for(
-                            read_completion(process, settings) if live else process.communicate(), timeout=settings.timeout
-                        )
-                        if process.returncode != 0 and live:
-                            raise ModelError(f"本地模型进程退出，退出码 {process.returncode}。")
-                    if process.returncode != 0:
-                        detail = stderr.decode("utf-8", errors="replace").strip()[-1800:]
-                        raise ModelError(f"模型进程退出码 {process.returncode}：{detail}")
-                    # stdout 才是模型输出；stderr 的加载日志绝不作为 QQ 回复。
-                    text, thinking = split_model_output(
-                        stdout.decode("utf-8", errors="strict"), settings.thinking
-                    )
-                    return ModelReply(text, thinking, time.monotonic() - started)
-                except TimeoutError as exc:
-                    raise ModelError("模型生成超时，本轮不发送。") from exc
-                finally:
-                    async def cleanup():
-                        owned_process = process
-                        try:
-                            if owned_process is None:
-                                try:
-                                    owned_process = await spawn_task
-                                except (Exception, asyncio.CancelledError):
-                                    return
-                            await self._stop_process(owned_process)
-                        finally:
-                            if guard is not None:
-                                guard.close()
-                            self._process = None
+            self._active = asyncio.current_task()
+            try:
+                async with asyncio.timeout(settings.timeout):
+                    output = await self._complete(prompt, settings)
+                text, thinking = split_model_output(output, settings.thinking, cli_footer=self.server is None)
+                return ModelReply(text, thinking, time.monotonic() - started)
+            except TimeoutError as exc:
+                raise ModelError("模型生成超时，本轮不发送。") from exc
+            finally:
+                self._active = None
 
-                    # 暂停、断线和退出可能几乎同时取消任务。清理本身必须完成，
-                    # 不能让第二次 cancel 打断关闭进程，留下占用显存的孤立进程。
-                    cleanup_task = asyncio.create_task(cleanup())
-                    cancelled_during_cleanup = False
-                    while True:
-                        try:
-                            await asyncio.shield(cleanup_task)
-                            break
-                        except asyncio.CancelledError:
-                            if cleanup_task.cancelled():
-                                raise  # 整个事件循环正在关闭，不能反复等待已取消的清理任务。
-                            cancelled_during_cleanup = True
-                    if cancelled_during_cleanup:
-                        raise asyncio.CancelledError
+    async def _complete(self, prompt, settings):
+        if self.server is not None:
+            try:
+                with step("运行本地模型", "llama-server · " + settings.model_path.name):
+                    return await self.server.complete(prompt, settings)
+            except ServerUnsupported:
+                self.server = None  # 旧版只支持 completion，此时还未提交提示。
+        # completion 模式用临时文件避开 Windows 命令行长度限制。
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        with tempfile.TemporaryDirectory(prefix="llm-prompt-", dir=temp_root) as directory:
+            folder = Path(directory).resolve()
+            if folder.parent != temp_root:
+                raise ModelError("临时目录位置异常。")
+            prompt_file = folder / "prompt.txt"
+            prompt_file.write_text(prompt, encoding="utf-8")
+            command = self._command(prompt_file, settings)
+            live = observer.get() is not None
+            if live:
+                command[command.index("--log-verbosity") + 1] = "5"
+                command[command.index("--no-perf")] = "--perf"
+            process = await self.cli.start(command, settings.work_dir)
+            try:
+                shown = command.copy()
+                shown[0] = Path(shown[0]).name
+                shown[shown.index("-m") + 1] = settings.model_path.name
+                shown[shown.index("--file") + 1] = "<本轮临时输入文件>"
+                with step("运行本地模型", subprocess.list2cmdline(shown)):
+                    stdout, stderr = await (read_completion(process, settings) if live else process.communicate())
+                    if process.returncode:
+                        detail = stderr.decode("utf-8", errors="replace").strip()[-1800:]
+                        raise ModelError(f"本地模型进程退出，退出码 {process.returncode}。" + detail)
+                return stdout.decode("utf-8")
+            finally:
+                await finish_cleanup(self.cli.close())
 
     async def close(self):
         """供机器人退出时调用；不会结束其他终端或程序启动的模型。"""
-        if self._process is not None:
-            await self._stop_process(self._process)
+        self._closing = True
+        try:
+            if self._active is not None and self._active is not asyncio.current_task():
+                self._active.cancel()
+            async with self._lock:
+                if self.server is not None:
+                    await finish_cleanup(self.server.close())
+                await finish_cleanup(self.cli.close())
+        finally:
+            self._closing = False
 
     @property
     def info(self) -> ModelInfo:

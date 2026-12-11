@@ -1,5 +1,4 @@
 """把当前一张网页或一个选定窗口转换成有时效的控件引用。没有任意脚本或 shell 动作。"""
-import asyncio
 import base64
 import hashlib
 from io import BytesIO

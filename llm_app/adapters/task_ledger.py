@@ -450,13 +450,15 @@ class TaskLedger:
                 (tid, kind, location),
             )
 
-    def agenda(self, scopes):
-        active = self.tasks(scopes, limit=-1)
+    def agenda(self, scopes, *, active=None):
+        if active is None:
+            active = self.tasks(scopes, limit=-1)
         conflicts = []
         upcoming = []
         scheduled = sorted((r for r in active if r["starts"] and r["ends"]), key=lambda r: r["starts"])
         for i, a in enumerate(scheduled):
-            for b in scheduled[i + 1 :]:
+            for j in range(i + 1, len(scheduled)):
+                b = scheduled[j]
                 if b["starts"] >= a["ends"]:
                     break
                 conflicts.append([a["id"], b["id"]])

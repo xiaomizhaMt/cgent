@@ -25,6 +25,7 @@ from .application.durable_memory import memory_command, explicit_preference, sup
 from .application.memory_edit import propose_memory_edit
 from .memory_text import SECRET
 from .desktop_runtime import DesktopSession
+from .desktop_updates import DesktopUpdates
 from .desktop_qq_repair import QQConnectionRepair
 from .desktop_queue import TurnQueue
 from .desktop_maintenance import DesktopMaintenance, maintenance_request
@@ -101,6 +102,7 @@ class Controller:
         self.chat_queue = TurnQueue(self)
         self.api_history = []
         self.live_run = None
+        self.updates = DesktopUpdates()
         self.mail.refresh()
         self.latest_draft = next((m["text"] for m in reversed(self.history) if m.get("kind") == "answer"), "")
 
@@ -128,6 +130,17 @@ class Controller:
         self.memory_status["total"] += 1
         self.rev += 1
         return rid
+
+    def record_run(self, rid, meta, *, thought="", images=()):
+        self.journal.save_run(rid, meta)
+        if self.history and self.history[-1]["id"] == rid:
+            display = dict(meta)
+            if thought:
+                display["thought"] = thought
+            if images:
+                display["images"] = images
+            # 轮询窗口可能仍持有上一版记录。替换行，保留只在本次会话展示的内容。
+            self.history = [*self.history[:-1], {**self.history[-1], "run": display}]
 
     async def _recall(self, before, text, *, force=False, extra_chars=0, vision=False):
         cfg = self.cfg
@@ -321,9 +334,9 @@ class Controller:
             self.closing = False
             self.rev += 1
 
-    def snapshot(self):
+    def snapshot(self, *, include_live=True):
         model, qq, url = self.session.snapshot()
-        return dict(
+        data = dict(
             started=self.session.started,
             chatQueue=self.chat_queue.view(), activeAction=self.active_action,
             modelDefaults=self.models.defaults(),
@@ -356,7 +369,6 @@ class Controller:
             messageReplyPreset=self.prefs.get("message_reply_preset", ""),
             systemPrompt=self.cfg.SYSTEM_PROMPT,
             promptPresets=self.preset_catalog(),
-            liveRun=self.live_run.view(live=True) if self.live_run else None,
             schedules=self.schedules.view(),
             computerTask=self.computer.view(),
             history=self.history,
@@ -389,6 +401,9 @@ class Controller:
             },
             rev=self.rev,
         )
+        if include_live:
+            data["liveRun"] = self.live_run.view(live=True) if self.live_run else None
+        return data
 
     async def _send(self, instruction):
         msg = dispatch(instruction, self.latest_draft)
@@ -800,11 +815,11 @@ class Controller:
             return None
         if name=="computer_command":
             return await self.computer.command(d.get("op"),d.get("id"),d.get("token"))
-        if name == "run_progress":
-            return self.live_run.view(live=True) if self.live_run else None
         if name == "schedule_result":
             return self.schedules.event_result(d.get("id"), d.get("time"))
         if name == "state":
+            if "since" in d:
+                return self.updates.poll(self.snapshot(include_live=False), self.live_run, d)
             return self.snapshot()
         if name == "sidebar":
             collapsed = d.get("collapsed")
@@ -856,17 +871,10 @@ class Controller:
             )
             t = self.tools
             tool_names = {
-                "find_files": "查找本机文件",
                 "open_file": "读取文件",
-                "open_hit": "读取选中文件",
                 "schedule_create": "安排定时任务",
                 "pointer": "预览窗口操作",
                 "browser_act": "准备网页操作",
-                "suggest": "选择窗口控件",
-                "shot": "读取窗口截图",
-                "browser_open": "打开网页",
-                "screenshot": "截取窗口",
-                "capture": "读取窗口",
                 "confirm": "执行已确认的操作",
                 "review_tasks": "整理收件待办",
                 "edit_draft": "拟写文档修改",
@@ -1023,6 +1031,7 @@ class Controller:
                     self.recalled = []
                     self.saved_notes = self.journal.notes()
                     self.history = []
+                    self.updates = DesktopUpdates()
                     self.api_history = []
                     self.latest_draft = ""
                     t.source = None
@@ -1216,14 +1225,6 @@ class Controller:
                 if name == "wx_auto":
                     await self.mail.set_wechat_auto(d.get("enabled") is True)
                     return None
-                if name == "new_root":
-                    return await asyncio.to_thread(t.files.select, d["path"])
-                if name == "find_locations":
-                    return t.finder.drives()
-                if name == "find_files":
-                    return await t.find(d.get("query", ""), d.get("scope", "common"))
-                if name == "open_hit":
-                    return await t.open_hit(d.get("key", ""))
                 if name == "files":
                     return await t.list_files(d.get("rel", ""), d.get("offset", 0))
                 if name == "open_file":
@@ -1246,24 +1247,10 @@ class Controller:
                 if name == "detach":
                     t.source = None
                     return None
-                if name == "windows":
-                    return await t.refresh_windows()
-                if name == "capture":
-                    return await t.capture(d["index"])
-                if name == "controls":
-                    return await t.inspect(d["index"])
-                if name == "screenshot":
-                    return await t.screenshot(d["index"])
                 if name == "pointer":
                     return t.pointer_plan(d["token"], d["x"], d["y"], d["action"])
-                if name == "suggest":
-                    return await self.session.editor.suggest_control(
-                        d["instruction"], [x.label for x in t.controls]
-                    )
                 if name == "act":
                     return t.action_plan(d["index"], d.get("value", ""))
-                if name == "browser_open":
-                    return await t.browser.open(d["url"])
                 if name == "browser_tabs":
                     return await t.browser.state()
                 if name == "browser_switch":
@@ -1284,13 +1271,6 @@ class Controller:
                         t.item(t.wechat_windows, d["index"]), d.get("profile", self.mail.wx_profile)
                     )
                     return None
-                if name == "settings_read":
-                    return [
-                        dict(key=k, name=v[0], min=v[1], max=v[2], value=t.settings.read(k))
-                        for k, v in t.settings.SPECS.items()
-                    ]
-                if name == "setting":
-                    return t.settings_plan(d["key"], d["value"])
                 raise ValueError("未知的本地操作。")
             except asyncio.CancelledError:
                 status = "cancelled"
@@ -1317,18 +1297,14 @@ class Controller:
                         and self.history[-1]["kind"] != "user"
                     ):
                         row = self.history[-1]
-                        row["run"] = trace.view()
+                        meta = trace.view()
                         if (
                             name in {"turn", "work_targets", "work_choose", "work_action", "work_file"}
                             and row["kind"] == "answer"
                             and self.recalled
                         ):
-                            row["run"]["references"] = self.recalled
-                        self.journal.save_run(row["id"], row["run"])
-                        if trace.thought:
-                            row["run"] = {**row["run"], "thought": trace.thought}
-                        if trace.images:
-                            row["run"] = {**row["run"], "images": trace.images}
+                            meta["references"] = self.recalled
+                        self.record_run(row["id"], meta, thought=trace.thought, images=trace.images)
                 self.active = None
                 self.active_action = ""
                 self.busy = ""

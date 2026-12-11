@@ -20,6 +20,7 @@ SHARE_MODEL_SERVICE = True  # True 提供 QQ 模型接口；False 仅原生终�
 MODEL_HOST = "127.0.0.1"  # 模型接口只监听本机。
 MODEL_PORT = 8766  # 模型 JSON 接口端口，不是网页端口。
 MODEL_TIMEOUT = 3600.0  # 单轮模型生成超时（秒）。
+MODEL_KEEP_ALIVE_SECONDS = 60  # 连续推理复用本机模型，空闲后卸载权重。设为 0 使用逐次启动模式。
 MODEL_QUEUE_LIMIT = 8  # 模型请求总数上限。
 
 # 本地聊天和 QQ 共用的系统提示，影响角色与风格。
@@ -118,7 +119,7 @@ DESKTOP_VISION_PROJECTOR = MODELS_DIR / "mmproj-Qwen3.5-4B-F16.gguf"
 # 项目模板可以上传。个人 QQ 号、人设和设置面板保存的覆盖值保留在本机。
 _local_path = PROJECT_DIR / "config.local.json"
 _local = json.loads(_local_path.read_text(encoding="utf-8-sig")) if _local_path.is_file() else {}
-for _name in ("EXPECTED_SELF_ID", "SYSTEM_PROMPT", "DRY_RUN", "AUTO_REPLY_ENABLED", "ONEBOT_WS_URL",
+for _name in ("EXPECTED_SELF_ID", "SYSTEM_PROMPT", "DRY_RUN", "AUTO_REPLY_ENABLED", "ONEBOT_WS_URL", "MODEL_KEEP_ALIVE_SECONDS",
               "ALLOWED_PRIVATE_IDS", "ALLOWED_GROUP_IDS", "AUTO_PAUSE_ON_MANUAL", "REPLY_PREFIX"):
     if _name in _local:
         globals()[_name] = _local[_name]

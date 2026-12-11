@@ -123,35 +123,28 @@ class QQHistory:
                 # 首次获取时记下可核实的最新一条，直到翻到上次边界才推进游标。
                 if not newest:
                     newest = next((m for ts, m, *_ in reversed(entries) if ts <= upper), "")
-                for ts, mid, uid, sender, obj in entries:
-                    if ts < baseline or ts > upper:
-                        continue
-                    event = {
-                        **obj,
-                        "self_id": account,
-                        "post_type": "message_sent" if uid == int(account) else "message",
-                        "message_type": target.kind,
-                        "user_id": uid,
-                        idfield: target.number,
-                        "target_id": target.number,
-                    }
-                    e = parse_message(event, int(account))
-                    body = source_text(obj.get("message") or obj.get("raw_message", ""))
-                    if not body:
-                        continue
-                    rid = self.db.append(
-                        *key,
-                        name,
-                        uid,
-                        mid,
-                        body,
-                        ts,
-                        "outgoing" if uid == int(account) else "incoming",
-                        target.kind == "private" or bool(e and e.mentioned_self),
-                        origin="history",
-                        author=str(sender.get("card") or sender.get("nickname") or ""),
-                    )
-                    count += rid is not None
+                added = 0
+                with self.db.db() as connection:
+                    for ts, mid, uid, sender, obj in entries:
+                        if not baseline <= ts <= upper:
+                            continue
+                        event = {
+                            **obj, "self_id": account, "message_type": target.kind,
+                            "post_type": "message_sent" if uid == int(account) else "message",
+                            "user_id": uid, idfield: target.number, "target_id": target.number,
+                        }
+                        e = parse_message(event, int(account))
+                        body = source_text(obj.get("message") or obj.get("raw_message", ""))
+                        if body:
+                            rid = self.db.append(
+                                *key, name, uid, mid, body, ts,
+                                "outgoing" if uid == int(account) else "incoming",
+                                target.kind == "private" or bool(e and e.mentioned_self),
+                                origin="history", author=str(sender.get("card") or sender.get("nickname") or ""),
+                                connection=connection,
+                            )
+                            added += rid is not None
+                count += added
                 if (anchor and any(e[1] == anchor for e in entries)) or entries[0][0] < baseline:
                     finished = True
                     note = (

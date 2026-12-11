@@ -1,6 +1,8 @@
 """GGUF 文件目录与元数据适配器，只负责读取文件，不涉及终端交互。"""
+import os
 import re
 import struct
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -31,11 +33,15 @@ def _is_main_model_file(path: Path) -> bool:
 
 def list_models(models_dir: Path, default: Path):
     models, seen = [], set()
-    for path in sorted(models_dir.rglob("*")):
-        if any(part.lower() == "mtp" for part in path.relative_to(models_dir).parts[:-1]):
-            continue
-        if not _is_main_model_file(path):
-            continue
+    candidates = []
+    for folder, subdirs, files in os.walk(models_dir):
+        subdirs[:] = [name for name in subdirs if name.lower() != "mtp"]
+        base = Path(folder)
+        for name in files:
+            path = base / name
+            if _is_main_model_file(path):
+                candidates.append(path)
+    for path in sorted(candidates):
         resolved = path.resolve()
         if resolved not in seen:
             models.append(resolved)
@@ -50,27 +56,58 @@ def list_models(models_dir: Path, default: Path):
 
 def read_chat_template(model_path):
     """只提取 GGUF 头部的 tokenizer.chat_template，跳过其他元数据与权重。"""
-    # GGUF 元数据由“名称、类型、值”组成；模型张量位于元数据之后。
-    # 这段读取器只为获取聊天模板；先学习 main/build_command，再回来阅读也可以。
+    path = Path(model_path).resolve()
+    # Windows 的路径 stat 与句柄 fstat 对 ctime 的定义不同，版本统一取自文件句柄。
+    with path.open("rb") as handle:
+        version = _revision(os.fstat(handle.fileno()))
+    return _read_template(path, version)
+
+
+def _revision(stat):
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+@lru_cache(maxsize=8)
+def _read_template(model_path, revision):
     scalar_sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    formats = {"I": struct.Struct("<I"), "Q": struct.Struct("<Q")}
     with model_path.open("rb") as model_file:
-        file_size = model_path.stat().st_size
+        stat = os.fstat(model_file.fileno())
+        if _revision(stat) != revision:
+            raise ValueError("GGUF 文件在读取期间已更换，请重新读取。")
+        file_size = stat.st_size
+        position = block_start = 0
+        block = b""
+
+        def take(size):
+            nonlocal position, block_start, block
+            if position + size > file_size:
+                raise ValueError("GGUF 元数据不完整，请检查模型是否下载完成。")
+            if position + size > block_start + len(block):
+                # 词表以大量短字符串组成。按块读取长度字段，跳过字符串时只移动逻辑游标。
+                model_file.seek(position)
+                block_start = position
+                block = model_file.read(max(size, 65536))
+                if len(block) < size:
+                    raise ValueError("GGUF 元数据不完整，请检查模型是否下载完成。")
+            offset = position - block_start
+            position += size
+            return offset
 
         def read_exact(size):
-            data = model_file.read(size)
-            if len(data) != size:
-                raise ValueError("GGUF 元数据不完整，请检查模型是否下载完成。")
-            return data
+            offset = take(size)
+            return block[offset:offset + size]
 
         def number(fmt):
-            # < 表示小端字节序；I 是 4 字节无符号整数，Q 是 8 字节无符号整数。
-            return struct.unpack("<" + fmt, read_exact(struct.calcsize("<" + fmt)))[0]
+            parser = formats[fmt]
+            offset = take(parser.size)
+            return parser.unpack_from(block, offset)[0]
 
         def skip(size):
-            # seek 直接移动文件位置，不把被跳过的数据分配到 Python 内存。
-            if model_file.tell() + size > file_size:
+            nonlocal position
+            position += size
+            if position > file_size:
                 raise ValueError("GGUF 元数据长度超出文件范围。")
-            model_file.seek(size, 1)
 
         def string():
             size = number("Q")
@@ -104,6 +141,9 @@ def read_chat_template(model_path):
         for _ in range(key_count):
             key, kind = string(), number("I")
             if key == "tokenizer.chat_template" and kind == 8:
-                return string()
+                result = string()
+                if _revision(os.fstat(model_file.fileno())) != revision:
+                    raise ValueError("GGUF 文件在读取期间已更新，请重新读取。")
+                return result
             skip_value(kind)
     raise ValueError("模型没有内置聊天模板，请使用带模板的 Qwen GGUF。")

@@ -753,16 +753,6 @@ dialog::backdrop {
     font-size: 21px;
   }
 }
-#shot {
-  display: block;
-  max-width: 100%;
-  max-height: 310px;
-  cursor: crosshair;
-  border: 1px solid #aaa79b;
-}
-#shotBox {
-  padding: 6px 0;
-}
 .modelgrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(131px, 1fr));
@@ -882,13 +872,6 @@ header {
 }
 #inbox [aria-current="true"] {
   background: var(--wash);
-}
-#fileSearch {
-  align-items: stretch;
-}
-#foundFiles button {
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 /* 桌面沿用纸色与陶土色。图标遵循相同的圆角线条，焦点不依赖颜色。 */

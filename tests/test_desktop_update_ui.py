@@ -161,6 +161,7 @@ class UpdatedDesktopUI(unittest.IsolatedAsyncioTestCase):
                     await page.locator("#liveTurn").wait_for(state="detached")
                     await page.locator(".turn.answer .run-meta").get_by_text("用时", exact=False).wait_for()
                     self.assertFalse(await page.locator(".turn.answer .run-steps").evaluate("d=>d.open"))
+                    prior_answer = await page.locator(".turn.answer").first.element_handle()
                     await prompt.fill("查看我的qq今天有没有人发来我要做的事")
                     await prompt.press("Enter")
                     await (
@@ -171,6 +172,7 @@ class UpdatedDesktopUI(unittest.IsolatedAsyncioTestCase):
                     await page.get_by_role("button", name="查看事项 #1 原文").click()
                     await page.locator("#taskContent pre").get_by_text("周五", exact=False).wait_for()
                     await page.locator("#closeTask").click()
+                    self.assertTrue(await prior_answer.evaluate("el => el.isConnected"))
                     await page.locator('[data-page="settings"]').click()
                     await page.get_by_label("普通对话预设提示词").fill("用简短中文回答。")
                     await page.locator("#saveSystemPrompt").click()

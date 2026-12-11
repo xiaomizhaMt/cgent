@@ -7,7 +7,6 @@ from dataclasses import dataclass
 import hashlib
 import re
 import unicodedata
-from PIL import ImageChops
 from .screen_text import recognize
 from .windows_desktop import WindowsDesktop
 

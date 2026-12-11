@@ -78,9 +78,9 @@ Windows 的源码验证使用 WSL 的 Ubuntu 和其中的 Python 3、bubblewrap�
 ### 选择与同步
 
 1. 打开 **设置 → 模型与 llama.cpp → 选择模型目录**。可以选项目以外的目录。程序递归查找主 GGUF，分片只显示第一片，保存时检查其余分片是否齐全。
-2. 选择默认模型、上下文、输出上限、温度、Top P、Top K、Min P、线程、GPU 层数、Flash Attention 和思考设置。点 **保存并应用**。助手持有的模型服务从下一次生成开始使用新设置。每次生成仍由 llama.cpp 加载权重。
+2. 选择默认模型、上下文、输出上限、温度、Top P、Top K、Min P、线程、GPU 层数、Flash Attention 和思考设置。点 **保存并应用**。助手持有的模型服务从下一次生成开始使用新设置。
 3. 勾选 **同步当前模型到 Llama App 的用户预设** 时，读取 `~/.llama/model-context-presets.ini` 和 `~/.llama/models.user.ini`。只更新后者选中模型节中可共享的参数和模型路径。Llama App 刷新模型列表或重新启动后读取新值。在 Llama App 改动后，点 **读取该模型的 Llama App 预设 → 保存并应用**，也可以重启 Cgent 重新读取。独立运行的另一个推理进程不会热更新。
-4. 默认文本模型为 Qwen4-35B-A3B。默认从项目同级的 `../models` 发现本机权重。若 Qwen4 缺失，可先在设置页选其他模型，再启动服务。Llama App 的 `llama.exe completion` 优先；也支持独立 `llama-completion.exe`。设置页显示运行时的实际可执行文件与参数。模型的判断、改写、看图任务有独立输出预算。
+4. 默认文本模型为 Qwen4-35B-A3B，从项目同级的 `../models` 发现权重。若 Qwen4 缺失，可先在设置页选择其他模型。本地文本推理优先使用 Llama App 的 `llama.exe server` 或同目录的 `llama-server.exe`。首次请求启动带认证的回环服务，连续请求复用模型和相同的提示前缀。默认空闲 60 秒后卸载权重，下次请求会重新加载。可在本机 `config.local.json` 覆盖 `MODEL_KEEP_ALIVE_SECONDS`，设为 0 使用逐轮 completion 模式。仅提供 completion 的旧安装自动使用原入口。停止服务或切换模型会关闭 Cgent 自己启动的子进程。
 5. 图片也使用本地 llama.cpp。助手优先选当前模型同型号的视觉投影。本机已验证 **Qwen4-35B-A3B + mmproj-Qwen4-35B-A3B-F16**，以及更轻量的 **Qwen3.5-4B + mmproj-Qwen3.5-4B-F16**。更换为没有配套视觉组件的文本模型时，使用 [config.py](config.py) 指定的独立视觉组合。设置页显示实际图片模型。
 6. 较小上下文仍可用于普通聊天。当给系统提示、搜索资料和答案预留的空间不足时，该配置暂不检索，手动搜索会说明原因。
 

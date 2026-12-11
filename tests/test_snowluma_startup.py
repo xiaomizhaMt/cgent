@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from llm_app.adapters.snowluma import SnowLumaProcess, announced_webui_url, probe_webui
 from llm_app.application.qq_runtime import QQRuntime

@@ -23,6 +23,7 @@ def llama_settings(config, model_path):
         top_p=config.TOP_P, top_k=config.TOP_K, min_p=config.MIN_P,
         gpu_layers=config.GPU_LAYERS, cpu_threads=config.CPU_THREADS,
         flash_attention=config.FLASH_ATTN, timeout=config.MODEL_TIMEOUT,
+        keep_alive_seconds=getattr(config, "MODEL_KEEP_ALIVE_SECONDS", 60),
     )
 
 

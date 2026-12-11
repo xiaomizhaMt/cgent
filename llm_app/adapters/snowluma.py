@@ -222,7 +222,7 @@ class SnowLumaProcess:
                     "请先停止占用该端口的旧 SnowLuma 实例，再重新运行 QQ 组。"
                 )
             self.reused_port = True
-            self.log(f"[SnowLuma] 复用已有管理页面，HTTP 检查正常；本次未启动新进程。")
+            self.log("[SnowLuma] 复用已有管理页面，HTTP 检查正常；本次未启动新进程。")
             self.log("[SnowLuma] 已有实例不会在本终端重新输出初始口令。")
             return True
 
