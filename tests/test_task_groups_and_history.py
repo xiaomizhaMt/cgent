@@ -33,8 +33,8 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         self.mail = self.c.mail
         self.scopes = self.mail.scopes()
         self.db = self.mail.db
-        self.t = datetime(2026,12,11,7).timestamp()
-        self.db.begin_review(self.scopes,now=self.t)
+        self.t = datetime(2026, 12, 11, 7).timestamp()
+        self.db.begin_review(self.scopes, now=self.t)
 
     def source(self, mid, body, target=42000):
         return self.db.append(
@@ -75,9 +75,22 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         }
 
         def decide(messages, options):
-            obj = {"assignments":assigned} if options.purpose=="inbox_group" else {"decision":dict(
-                kind="补充",prior_key="P1",current_key="N1",from_key="",title="提交纸质作业",when="",keep=[])}
-            return ModelReply(json.dumps(obj,ensure_ascii=False),"",0)
+            obj = (
+                {"assignments": assigned}
+                if options.purpose == "inbox_group"
+                else {
+                    "decision": dict(
+                        kind="补充",
+                        prior_key="P1",
+                        current_key="N1",
+                        from_key="",
+                        title="提交纸质作业",
+                        when="",
+                        keep=[],
+                    )
+                }
+            )
+            return ModelReply(json.dumps(obj, ensure_ascii=False), "", 0)
 
         self.c.session.service.generate.side_effect = decide
         report = await self.mail.review()
@@ -260,17 +273,27 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         ((key, items, digest),) = self.db.ungrouped_batches(self.scopes)
         self.assertEqual(items[0]["id"], base)
         engine = AsyncMock()
+
         def route(messages, options):
             data = json.loads(messages[-1]["content"])
             if options.purpose == "inbox_group":
                 self.assertEqual(data[0]["chat"]["target"], "42000")
                 self.assertEqual(data[0]["sources"][0]["sender"], "44000")
                 self.assertTrue(data[0]["sources"][0]["time"] and data[0]["sources"][0]["weekday"])
-                obj={"assignments":{str(base):None,str(duplicate):"reschedule"}}
+                obj = {"assignments": {str(base): None, str(duplicate): "reschedule"}}
             else:
-                obj={"decision":dict(kind="活动改期",prior_key="P1",current_key="N2",from_key="N1",
-                                     title="集中交流",when="",keep=["P2"])}
-            return ModelReply(json.dumps(obj,ensure_ascii=False),"",0)
+                obj = {
+                    "decision": dict(
+                        kind="活动改期",
+                        prior_key="P1",
+                        current_key="N2",
+                        from_key="N1",
+                        title="集中交流",
+                        when="",
+                        keep=["P2"],
+                    )
+                }
+            return ModelReply(json.dumps(obj, ensure_ascii=False), "", 0)
 
         engine.generate.side_effect = route
         groups = await group_tasks(engine, items)
@@ -334,11 +357,22 @@ class TasksAndHistory(IsolatedAsyncioTestCase):
         self.db.complete(self.scopes, archived)
         ((key, items, digest),) = self.db.ungrouped_batches(self.scopes)
         self.assertEqual([r["status"] for r in items], ["open", "done"])
-        model=AsyncMock()
-        decisions=[{"assignments":{str(base):None,str(archived):None}},
-                   {"decision":dict(kind="活动改期",prior_key="P1",current_key="N2",from_key="N1",
-                                    title="现场检查作品",when="",keep=[])}]
-        model.generate.side_effect=[ModelReply(json.dumps(d,ensure_ascii=False),"",0) for d in decisions]
+        model = AsyncMock()
+        decisions = [
+            {"assignments": {str(base): None, str(archived): None}},
+            {
+                "decision": dict(
+                    kind="活动改期",
+                    prior_key="P1",
+                    current_key="N2",
+                    from_key="N1",
+                    title="现场检查作品",
+                    when="",
+                    keep=[],
+                )
+            },
+        ]
+        model.generate.side_effect = [ModelReply(json.dumps(d, ensure_ascii=False), "", 0) for d in decisions]
         self.assertEqual(self.db.group_if_current(key, digest, await group_tasks(model, items)), 1)
         self.assertEqual(self.db.details(self.scopes, base)["scheduled_for"], "2026-12-14")
         self.assertEqual(self.db.details(self.scopes, archived)["status"], "done")

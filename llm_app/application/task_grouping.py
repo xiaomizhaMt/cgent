@@ -21,85 +21,153 @@ title 写当前的具体行动和适用对象，日期由程序单列。keep 只
 
 
 def _segments(task):
-    parts=[]
+    parts = []
     for src in task["sources"]:
-        for sentence in re.findall(r"[^。！？!；;\n]+",src["quote"]):
-            sentence=re.sub(r"^\s*\[引用消息 -?\d+\]","",sentence).strip()
+        for sentence in re.findall(r"[^。！？!；;\n]+", src["quote"]):
+            sentence = re.sub(r"^\s*\[引用消息 -?\d+\]", "", sentence).strip()
             if not sentence:
                 continue
             # 一句话可能给出几个日期；分别展示日历坐标和对应分句，模型选择实际被改的那段。
-            chunks=re.split(r"(?<=[，,])(?=.{0,5}?(?:下下|上|下|本|这)?(?:星期|周)[一二三四五六日天]|今天|明天|今日|昨日)",sentence)
+            chunks = re.split(
+                r"(?<=[，,])(?=.{0,5}?(?:下下|上|下|本|这)?(?:星期|周)[一二三四五六日天]|今天|明天|今日|昨日)",
+                sentence,
+            )
             for chunk in chunks:
-                quote=chunk.strip(" ，,")
+                quote = chunk.strip(" ，,")
                 if not quote:
                     continue
-                dates=calendar_mentions(quote,src["stamp"]) if src["clock"]=="发布时间" else []
-                unique={d["date"] for d in dates}
-                slot=appointment(quote,src["stamp"]) if len(unique)==1 else None
-                parts.append(dict(text=quote,title=task["title"],source=src["id"],task=task["id"],stamp=src["stamp"],time=src["time"],
-                                  author=src["author"],sender=src["sender"],remote_id=src["remote_id"],reply_to=src["reply_to"],
-                                  date=next(iter(unique)) if len(unique)==1 else "",at=slot[0] if slot else
-                                  next(iter(unique)) if len(unique)==1 else "",clock=src["clock"]))
+                dates = calendar_mentions(quote, src["stamp"]) if src["clock"] == "发布时间" else []
+                unique = {d["date"] for d in dates}
+                slot = appointment(quote, src["stamp"]) if len(unique) == 1 else None
+                parts.append(
+                    dict(
+                        text=quote,
+                        title=task["title"],
+                        source=src["id"],
+                        task=task["id"],
+                        stamp=src["stamp"],
+                        time=src["time"],
+                        author=src["author"],
+                        sender=src["sender"],
+                        remote_id=src["remote_id"],
+                        reply_to=src["reply_to"],
+                        date=next(iter(unique)) if len(unique) == 1 else "",
+                        at=slot[0] if slot else next(iter(unique)) if len(unique) == 1 else "",
+                        clock=src["clock"],
+                    )
+                )
     return parts
 
 
 def _verify_schema(payload):
     old, new = list(payload["prior"]), list(payload["current"])
-    fields={"kind":{"enum":["补充","活动改期","截止变更"]},"prior_key":{"enum":old},"current_key":{"enum":new},
-            "from_key":{"enum":["",*new]},"title":{"type":"string"},"when":{"type":"string"},
-            "keep":{"type":"array","items":{"enum":old}}}
-    return {"type":"object","properties":{"decision":{"anyOf":[{"type":"null"},{"type":"object",
-            "properties":fields,"required":list(fields),"additionalProperties":False}]}},
-            "required":["decision"],"additionalProperties":False}
+    fields = {
+        "kind": {"enum": ["补充", "活动改期", "截止变更"]},
+        "prior_key": {"enum": old},
+        "current_key": {"enum": new},
+        "from_key": {"enum": ["", *new]},
+        "title": {"type": "string"},
+        "when": {"type": "string"},
+        "keep": {"type": "array", "items": {"enum": old}},
+    }
+    return {
+        "type": "object",
+        "properties": {
+            "decision": {
+                "anyOf": [
+                    {"type": "null"},
+                    {
+                        "type": "object",
+                        "properties": fields,
+                        "required": list(fields),
+                        "additionalProperties": False,
+                    },
+                ]
+            }
+        },
+        "required": ["decision"],
+        "additionalProperties": False,
+    }
 
 
 async def _verify(model, item, candidates, hint, previous_context):
-    prior={f"P{i}":s for i,s in enumerate((s for t in candidates for s in _segments(t)),1)}
-    new={f"N{i}":s for i,s in enumerate(_segments(item),1)}
+    prior = {f"P{i}": s for i, s in enumerate((s for t in candidates for s in _segments(t)), 1)}
+    new = {f"N{i}": s for i, s in enumerate(_segments(item), 1)}
     if not prior or not new:
         return None
-    args=dict(chat=item["chat"],prior=prior,current=new,notice_text=item["sources"][0]["quote"],
-              earlier_context=previous_context,previous_suggestion=hint)
+    args = dict(
+        chat=item["chat"],
+        prior=prior,
+        current=new,
+        notice_text=item["sources"][0]["quote"],
+        earlier_context=previous_context,
+        previous_suggestion=hint,
+    )
     for attempt in range(2):
-        reply=await model.generate([dict(role="user",content=json.dumps(args,ensure_ascii=False))],
-                                   GenerationOptions(False,600,"inbox_group_verify",0.0))
+        reply = await model.generate(
+            [dict(role="user", content=json.dumps(args, ensure_ascii=False))],
+            GenerationOptions(False, 600, "inbox_group_verify", 0.0),
+        )
         try:
-            choice=json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$","",reply.text.strip(),flags=re.I))["decision"]
+            choice = json.loads(
+                re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", reply.text.strip(), flags=re.I)
+            )["decision"]
             if choice is None:
                 return None
-            original, notice = prior[choice["prior_key"]],new[choice["current_key"]]
-            title=choice["title"].strip()
-            if not title or len(title)>160:
+            original, notice = prior[choice["prior_key"]], new[choice["current_key"]]
+            title = choice["title"].strip()
+            if not title or len(title) > 160:
                 raise ValueError("需要简明行动标题")
-            if choice["kind"]=="补充":
-                return original["task"],title,None
-            before=new[choice["from_key"]] if choice["from_key"] else None
-            if before and before["date"] and original["date"] and before["date"]!=original["date"]:
-                raise ValueError(f"后文所指旧时段为 {before['date']}，所选原行动为 {original['date']}；请重新选被调整的原片段。")
-            if before and before==notice:
+            if choice["kind"] == "补充":
+                return original["task"], title, None
+            before = new[choice["from_key"]] if choice["from_key"] else None
+            if before and before["date"] and original["date"] and before["date"] != original["date"]:
+                raise ValueError(
+                    f"后文所指旧时段为 {before['date']}，所选原行动为 {original['date']}；请重新选被调整的原片段。"
+                )
+            if before and before == notice:
                 raise ValueError("新时段与原时段不能选同一片段")
-            if choice["kind"] not in {"活动改期","截止变更"}:
+            if choice["kind"] not in {"活动改期", "截止变更"}:
                 raise ValueError("未知变更类型")
-            at=notice["at"] or deadline_value(choice["when"])
-            keep=[]
+            at = notice["at"] or deadline_value(choice["when"])
+            keep = []
             for key in dict.fromkeys(choice["keep"]):
-                part=prior[key]
-                if part["source"]!=original["source"] or part["text"]==original["text"]:
+                part = prior[key]
+                if part["source"] != original["source"] or part["text"] == original["text"]:
                     raise ValueError("只能保留同一原通知里的其他安排")
-                keep.append(dict(title=part["text"][:130],quote=part["text"],at=part["at"],time_quote=part["text"] if part["at"] else ""))
-            change=dict(kind={"活动改期":"appointment","截止变更":"deadline"}[choice["kind"]],at=at,time_quote=notice["text"],from_time_quote=before["text"] if before else "",
-                        prior_source=original["source"],prior_quote=original["text"],retained=keep)
-            source=next(s for s in item["sources"] if s["id"]==notice["source"])
-            target=next(t for t in candidates if t["id"]==original["task"])
-            verified=verified_change(change,source["id"],source["quote"],{s["id"]:s["quote"] for s in target["sources"]},
-                         new_stamp=source["stamp"] if source["clock"]=="发布时间" else None,
-                         original_stamps={s["id"]:s["stamp"] for s in target["sources"] if s["clock"]=="发布时间"})
-            verified["title"]=title
-            return original["task"],title,verified
-        except (ValueError,KeyError,TypeError,AttributeError) as exc:
+                keep.append(
+                    dict(
+                        title=part["text"][:130],
+                        quote=part["text"],
+                        at=part["at"],
+                        time_quote=part["text"] if part["at"] else "",
+                    )
+                )
+            change = dict(
+                kind={"活动改期": "appointment", "截止变更": "deadline"}[choice["kind"]],
+                at=at,
+                time_quote=notice["text"],
+                from_time_quote=before["text"] if before else "",
+                prior_source=original["source"],
+                prior_quote=original["text"],
+                retained=keep,
+            )
+            source = next(s for s in item["sources"] if s["id"] == notice["source"])
+            target = next(t for t in candidates if t["id"] == original["task"])
+            verified = verified_change(
+                change,
+                source["id"],
+                source["quote"],
+                {s["id"]: s["quote"] for s in target["sources"]},
+                new_stamp=source["stamp"] if source["clock"] == "发布时间" else None,
+                original_stamps={s["id"]: s["stamp"] for s in target["sources"] if s["clock"] == "发布时间"},
+            )
+            verified["title"] = title
+            return original["task"], title, verified
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             if attempt:
                 raise ValueError("该项的来源或日历坐标未通过校验") from exc
-            args["校验反馈"]=str(exc)[:200]
+            args["校验反馈"] = str(exc)[:200]
 
 
 def _choices(items):
@@ -143,7 +211,7 @@ def _choices(items):
 
 
 def group_schema(payload):
-    return _verify_schema(payload) if isinstance(payload,dict) else _choices(payload)
+    return _verify_schema(payload) if isinstance(payload, dict) else _choices(payload)
 
 
 async def _decisions(model, payload, ids, purpose):
@@ -267,35 +335,49 @@ async def group_tasks(model, items, *, current=None):
                     continue
                 cited = {ref["task"] for src in item["sources"] for ref in src["quoted_tasks"]}
                 cited_tasks = [t for t in prior_tasks if t["id"] in cited]
+
                 # 引用只收窄这次核实的候选，模型仍可选择没有关系。
                 def signal(t):
-                    parts=set()
+                    parts = set()
                     for src in t["sources"]:
-                        body=src["quote"]
+                        body = src["quote"]
                         for mention in src["dates"]:
-                            body=body.replace(mention["text"]," ")
+                            body = body.replace(mention["text"], " ")
                         parts.update(terms(body))
                     return parts
-                topic=signal(item)
-                dates={m["date"] for s in item["sources"] for m in s["dates"]}
-                senders={s["sender"] for s in item["sources"]}
+
+                topic = signal(item)
+                dates = {m["date"] for s in item["sources"] for m in s["dates"]}
+                senders = {s["sender"] for s in item["sources"]}
+
                 def rank(t):
-                    return (sum(len(v) for v in topic & signal(t)),any(m["date"] in dates for s in t["sources"] for m in s["dates"]),
-                            any(s["sender"] in senders for s in t["sources"]),t["sources"][0]["stamp"])
-                candidates=cited_tasks or sorted(prior_tasks,key=rank,reverse=True)[:4]
+                    return (
+                        sum(len(v) for v in topic & signal(t)),
+                        any(m["date"] in dates for s in t["sources"] for m in s["dates"]),
+                        any(s["sender"] in senders for s in t["sources"]),
+                        t["sources"][0]["stamp"],
+                    )
+
+                candidates = cited_tasks or sorted(prior_tasks, key=rank, reverse=True)[:4]
                 try:
-                    result_one=await _verify(model,item,candidates,focus[key],[v["sources"][0] for v in payload[:pos] if v not in candidates][-3:])
-                    if not result_one and not cited_tasks and len(candidates)<len(prior_tasks):
-                        result_one=await _verify(model,item,prior_tasks,focus[key],[])
+                    result_one = await _verify(
+                        model,
+                        item,
+                        candidates,
+                        focus[key],
+                        [v["sources"][0] for v in payload[:pos] if v not in candidates][-3:],
+                    )
+                    if not result_one and not cited_tasks and len(candidates) < len(prior_tasks):
+                        result_one = await _verify(model, item, prior_tasks, focus[key], [])
                 except ValueError:
-                    unresolved=True
+                    unresolved = True
                     continue
                 if not result_one:
                     continue
-                root,title,change=result_one
-                if item["status"]!="open" and not change:
+                root, title, change = result_one
+                if item["status"] != "open" and not change:
                     continue
-                group=groups.setdefault(root,dict(title=title,members=[root],changes=[]))
+                group = groups.setdefault(root, dict(title=title, members=[root], changes=[]))
                 group["members"].append(tid)
                 if change:
                     group["changes"].append(change)

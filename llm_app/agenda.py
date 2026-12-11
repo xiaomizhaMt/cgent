@@ -47,15 +47,22 @@ def appointment(text, stamp):
         return None
     explicit = next((m for m in dates if m["text"][:1].isdigit()), dates[0])
     day = date.fromisoformat(explicit["date"])
+
     def clock_number(m):
-        digits="零一二三四五六七八九"
-        word=m[0].replace("两","二")
+        digits = "零一二三四五六七八九"
+        word = m[0].replace("两", "二")
         if "十" in word:
-            tens,ones=word.split("十",1)
-            if len(tens)<=1 and len(ones)<=1 and (not tens or tens in digits) and (not ones or ones in digits):
-                return str((digits.index(tens) if tens else 1)*10+(digits.index(ones) if ones else 0))
-        return str(digits.index(word)) if len(word)==1 and word in digits else word
-    text=re.sub(r"[零一二两三四五六七八九十]{1,3}(?=[点时])",clock_number,text)
+            tens, ones = word.split("十", 1)
+            if (
+                len(tens) <= 1
+                and len(ones) <= 1
+                and (not tens or tens in digits)
+                and (not ones or ones in digits)
+            ):
+                return str((digits.index(tens) if tens else 1) * 10 + (digits.index(ones) if ones else 0))
+        return str(digits.index(word)) if len(word) == 1 and word in digits else word
+
+    text = re.sub(r"[零一二两三四五六七八九十]{1,3}(?=[点时])", clock_number, text)
     matches = list(
         re.finditer(
             r"(上午|下午|晚上|中午|早上)?\s*(?<!\d)(\d{1,2})(?:[:：](\d{2})|[点时](半|\d{1,2}分?)?)", text
