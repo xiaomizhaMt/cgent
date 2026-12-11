@@ -18,6 +18,10 @@ class ModelPanel:
         self.presets = LlamaPresets(self.cfg.LLAMA_PRESETS_DIR)
         self.folder = self.cfg.MODELS_DIR
         self.items = []
+        self.lock = asyncio.Lock()
+
+    def defaults(self):
+        return {"saved": model_profile(self.cfg), "sync": self.cfg.SYNC_LLAMA_UI}
 
     def save_prompt(self, text):
         if not isinstance(text, str) or not text.strip() or len(text) > 4000:
@@ -50,21 +54,22 @@ class ModelPanel:
         )
 
     async def catalog(self, folder=None):
-        self.folder = Path(folder or self.cfg.MODELS_DIR).expanduser().resolve()
-        if not self.folder.is_dir():
+        folder = Path(folder or self.cfg.MODELS_DIR).expanduser().resolve()
+        if not folder.is_dir():
             raise ValueError("请选择包含 GGUF 的文件夹。")
-        guess = resolve_model_path(self.cfg.MODEL_FILE, self.folder)
+        guess = resolve_model_path(self.cfg.MODEL_FILE, folder)
         try:
             paths = await asyncio.to_thread(
                 list_models,
-                self.folder,
-                guess if guess.is_relative_to(self.folder) else self.folder / "default.gguf",
+                folder,
+                guess if guess.is_relative_to(folder) else folder / "default.gguf",
             )
         except RuntimeError as exc:
             if "没有找到主模型" not in str(exc):
                 raise
             paths = []
-        self.items = [p for p in paths if p.is_relative_to(self.folder)]
+        self.folder = folder
+        self.items = [p for p in paths if p.is_relative_to(folder)]
         return {
             "folder": str(self.folder),
             "models": [p.relative_to(self.folder).as_posix() for p in self.items],
@@ -82,16 +87,15 @@ class ModelPanel:
                 except RuntimeError:
                     pass
         return dict(
-            saved=model_profile(self.cfg),
-            sync=self.cfg.SYNC_LLAMA_UI,
+            **self.defaults(),
             executable=self.cfg.LLAMA_EXE,
             vision=self.owner.tools.vision.model.name if getattr(self.owner, "tools", None) else "",
             external=bool(session.started and not session.service),
             runtime=runtime.get("runtime_parameters") if runtime else None,
             **(
-                await self.catalog()
-                if Path(self.cfg.MODELS_DIR).is_dir()
-                else {"folder": str(self.cfg.MODELS_DIR), "models": []}
+                await self.catalog(self.folder)
+                if Path(self.folder).is_dir()
+                else {"folder": str(self.folder), "models": []}
             ),
         )
 

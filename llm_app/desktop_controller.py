@@ -320,6 +320,7 @@ class Controller:
         model, qq, url = self.session.snapshot()
         return dict(
             started=self.session.started,
+            modelDefaults=self.models.defaults(),
             model=model,
             qq=qq,
             qqConnected=self.mail.qq_connected(),
@@ -809,20 +810,16 @@ class Controller:
             return self.mail.db.source(self.mail.scopes(), d["id"])
         if name == "mail_search":
             return self.mail.db.search_mail(self.mail.scopes(), d.get("query", ""), d.get("before", 0))
-        # 打开设置会自动扫描模型目录。紧接着点击的记忆动作应等扫描完成。
-        wait_for_catalog = self.active_action == "model_view" and name in {
-            "memory_toggle",
-            "memory_compact",
-            "archive_use",
-            "system_preset",
-            "prompt_library",
-            "memory_note",
-            "memory_options",
-            "clear",
-        }
+        if name in {"model_view", "model_folder", "model_read_ui"}:
+            async with self.models.lock:
+                if name == "model_view":
+                    return await self.models.view()
+                if name == "model_folder":
+                    return await self.models.catalog(d["path"])
+                return await self.models.read_ui(d["model"])
         # 立刻从工具预览切到设置时，确认动作可能还在收尾。按顺序执行设置读写，避免丢失用户输入。
-        can_wait = name in {"model_view", "system_preset", "prompt_library", "memory_note", "memory_options"}
-        if self.gate.locked() and not (wait_for_catalog or can_wait):
+        can_wait = name in {"system_preset", "prompt_library", "memory_note", "memory_options"}
+        if self.gate.locked() and not can_wait:
             raise ValueError("当前操作尚未结束。")
         async with self.gate:
             if self.closing:
@@ -919,14 +916,9 @@ class Controller:
                         [{"role": "user", "content": "Reply OK."}], GenerationOptions(max_tokens=24)
                     )
                     return "已收到 " + self.providers.remote.model + " 的文本回复。"
-                if name == "model_view":
-                    return await self.models.view()
-                if name == "model_folder":
-                    return await self.models.catalog(d["path"])
-                if name == "model_read_ui":
-                    return await self.models.read_ui(d["model"])
                 if name == "model_apply":
-                    return await self.models.apply(d)
+                    async with self.models.lock:
+                        return await self.models.apply(d)
                 if name == "system_preset":
                     return self.models.save_prompt(d.get("text"))
                 if name == "prompt_library":

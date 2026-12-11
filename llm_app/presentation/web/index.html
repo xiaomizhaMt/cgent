@@ -21,7 +21,7 @@
 <section id="workTray" class="conversation-sheet" role="region" aria-labelledby="workTitle" hidden><div class="sheet-head"><div><h2 id="workTitle" tabindex="-1"></h2><p id="workCaption" class="note" hidden></p></div><button type="button" id="closeWork" class="icon" aria-label="收起工具" title="收起工具">×</button></div><div id="workBody" class="sheet-body"></div></section>
 <div id="composerWrap"><div id="contextRow"></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Enter 发送 · Shift+Enter 换行" aria-label="对话输入"></textarea>
 <div class="composebar"><button type="button" id="workMenu" class="icon" title="使用本机工具" aria-label="使用本机工具" aria-controls="workTray" aria-expanded="false">＋</button><button id="attachBtn" class="icon" title="附加图片" aria-label="附加图片">⊕</button><button id="attachFile" class="icon" title="选择本地文件" aria-label="选择文件">▱</button>
-<span class="spacer"></span><button id="sendBtn" title="发送" aria-label="发送提问">↑</button></div></div><div class="below"><span id="actionState"></span><button id="cancelBtn" hidden>取消本轮</button></div></div>
+<span class="spacer"></span><button id="sendBtn" title="发送" aria-label="发送提问">↑</button></div></div></div>
 <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" multiple hidden></section>
 <section id="messages" class="pane toolpane"><h2>消息</h2><div class="account-head"><div><h3>QQ 连接</h3><p class="note">启动后自动识别本机已登录的账号。连接成功即可收件。</p></div><button id="qqRetry">重新检测</button></div>
 <div class="note" id="qqState" role="status"></div><details id="qqChoices"><summary>账号选择</summary><div class="bar"><select id="qqAccount" aria-label="QQ 账号模式"></select><button id="useQQ">应用选择</button></div></details>
@@ -42,7 +42,7 @@
 <p class="note">告诉本地模型要跟踪什么。助手打开或最小化时运行，重新打开后，错过的多轮只补查一次。</p>
 <div class="schedule-compose"><h3><label for="scheduleText">安排新任务</label></h3>
 <textarea id="scheduleText" rows="2" placeholder="例如：每个工作日早上 9 点帮我查看 QQ 待办"></textarea>
-<div class="bar"><button id="scheduleCreate" class="primary">让本地模型安排</button><span id="scheduleStatus" class="note" role="status"></span></div></div>
+<div class="bar"><button id="scheduleCreate" class="primary">让模型安排</button><span id="scheduleStatus" class="note" role="status"></span></div></div>
 <h3>我的任务</h3><div id="scheduleJobs" class="schedule-list"></div>
 <h3>最近活动</h3><div id="scheduleEvents" class="schedule-list"></div></section>
 <section id="settings" class="pane toolpane"><h2>设置</h2>
@@ -62,7 +62,7 @@
 <div class="bar"><button id="saveProvider">保存模型来源</button><button id="testProvider">测试 API</button><button id="forgetProvider">移除 API 配置</button></div><div class="note" id="providerState"></div>
 </div><div class="setting-group"><h3>本地模型与 llama.cpp</h3>
 <div class="bar"><button id="modelsFolder">选择模型目录</button><button id="modelsRefresh">重新读取</button></div><div id="modelsPath" class="path note"></div>
-<label>默认模型 <select id="modelsSelect" aria-label="默认模型"></select></label><div id="modelFields" class="modelgrid"></div>
+<label>默认模型 <select id="modelsSelect" aria-label="默认模型"><option disabled selected value="">读取中…</option></select></label><div id="modelFields" class="modelgrid" hidden></div>
 <label><input type="checkbox" id="syncLlama"> 同步当前模型到 Llama App 的用户预设</label>
 <div class="bar"><button id="readLlama">读取该模型的 Llama App 预设</button><button id="applyModel" class="primary">保存并应用</button></div>
 <div id="modelApplied" class="note path"></div>

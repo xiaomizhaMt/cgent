@@ -572,6 +572,14 @@
   function render(s) {
     if (state && Number.isInteger(s.rev) && s.rev < state.rev) return;
     state = s;
+    if (!formProfile.MODEL_FILE && s.modelDefaults?.saved) {
+      const defaults = s.modelDefaults;
+      formProfile = defaults.saved;
+      fillParams(formProfile, true);
+      if (!modelEdits.has("MODELS_DIR"))
+        catalog({ folder: formProfile.MODELS_DIR, models: [formProfile.MODEL_FILE] }, formProfile.MODEL_FILE);
+      if (!modelEdits.has("sync")) $("syncLlama").checked = defaults.sync;
+    }
     work.computer(s.computerTask || null);
     if (s.schedules) renderSchedules(s.schedules);
     if (s.provider) renderProvider(s.provider);
@@ -589,14 +597,10 @@
         ? "● API 已选"
         : "● 本机就绪"
       : "○ 已停止";
+    $("statePill").classList.toggle("local-ready", s.started && s.provider?.active !== "api");
     $("power").textContent = $("power2").textContent = s.started
       ? "停止服务"
       : "启动服务";
-    $("actionState").textContent =
-      s.busy ||
-      (s.provider?.active === "api" ? "第三方文本 API" : "本地推理") +
-        (s.vision ? " · 本机识图" : "");
-    $("cancelBtn").hidden = !s.busy;
     updateSendButton();
     $("topModel").textContent = s.started
       ? s.model
@@ -748,7 +752,6 @@
       send().catch((x) => warn(x.message));
     }
   });
-  clicks("cancelBtn", () => call("cancel_job"));
   clicks("menu", async () => {
     if (narrow.matches) {
       document.body.classList.toggle("menu-open");
@@ -1131,8 +1134,8 @@
     NUM_PREDICT: ["输出上限 token", "每次回答最多生成的 token 数。"],
     TEMPERATURE: ["温度", "调低更稳定，调高则更有变化。"],
     TOP_P: ["Top P", "累计概率阈值，调低会缩小候选范围。"],
-    TOP_K: ["Top K", "保留概率最高的 K 项，0 表示关闭筛选。"],
-    MIN_P: ["Min P", "滤去概率低于最高概率 × 此值的词元。"],
+    TOP_K: ["Top K", "保留概率最高的 K 个 token，0 表示关闭筛选。"],
+    MIN_P: ["Min P", "过滤概率低于最高概率 × 此值的 token。"],
     GPU_LAYERS: ["GPU 层数", "交给 GPU 的层数，越多越占显存。"],
     CPU_THREADS: ["CPU 线程数", "生成文本时使用的 CPU 线程数。"],
     FLASH_ATTN: ["Flash Attention", "优化注意力计算，可减少显存占用。"],
@@ -1242,6 +1245,7 @@
         e.syncChoice?.();
       }
     }
+    if (p.MODEL_FILE) $("modelFields").hidden = false;
   }
   function catalog(v, which) {
     selectedFolder = v.folder;
