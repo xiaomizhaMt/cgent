@@ -7,7 +7,7 @@ import sqlite3
 import time
 from .task_ledger import TaskLedger, upgrade
 
-FIRST_REVIEW_SECONDS = 7 * 24 * 60 * 60
+FIRST_REVIEW_SECONDS = 24 * 60 * 60
 
 
 class MailStore(TaskLedger):
@@ -206,6 +206,23 @@ class MailStore(TaskLedger):
         with self.db() as db:
             row = db.execute("SELECT since FROM review_scope WHERE channel=? AND account=?", (channel,str(account))).fetchone()
         return row[0] if row else None
+
+    def reset_tasks(self, scopes, *, now=None):
+        """只清理所选账号的派生待办，保留原文、实时收件去重标记和递增的事项编号。"""
+        cutoff=(time.time() if now is None else now)-FIRST_REVIEW_SECONDS
+        where,params=self.scope(scopes)
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            removed=db.execute(f"DELETE FROM todos WHERE mail_id IN (SELECT id FROM mail WHERE {where})",params).rowcount
+            db.execute(f"DELETE FROM task_group_checks WHERE {where}",params)
+            db.executemany("INSERT OR REPLACE INTO review_scope(channel,account,since) VALUES(?,?,?)",
+                           [(c,str(a),cutoff) for c,a in scopes if a])
+            db.execute(f"""UPDATE mail SET retry_after=0,processed=CASE
+                 WHEN coalesce(sent_stamp,stamp)>=? AND (channel!='微信' OR sent_stamp IS NOT NULL OR origin='live')
+                 THEN 0 ELSE 2 END WHERE {where}""",(cutoff,*params))
+            db.execute(f"DELETE FROM scan_pages WHERE {where} AND upper<?",(*params,cutoff))
+            pending=db.execute(f"SELECT count(*) FROM mail WHERE {where} AND processed=0",params).fetchone()[0]
+            return dict(removed=removed,pending=pending,since=cutoff)
 
     def review_ids(self, scopes):
         where, params = self.scope(scopes)

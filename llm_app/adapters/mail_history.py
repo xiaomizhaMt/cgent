@@ -215,10 +215,10 @@ class QQHistory:
         key = ("QQ", str(account), target.kind, str(target.number))
         prev = self.db.cursor(*key)
         now = self.clock()
+        floor = self.db.review_floor("QQ", account)
         if prev:
-            baseline = prev["baseline"]
+            baseline = max(prev["baseline"], floor) if floor is not None else prev["baseline"]
         else:
-            floor = self.db.review_floor("QQ", account)
             baseline = floor if floor is not None else now - FIRST_REVIEW_SECONDS
         # OneBot 时间戳通常只有整秒。后一次检查重叠边界秒，靠会话内的消息编号去重。
         lower = math.floor(baseline) if prev and prev["anchor"] else baseline
