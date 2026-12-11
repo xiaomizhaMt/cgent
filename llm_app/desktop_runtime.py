@@ -1,7 +1,7 @@
 """桌面入口的组装及资源所有权。所有方法在同一个 asyncio 循环内调用。"""
 
 import asyncio
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -43,6 +43,16 @@ class DesktopSession:
         self.qq_verified = asyncio.Event()
         self.next_qq_port_check = 0.0
         self._lifecycle = asyncio.Lock()
+
+    @asynccontextmanager
+    async def vision_slot(self):
+        from .application.models import ModelService
+        service = self.service or self.owned_service
+        if isinstance(service, ModelService):
+            async with service.vision_slot():
+                yield
+        else:
+            yield
 
     async def start(self, account, *, auto_reply, auto_attach, use_qq=True):
         async with self._lifecycle:
@@ -255,6 +265,9 @@ class DesktopSession:
                 "[失败，未重试]",
                 "[预览，不发送]",
                 "[已发送]",
+                "[收到]",
+                "[取消]",
+                "[丢弃]",
                 "[人工接管]",
             )
         ):

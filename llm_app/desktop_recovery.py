@@ -91,12 +91,22 @@ class MailRecovery:
         targets, issues = await self.reader.targets(r.gateway, r.chat.policy)
         last_refresh = time.monotonic()
         try:
-            for idx, (target, name) in enumerate(targets):
+            work = list(targets)
+            cycle_start = time.time()
+            for idx, (target, name) in enumerate(work):
                 if not alive():
                     return
+                key = ("QQ", str(r.chat.self_id), target.kind, str(target.number))
+                before_page = self.reader.db.scan_page(key)
                 added = await self.reader.sync(r.gateway, r.chat.self_id, target, name, alive)
+                after_page = self.reader.db.scan_page(key)
+                if after_page and after_page != before_page:
+                    work.append((target,name))
+                elif before_page and not after_page and before_page["upper"] < cycle_start:
+                    # 若重开时先续完了旧分页，再从旧上界补到本次上线。
+                    work.append((target,name))
                 count += added
-                self.qq_note = f"已检查 {idx + 1}/{len(targets)} 个 QQ 会话，本轮补收 {count} 条"
+                self.qq_note = f"QQ 历史已核对 {idx + 1} 批，本轮补收 {count} 条"
                 if added:
                     a.mail._signal.set()
                 if time.monotonic() - last_refresh >= 1:
@@ -203,12 +213,21 @@ class MailRecovery:
                     overlap[block.b + j] = old[block.a + j]["remote_id"]
         count = 0
         with a.mail.db.db() as connection:
+            times = getattr(wx, "history_times", {})
+            times = times if isinstance(times,dict) else {}
+            positions = [i for i,(k,_,_) in enumerate(rows) if anchor and (k==anchor or overlap.get(i)==anchor)]
+            last_index = positions[0] if len(positions)==1 else None
+            unknown = 0
             for idx, (key, text, direction) in enumerate(rows):
                 if idx not in overlap:
+                    sent_stamp = times.get(key)
+                    eligible = sent_stamp is not None or last_index is not None and idx>last_index
                     rid = a.mail.db.append(*scope, wx.target, "", key, text, time.time(), direction,
-                                           False, origin="history", connection=connection)
+                                           False, origin="history", connection=connection,
+                                           reviewable=eligible, sent_stamp=sent_stamp)
                     count += rid is not None
-        reached = bool(anchor and any(r[0] == anchor for r in rows))
+                    unknown += int(rid is not None and not eligible)
+        reached = last_index is not None
         self.wx_note = f"微信本次补收 {count} 条。" + (
             "已找到上次记录。客户端只公开了可读取的文字。"
             if reached
@@ -216,8 +235,13 @@ class MailRecovery:
         )
         if overlap:
             self.wx_note += " 已按相邻原文去重，跨窗口的消息编号无法验证。"
+        if unknown:
+            self.wx_note += f" {unknown} 条历史缺少可核验日期或上次位置，仅归档。"
         last = overlap.get(len(rows) - 1, rows[-1][0]) if rows else anchor
-        a.mail.db.progress(*scope, wx.target, time.time(), last, self.wx_note)
+        if anchor and not reached:
+            last = anchor
+        end = prev["baseline"] if prev and anchor and not reached else time.time()
+        a.mail.db.progress(*scope, wx.target, end, last, self.wx_note)
         a.mail.refresh()
         if count:
             a.mail._signal.set()

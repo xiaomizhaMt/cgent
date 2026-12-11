@@ -68,6 +68,9 @@ class MailStore(TaskLedger):
         origin="live",
         author="",
         file_names=None,
+        live_event=False,
+        reviewable=True,
+        sent_stamp=None,
         connection=None,
     ):
         if direction not in {"incoming", "outgoing", "unknown"} or not text.strip() or not account:
@@ -76,10 +79,11 @@ class MailStore(TaskLedger):
             boundary = db.execute("SELECT since FROM review_scope WHERE channel=? AND account=?",
                                   (channel, str(account))).fetchone()
             # 2 表示只归档、没有经过模型整理，不能当成已经核对的消息。
-            processed = 2 if boundary and stamp < boundary[0] else 0
+            effective = sent_stamp if sent_stamp is not None else stamp
+            processed = 2 if not reviewable or boundary and effective < boundary[0] else 0
             c = db.execute(
                 """INSERT OR IGNORE INTO mail(channel,account,kind,target,name,sender,remote_id,text,
-                  stamp,direction,addressed,processed,origin,author,file_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  stamp,direction,addressed,processed,origin,author,file_names,live_seen,sent_stamp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     channel,
                     str(account),
@@ -96,9 +100,24 @@ class MailStore(TaskLedger):
                     origin,
                     author,
                     json.dumps(file_names, ensure_ascii=False) if file_names is not None else None,
+                    int(live_event), sent_stamp,
                 ),
             )
-            return c.lastrowid if c.rowcount else None
+            if c.rowcount:
+                return c.lastrowid
+            key = (channel, str(account), kind, str(target), str(remote_id))
+            if live_event:
+                # 补收和实时推送可能倒序抵达。只允许第一条真正的实时事件继续进入回复队列。
+                claimed = db.execute("""UPDATE mail SET live_seen=1 WHERE (channel,account,kind,target,remote_id)=(?,?,?,?,?)
+                                     AND origin='history' AND live_seen=0 RETURNING id""", key).fetchone()
+                if claimed:
+                    return claimed[0]
+            if channel=="微信" and not processed and sent_stamp is not None:
+                promoted = db.execute("""UPDATE mail SET processed=0,sent_stamp=? WHERE (channel,account,kind,target,remote_id)=(?,?,?,?,?)
+                                         AND processed=2 RETURNING id""", (sent_stamp,*key)).fetchone()
+                if promoted:
+                    return promoted[0]
+            return None
 
     def _list(self, scopes, tail, order, limit, *extra):
         where, params = self.scope(scopes)
@@ -356,6 +375,20 @@ class MailStore(TaskLedger):
                     (*params, name, name),
                 )
             ]
+
+    def conversations(self, scopes):
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            return [dict(r) for r in db.execute(f"""SELECT channel,account,kind,target,max(name) AS name FROM (
+                SELECT channel,account,kind,target,name FROM sync_state WHERE {where}
+                UNION ALL SELECT channel,account,kind,target,max(name) AS name FROM mail WHERE {where}
+                GROUP BY channel,account,kind,target) GROUP BY channel,account,kind,target""", (*params,*params))]
+
+    def evidence_rows(self, chat, limit=300):
+        with self.db() as db:
+            return [dict(r) for r in db.execute("""SELECT id,remote_id,stamp,substr(text,1,1800) AS text FROM mail
+                WHERE (channel,account,kind,target)=(?,?,?,?) ORDER BY stamp DESC,id DESC LIMIT ?""",
+                (*(chat[k] for k in ("channel","account","kind","target")),limit))][::-1]
 
     def clear(self, scopes):
         where, params = self.scope(scopes)

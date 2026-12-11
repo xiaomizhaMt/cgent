@@ -35,3 +35,7 @@ class DeferredLlama:
     async def close(self):
         if self.instance:
             await self.instance.close()
+
+    async def release_weights(self):
+        if self.instance:
+            await self.instance.release_weights()

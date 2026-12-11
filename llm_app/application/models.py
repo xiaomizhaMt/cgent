@@ -1,6 +1,7 @@
 """模型用例：控制系统提示、队列、暂停和取消，不负责 TCP 或 llama.cpp。"""
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 from dataclasses import asdict, replace
 from ..contracts import GenerationOptions, Message, ModelBackend, ModelError, validate_messages
@@ -9,6 +10,7 @@ from .conversation_memory import MAX_SUMMARY_TOKENS, SUMMARY_PROMPT
 from .mail_assistant import TODO_PROMPT
 from .followup import FOLLOWUP_PROMPT
 from .inbox_review import REVIEW_PROMPT, review_schema
+from .chat_sources import FACT_PROMPT, TARGET_PROMPT
 from ..activity import emit, metrics_only, step
 from .schedules import PLAN_PROMPT
 from .computer_steps import PLANNER_PROMPT
@@ -49,6 +51,16 @@ class ModelService:
         if not self.closing:
             self.enabled = True
 
+    @asynccontextmanager
+    async def vision_slot(self):
+        # 图片 CLI 独占本实例的推理时段。已有的文本请求完成后才回收其驻留权重。
+        async with self._lock:
+            local = getattr(self.backend, "local", self.backend)
+            release = getattr(type(local), "release_weights", None)
+            if release is not None:
+                await local.release_weights()
+            yield
+
     async def _generate(self, messages: list[Message], options: GenerationOptions):
         async with self._lock:
             if self.closing or not self.enabled:
@@ -77,6 +89,10 @@ class ModelService:
                 system_prompt = REVIEW_PROMPT
                 inference_options = replace(inference_options, thinking=False, temperature=0.0,
                                             max_tokens=min(options.max_tokens or 1600, 1800))
+            elif options.purpose in ("inbox_answer", "inbox_target"):
+                system_prompt = FACT_PROMPT if options.purpose == "inbox_answer" else TARGET_PROMPT
+                inference_options = replace(inference_options,thinking=False,temperature=0.0,
+                                            max_tokens=700 if options.purpose=="inbox_answer" else 80)
             elif options.purpose == "memory_edit":
                 system_prompt = EDIT_PROMPT
                 inference_options = replace(inference_options, thinking=False, temperature=0.0, max_tokens=1000)
@@ -113,7 +129,7 @@ class ModelService:
             internal = options.purpose not in (None, "chat", "desktop_edit")
             labels = {"search_decision":"判断是否联网", "conversation_summary":"整理对话摘要",
                       "inbox_tasks":"提取待办","inbox_followup":"判断跟进","schedule_plan":"规划定时任务",
-                      "outbound_draft":"本地拟写消息"}
+                      "outbound_draft":"本地拟写消息","inbox_answer":"核对会话原文","inbox_target":"识别目标会话"}
             emit("model", name=backend.info.model)
             if options.purpose == "inbox_review":
                 # 批次的输入与校验结果由收件工作台记录，无需为同一次推理再加一个空折叠项。

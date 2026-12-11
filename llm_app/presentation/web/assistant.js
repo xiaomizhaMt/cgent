@@ -723,7 +723,7 @@
           .replace(/^本次启动 |^复用 /, "")
           .replace(/-UD-.*|-Q[0-9]_.*|\.gguf$/i, "")
       : "";
-    $("qqState").textContent = s.qq;
+    $("qqState").textContent = [s.qq, s.qqReplyActivity].filter(Boolean).join("　");
     $("qqIndicatorText").textContent = !s.qqEnabled
       ? "QQ 未启用"
       : s.qqConnected

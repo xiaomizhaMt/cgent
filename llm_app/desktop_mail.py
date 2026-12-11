@@ -8,6 +8,8 @@ from pathlib import Path
 
 from .adapters.mail_store import MailStore
 from .activity import step
+from .contracts import ChatTarget
+from .application.chat_sources import answer_from_sources, choose_target, normalize, relevant_rows
 from .application.mail_assistant import draft_reply
 from .application.inbox_review import BATCH_SIZE, ReviewFormatError, batches, review_batch
 from .mail_materials import file_candidates
@@ -25,6 +27,7 @@ class MailDesk:
         self.last_batches = []
         self.batch_scopes = ()
         self._generation = 0
+        self.last_research = None
         self.items = []
         self.todos = []
         self.remaining = 0
@@ -105,6 +108,7 @@ class MailDesk:
             e.target.kind == "private" or e.mentioned_self or e.poked_self,
             author=e.sender_name,
             file_names=e.file_names,
+            live_event=True,
         )
         if self.collect and row is None:
             return False
@@ -137,6 +141,7 @@ class MailDesk:
             direction,
             False,
             origin=origin,
+            reviewable=fresh,
         )
         # 初始化时读到的可见旧消息和方向不明的气泡可供人工整理，不触发自动回复。
         if not (fresh and self.wx_auto and direction == "incoming" and (not self.collect or rid is not None)):
@@ -340,7 +345,8 @@ class MailDesk:
             if not self.auto_tasks or not self.remaining:
                 continue
             # 合并连续来信。正在与用户交互时优先前台；提取失败保留原文和未处理标志。
-            if self.app.gate.locked():
+            runtime = self.app.session.qq
+            if self.app.gate.locked() or (runtime and runtime.chat and runtime.chat.replying):
                 await asyncio.sleep(1)
                 self._signal.set()
                 continue
@@ -432,6 +438,113 @@ class MailDesk:
         if "微信" in channels:
             lines.append("微信按客户端读取时间查询，只覆盖已绑定且可读取的窗口。")
         return "\n".join(lines)
+
+    def capabilities(self):
+        scopes = self.scopes()
+        count, pending, _ = self.db.inbox_lookup(scopes, None, tasks=False, incoming=False, mine=False, follow="", limit=0)
+        qq = "QQ 已连接，可以直接调用 QQ 接口读取选定会话的历史和引用原文。" if self.qq_connected() else "QQ 当前未连接，可以查询本机已经收录的原文。"
+        return qq + f" 当前账号范围内已收录 {count} 条原文，{pending} 条待整理。微信可读取已绑定会话公开的消息。"
+
+    async def research(self, question, material="", *, recent=False):
+        scopes = self.scopes()
+        qq, wx = "qq" in question.casefold(), "微信" in question
+        selected = [s for s in scopes if qq == wx or s[0] == ("QQ" if qq else "微信")]
+        chats = {(c["channel"], c["kind"], c["target"]):c for c in self.db.conversations(selected)}
+        runtime = self.app.session.qq
+        connected = self.qq_connected() and ("QQ",dict(scopes)["QQ"]) in selected
+        allowed = set()
+        if connected:
+            with step("读取 QQ 会话列表") as report:
+                targets, issues = await self.app.recovery.reader.targets(runtime.gateway,runtime.chat.policy)
+                for target, name in targets:
+                    key = ("QQ",target.kind,str(target.number))
+                    allowed.add(key)
+                    if name or key not in chats:
+                        chats[key] = dict(channel="QQ",account=str(runtime.chat.self_id),kind=target.kind,target=str(target.number),name=name)
+                report("会话列表", f"可读取 {len(allowed)} 个会话" + (" · "+"、".join(issues) if issues else ""))
+        if scopes != self.scopes():
+            raise ValueError("账号已切换，请重新查询。")
+        if recent:
+            lines = []
+            seen = set()
+            ordered = self.db.recent(selected)[::-1]
+            for r in ordered:
+                key = (r["channel"],r["kind"],r["target"])
+                if key in seen or key not in chats:
+                    continue
+                seen.add(key)
+                chat = chats[key]
+                name = chat["name"] or chat["target"]
+                rows = self.db.evidence_rows(chat, 2)
+                label = "本机原文"
+                if connected and key in allowed:
+                    with step("读取 QQ 聊天历史",name) as report:
+                        try:
+                            fresh = await self.app.recovery.reader.read_conversation(runtime.gateway,chat["account"],
+                                ChatTarget(chat["kind"],chat["target"]), name,
+                                lambda: self.app.session.qq is runtime and self.qq_connected() and self.scopes()==scopes,
+                                retain=self.collect, limit=6)
+                            if fresh:
+                                rows = sorted(fresh,key=lambda x:x["stamp"])[-2:]
+                                label = "QQ 实时查询"
+                            report("读取结果",f"{len(fresh)} 条")
+                        except (OSError,ValueError,RuntimeError,TimeoutError):
+                            label = "QQ 接口暂不可读，使用本机原文"
+                if self.scopes()!=scopes:
+                    raise ValueError("账号已切换，请重新查询。")
+                lines.append(f"{name} · {label}")
+                lines.extend(f"“{row['text'][:150]}”　" + (f"查看消息 #{row['id']} 原文" if row["id"]>0 else "QQ 消息 "+row["remote_id"]) for row in rows)
+                if len(seen)>=3:
+                    break
+            if lines:
+                self.refresh()
+                self._signal.set()
+                return "\n".join(lines)
+            return "当前尚无已收录的近期会话。" + (" QQ 已连接，可指定要读取的会话：" + "、".join(c["name"] for c in list(chats.values())[:8]) if chats else "")
+        clue = normalize(question+" "+material)
+        related = [t for t in self.db.tasks(selected,limit=-1)
+                   if any(len(v)>=4 and normalize(v) in clue for v in (t["title"],t["quote"]))]
+        if related:
+            material += "\n对应待办所在会话：" + "、".join(dict.fromkeys(t["name"] for t in related))
+        chat = await choose_target(self.model(), list(chats.values()), question, material)
+        if not chat:
+            return "还无法确定要查的会话。请补充群名、联系人名称或号码。"
+        self.last_research = (tuple(scopes), question, material[:1800], chat["name"])
+        key = (chat["channel"],chat["kind"],chat["target"])
+        label = chat["name"] or chat["target"]
+        rows = self.db.evidence_rows(chat)
+        note = "查询了本机已收录的会话原文"
+        if connected and key in allowed:
+            def alive():
+                return self.app.session.qq is runtime and self.qq_connected() and self.scopes()==scopes
+            with step("读取 QQ 聊天历史",label) as report:
+                try:
+                    fresh = await self.app.recovery.reader.read_conversation(runtime.gateway,chat["account"],
+                        ChatTarget(chat["kind"],chat["target"]),label,alive,retain=self.collect)
+                    combined = {r["remote_id"]:r for r in rows}
+                    combined.update((r["remote_id"],r) for r in fresh)
+                    rows = sorted(combined.values(),key=lambda r:(r["stamp"],r["id"]))
+                    note = f"QQ 接口返回 {len(fresh)} 条原文，已结合本机记录" if fresh else "QQ 接口未返回可核对的消息，已查本机原文"
+                    if self.collect and fresh:
+                        self.refresh()
+                        self._signal.set()
+                except (OSError,ValueError,RuntimeError,TimeoutError):
+                    note = "QQ 历史读取未完成，已查本机原文"
+                report("历史查询",note)
+        elif chat["channel"]=="微信" and self.app.tools.wechat.target==chat["target"] and self.collect:
+            await self.app.recovery.wx_history()
+            rows = self.db.evidence_rows(chat)
+            note = "已补读当前绑定的微信会话并查询本机原文"
+        if scopes != self.scopes():
+            raise ValueError("账号已变化，本轮查询已停止。")
+        header = f"{chat['channel']} · {label} · {note}。"
+        if not rows:
+            return header+" 尚无可用于回答的原文。"
+        picked = relevant_rows(rows,question,material)
+        answer = await answer_from_sources(self.model(),question,picked,material)
+        if scopes != self.scopes():
+            raise ValueError("账号已变化，本轮查询已停止。")
+        return header+"\n\n"+answer
 
     async def stop(self):
         await self.set_wechat_auto(False)

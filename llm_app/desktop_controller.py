@@ -19,6 +19,7 @@ from .application.desktop import Source
 from .application.desktop_intent import dispatch, qq_support_intent, setting_request
 from .application.file_lookup import explicit_path, file_query
 from .application.inbox_query import inbox_query
+from .application.chat_sources import request_kind
 from .application.inbox_review import file_link_request
 from .activity import RunActivity, observer, step
 from .adapters.context_meter import measure
@@ -56,6 +57,7 @@ class Controller:
         self.header_resources = {k: saved_metrics.get(k, True) is not False for k in ("enabled", *METRICS)}
         self.hardware = HardwareUsage()
         self.hardware_lock = asyncio.Lock()
+        self.qq_navigation_lock = asyncio.Lock()
         self.journal = ConversationJournal(self.store.root)
         self.memory = ConversationMemory(self.journal)
         self.memory_enabled = self.prefs.get("memory_enabled", True) is True
@@ -351,6 +353,7 @@ class Controller:
             modelDefaults=self.models.defaults(),
             model=model,
             qq=qq,
+            qqReplyActivity=getattr(getattr(self.session.qq,"chat",None),"reply_activity",""),
             qqConnected=self.mail.qq_connected(),
             qqEnabled=not self.no_qq,
             webui=url,
@@ -479,8 +482,20 @@ class Controller:
         )
 
     async def turn(self, text, *, entry=None):
-        images = entry.images if entry is not None else self.tools.images
+        images = list(entry.images if entry is not None else self.tools.images)
         source = entry.source if entry is not None else self.tools.source
+        if images and self.live_run:
+            self.live_run.image_count = len(images)
+            self.live_run.images = [dict(name=i.name, preview=i.preview, key=getattr(i, "key", ""))
+                                    for i in images if isinstance(getattr(i, "preview", None), str)]
+        result = await self._dispatch_turn(text, images, source, entry)
+        if images:
+            if entry is None:
+                del self.tools.images[:len(images)]
+            result["imagesConsumed"] = True
+        return result
+
+    async def _dispatch_turn(self, text, images, source, entry):
         text = text.strip()
         if not text or len(text) > 5000:
             raise ValueError("请输入 1～5000 个字符。")
@@ -519,24 +534,6 @@ class Controller:
                 result = self.note_change(verb, title, body, before)
             self.add("tool", result, contextual=False)
             return {"message": result}
-        if images:
-            imgs = list(images)
-            if self.live_run:
-                self.live_run.image_count = len(imgs)
-                self.live_run.images = [
-                    dict(name=i.name, preview=i.preview, key=getattr(i, "key", ""))
-                    for i in imgs
-                    if isinstance(getattr(i, "preview", None), str)
-                ]
-            recall = await self._recall(before, text, vision=True)
-            with step("查看图片"):
-                answer = await self.tools.vision.describe(imgs, text, recall.history, memory=recall.summary)
-            if entry is None:
-                del self.tools.images[: len(imgs)]
-            if self.session.started:
-                self.latest_draft = answer
-                self.add("answer", answer)
-            return {"message": answer, "imagesConsumed": True}
         if re.fullmatch(
             r"(?:请|帮我|请帮我)?(?:自动)?(?:重新)?(?:连接|连上|接入|切换到)(?:(?:我)?(?:当前|现在)?(?:已|已经)?(?:登录|登陆)的|我的)?\s*QQ(?:账号)?[。！! ]*",
             text,
@@ -572,6 +569,28 @@ class Controller:
                 return sent
             self.add("tool", sent)
             return {"message": sent}
+        private_request = request_kind(text)
+        if private_request:
+            prior = self.mail.last_research
+            if private_request == "capability" and not (prior and prior[0] == tuple(self.mail.scopes())):
+                answer = self.mail.capabilities()
+            else:
+                question, clues = text, ""
+                if prior and prior[0] == tuple(self.mail.scopes()) and (
+                    private_request == "capability" or "直接调用" in text):
+                    _, question, clues, name = prior
+                    clues += "\n" + name
+                    private_request = "facts"
+                if images:
+                    with step("查看图片") as record:
+                        clues += "\n" + await self.tools.vision.read_text(images)
+                        record("读取附图", "已提取图片文字，用于识别会话和查找原文。")
+                with step("查询本机收件记录", question) as record:
+                    answer = await self.mail.research(question, clues, recent=private_request=="recent")
+                    record("原文核对", answer[:1200])
+            self.latest_draft = answer
+            self.add("answer", answer, contextual=False)
+            return {"message":answer}
         support = qq_support_intent(text)
         if support:
             with step("检查 QQ 连接" if support == "diagnose" else "诊断与恢复 QQ 连接"):
@@ -678,7 +697,15 @@ class Controller:
             if text.startswith("填写") and not value:
                 raise ValueError("填写指令请写明“为”以及内容。")
             return self.tools.browser_plan(idx, value)
-        if text.startswith("/search") or source is None:
+        if images:
+            recall = await self._recall(before, text, vision=True)
+            options = {"memory": recall.summary}
+            if source is not None:
+                options["material"] = source.text[:3500]
+            with step("查看图片"):
+                async with self.session.vision_slot():
+                    answer = await self.tools.vision.describe(images, text, recall.history, **options)
+        elif text.startswith("/search") or source is None:
             model = self.session.answerer
             recall = (
                 Recall("", list(self.api_history))
@@ -703,7 +730,7 @@ class Controller:
                     text, source, memory=recall.summary, history=recall.history
                 )
         self.latest_draft = answer
-        if self.providers.remote:
+        if self.providers.remote and not images:
             self.api_history = (
                 self.api_history
                 + [{"role": "user", "content": self.chat_queue.guided_text(text) if entry else text},
@@ -894,9 +921,22 @@ class Controller:
         if name == "mail_source":
             return self.mail.db.source(self.mail.scopes(), d["id"])
         if name == "mail_open_qq":
-            from .adapters.qq_navigation import open_conversation
-            row = self.mail.db.source(self.mail.scopes(), d["id"])
-            return await asyncio.to_thread(open_conversation, row)
+            from .adapters.qq_navigation import open_conversation, roster_names
+            if self.qq_navigation_lock.locked():
+                raise ValueError("正在 QQ 中定位会话。")
+            async with self.qq_navigation_lock:
+                scopes = self.mail.scopes()
+                row = self.mail.db.source(scopes, d["id"])
+                runtime = self.session.qq
+                if row["channel"] == "QQ" and self.mail.qq_connected():
+                    try:
+                        async with asyncio.timeout(3):
+                            row["verified_names"] = await roster_names(runtime.gateway, row)
+                    except (TimeoutError, ValueError, OSError, RuntimeError):
+                        pass  # 通讯录不可用仍可在 QQ 主窗口按号码精确搜索。
+                if self.mail.scopes() != scopes:
+                    raise ValueError("账号已切换，请重新打开原文。")
+                return await asyncio.to_thread(open_conversation, row)
         if name == "mail_search":
             return self.mail.db.search_mail(self.mail.scopes(), d.get("query", ""), d.get("before", 0))
         if name in {"model_view", "model_folder", "model_read_ui"}:

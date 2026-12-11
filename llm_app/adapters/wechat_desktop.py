@@ -2,7 +2,8 @@
 
 import asyncio
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 import hashlib
 import re
 import time
@@ -31,6 +32,28 @@ class Bubble:
     uid: tuple
     text: str
     direction: str = "unknown"
+    sent_stamp: float | None = None
+
+
+def timeline_stamp(label, now):
+    match = re.fullmatch(r"\s*(?:(今天|昨天|前天|(?:星期|周)[一二三四五六日天])|(?:(\d{4})[年/.-])?(\d{1,2})[月/.-](\d{1,2})日?)?\s*(\d{1,2})[:：](\d{2})\s*",label)
+    if not match:
+        return None
+    day, year, month, date, hour, minute = match.groups()
+    try:
+        value = now.replace(hour=int(hour),minute=int(minute),second=0,microsecond=0)
+        if month:
+            value = value.replace(year=int(year or now.year),month=int(month),day=int(date))
+            if not year and value.date()>now.date():
+                value = value.replace(year=value.year-1)
+        elif day and day.startswith(("星期","周")):
+            weekday = "一二三四五六日".index(day[-1].replace("天","日"))
+            value -= timedelta(days=(value.weekday()-weekday)%7)
+        elif day in ("昨天","前天"):
+            value -= timedelta(days=1 if day=="昨天" else 2)
+        return value.timestamp() if value <= now + timedelta(minutes=1) else None
+    except (ValueError,OverflowError):
+        return None
 
 
 def bubble_direction(row_bounds, avatar_x, chat_width):
@@ -77,9 +100,21 @@ def _inspect(window, target, send=None, *, history=False):
             def capture():
                 result = []
                 outer = listing.CurrentBoundingRectangle
+                labels = []
+                if history:
+                    for node in items(listing, u.UIA_TextControlTypeId):
+                        if re.search("time|timestamp", (node.CurrentClassName or "")+" "+(node.CurrentAutomationId or ""), re.I):
+                            stamp = timeline_stamp(node.CurrentName or "",datetime.now())
+                            if stamp is not None:
+                                labels.append((node.CurrentBoundingRectangle.top,stamp))
+                    labels.sort()
                 for el in items(listing, u.UIA_ListItemControlTypeId)[-160:]:
                     bubble = read_bubble(el, outer)
                     if bubble:
+                        position = el.CurrentBoundingRectangle.top
+                        stamp = next((v for y,v in reversed(labels) if y<=position),None)
+                        if stamp is not None:
+                            bubble = replace(bubble,sent_stamp=stamp)
                         result.append(bubble)
                 return result
 
@@ -225,6 +260,7 @@ class WeChatDesktop:
                 return []
             snapshot = await asyncio.to_thread(_inspect, self.window, self.target, history=True)
             rows = [r if isinstance(r, Bubble) else Bubble(*r) for r in snapshot]
+            self.history_times = {self.key(r):r.sent_stamp for r in rows if r.sent_stamp is not None}
             return [(self.key(r), r.text, r.direction) for r in rows]
 
     async def poll_rows(self):

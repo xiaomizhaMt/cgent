@@ -263,6 +263,11 @@ class LlamaCppBackend:
         finally:
             self._closing = False
 
+    async def release_weights(self):
+        async with self._lock:
+            if self.server is not None:
+                await finish_cleanup(self.server.close())
+
     @property
     def info(self) -> ModelInfo:
         return ModelInfo(self.settings.model_path.name, self.settings.context_size,

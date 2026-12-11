@@ -38,6 +38,8 @@ def upgrade(db):
     db.execute("INSERT OR IGNORE INTO task_sequence VALUES(1,(SELECT COALESCE(MAX(id),0) FROM todos))")
     for table, fields in {
         "mail": {
+            "sent_stamp": "REAL",
+            "live_seen": "INTEGER NOT NULL DEFAULT 0",
             "file_names": "TEXT",
             "origin": "TEXT NOT NULL DEFAULT 'live'",
             "author": "TEXT NOT NULL DEFAULT ''",
@@ -247,7 +249,7 @@ class TaskLedger:
                 for x in db.execute(
                     """SELECT e.action,e.quote,e.due,m.id,m.channel,m.account,
                 m.kind,m.target,m.name,m.sender,m.author,m.remote_id,m.stamp,m.origin,m.direction,m.text
-                FROM task_events e JOIN mail m ON m.id=e.mail_id WHERE e.task_id=? ORDER BY m.stamp,m.id""",
+                    FROM task_events e JOIN mail m ON m.id=e.mail_id WHERE e.task_id=? ORDER BY m.stamp,m.id""",
                     (tid,),
                 )
             ]
@@ -353,6 +355,7 @@ class TaskLedger:
         args = list(key)
         if before:
             where.append("(stamp,id)<(?,?)")
+            where.append("processed<>2")
             args.extend(before)
         if name:
             where.append("instr(lower(text),lower(?))>0")
@@ -398,7 +401,7 @@ class TaskLedger:
                 dict(x)
                 for x in db.execute(
                     """SELECT id,direction,substr(text,1,500) AS text,file_names FROM mail WHERE
-                (channel,account,kind,target)=(?,?,?,?) AND (stamp<? OR stamp=? AND id<?) ORDER BY stamp DESC,id DESC LIMIT 6""",
+                (channel,account,kind,target)=(?,?,?,?) AND processed<>2 AND (stamp<? OR stamp=? AND id<?) ORDER BY stamp DESC,id DESC LIMIT 6""",
                     (*key, r["stamp"], r["stamp"], r["id"]),
                 )
             ][::-1]

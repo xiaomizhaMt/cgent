@@ -3,18 +3,17 @@
 import asyncio
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 from llm_app.activity import RunActivity, observer
 from llm_app.adapters.assistant_store import DesktopStore
 from llm_app.adapters.mail_store import MailStore
 from llm_app.adapters.onebot import parse_message, source_text
-from llm_app.adapters.qq_navigation import conversation_uri, open_conversation
+from llm_app.adapters.qq_navigation import open_conversation, roster_names
 from llm_app.application.inbox_review import file_link_request, review_batch, ReviewFormatError
 from llm_app.mail_materials import file_candidates
 from llm_app.contracts import ModelReply
@@ -219,19 +218,18 @@ class InboxReviewTests(IsolatedAsyncioTestCase):
         self.assertEqual(details["deadline_at"], "")
         self.assertEqual(details["deadline_proposal"]["proposed"], "2026-12-14")
 
+    async def test_native_qq_uses_names_only_if_unique_in_current_account(self):
+        gateway = AsyncMock()
+        gateway.call_action.side_effect = [[dict(user_id=42000, remark="课程组", nickname="好友测试")],
+                                           [dict(group_id=98700, group_name="课程组")]]
+        self.assertEqual(await roster_names(gateway,dict(kind="private",target="42000")), ["好友测试"])
+
     def test_protocol_and_attachment_representations(self):
         self.assertEqual(file_link_request("把《模板.docx》关联到待办 #21"), (21, "《模板.docx》"))
         self.assertEqual(file_link_request("为事项「提交报告」关联模板.docx"), ("提交报告", "模板.docx"))
-        self.assertEqual(conversation_uri("private", "42000"), "tencent://message/?uin=42000&Menu=yes")
-        self.assertIn("chat_type=group&uin=42000", conversation_uri("group", 42000))
-        if os.name == "nt":
-            with patch("winreg.OpenKey"), patch("winreg.QueryValueEx"), patch("os.startfile") as launch:
-                result = open_conversation(dict(channel="QQ", kind="private", target="42000"))
-                launch.assert_called_once_with(conversation_uri("private", "42000"))
-                self.assertIn("对应会话", result)
         for kind, target in [("private", "42&other"), ("group", -1), ("current", 42000)]:
             with self.assertRaises(ValueError):
-                conversation_uri(kind, target)
+                open_conversation(dict(channel="QQ",kind=kind,target=target))
         card = source_text([{"type": "file", "data": {"file_name": "报告.pdf", "file_id": "id-not-local"}}])
         self.assertEqual(card, "[file 报告.pdf]")
         notice = dict(

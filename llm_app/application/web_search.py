@@ -167,7 +167,8 @@ class WebSearchAnswerer:
     async def answer(self, messages: list[Message], *, text: str,
                      options: GenerationOptions | None = None, memory: str = "") -> ModelReply:
         explicit = self.is_command(text)
-        if not explicit and not self.automatic_search:
+        from .search_decision import local_request
+        if not explicit and (not self.automatic_search or local_request(text)):
             return await generate_final(self.model, contextualize(messages, memory), options)
         if not self.policy.enabled:
             raise SearchError(self.policy.unavailable_reason or "联网搜索已关闭，请在 config.py 开启 WEB_SEARCH_ENABLED 并重启对应入口。")

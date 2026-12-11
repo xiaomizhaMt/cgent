@@ -67,16 +67,22 @@ class _QQWindow:
 
     def search(self, number, kind, saved_name):
         walker = self.api.ControlViewWalker
-        fields = [el for el in self.nodes(self.root, self.u.UIA_EditControlTypeId)
-                  if not el.CurrentIsOffscreen and not el.CurrentIsPassword
-                  and "main-search__search-input" in walker.GetParentElement(el).CurrentClassName.split()]
-        if len(fields) != 1:
-            raise ValueError("未找到 QQ 主窗口的搜索框，请打开消息页后重试。")
-        field = fields[0]
-        value = field.GetCurrentPattern(self.u.UIA_ValuePatternId).QueryInterface(self.u.IUIAutomationValuePattern)
+        def search_box():
+            fields = [el for el in self.nodes(self.root, self.u.UIA_EditControlTypeId)
+                      if not el.CurrentIsOffscreen and not el.CurrentIsPassword
+                      and "main-search__search-input" in walker.GetParentElement(el).CurrentClassName.split()]
+            if len(fields) != 1:
+                raise ValueError("未找到 QQ 主窗口的搜索框，请打开消息页后重试。")
+            field = fields[0]
+            return field, field.GetCurrentPattern(self.u.UIA_ValuePatternId).QueryInterface(self.u.IUIAutomationValuePattern)
+        field, value = search_box()
         if value.CurrentValue not in ("", number):
             raise ValueError("QQ 搜索框已有内容，请完成当前搜索后再打开会话。")
         self.invoke(walker.GetParentElement(field))
+        time.sleep(.25)
+        field, value = search_box()
+        if value.CurrentValue not in ("",number):
+            raise ValueError("QQ 正在进行其他搜索，请稍后重试。")
         field.SetFocus()
         value.SetValue(number)
         match_number = re.compile(r"(?<![0-9])" + number + r"(?![0-9])")
@@ -119,25 +125,34 @@ def open_conversation(row):
     from comtypes import COMError, CoInitialize, CoUninitialize
     from comtypes.client import CreateObject, GetModule
 
-    windows = [w for w in _windows(include_hidden=True) if w.exe.casefold()=="qq.exe" and w.title=="QQ"]
-    if len(windows) != 1:
-        raise ValueError("请打开来源账号的 QQ 主窗口。" if not windows else "检测到多个 QQ 主窗口，请在来源账号中搜索 " + number)
-    win = windows[0]
-    user = ctypes.windll.user32
-    hwnd = wintypes.HWND(win.hwnd)
-    if user.IsIconic(hwnd) or not user.IsWindowVisible(hwnd):
-        user.ShowWindowAsync(hwnd, 9)
-    foreground = bool(user.SetForegroundWindow(hwnd))
     CoInitialize()
     try:
         u = GetModule("UIAutomationCore.dll")
-        window = _QQWindow(CreateObject(u.CUIAutomation, interface=u.IUIAutomation), u, win)
+        api = CreateObject(u.CUIAutomation, interface=u.IUIAutomation)
+        windows = []
+        for w in _windows(include_hidden=True):
+            if w.exe.casefold() != "qq.exe" or w.title != "QQ":
+                continue
+            root = api.ElementFromHandle(w.hwnd)
+            if root.FindFirst(u.TreeScope_Descendants, api.CreatePropertyCondition(
+                    u.UIA_ClassNamePropertyId, "q-search main-search__search-input")):
+                windows.append(w)
+        if len(windows) != 1:
+            raise ValueError("请打开来源账号的 QQ 消息页。" if not windows else "有多个 QQ 账号窗口，请在来源账号中搜索 " + number)
+        win = windows[0]
+        user = ctypes.windll.user32
+        hwnd = wintypes.HWND(win.hwnd)
+        if user.IsIconic(hwnd) or not user.IsWindowVisible(hwnd):
+            user.ShowWindowAsync(hwnd, 9)
+        foreground = bool(user.SetForegroundWindow(hwnd))
+        window = _QQWindow(api, u, win)
         names = set(row.get("verified_names", ()))
         recent = window.recent(names) if names else []
         result_label = ""
         if len(recent) == 1:
             item, label = recent[0]
-            window.invoke(item)
+            if label not in window.headers():
+                window.invoke(item)
             expected = {label}
         else:
             expected, result_label = window.search(number, row["kind"], row.get("name", ""))

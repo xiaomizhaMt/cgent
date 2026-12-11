@@ -33,7 +33,7 @@ class Control:
         return ("按钮" if self.kind == "button" else "输入框") + " · " + (self.name[:80] or "无名称")
 
 
-def _windows():
+def _windows(*, include_hidden=False):
     import sys
 
     if sys.platform != "win32":
@@ -63,7 +63,7 @@ def _windows():
 
     @callback
     def collect(hwnd, _):
-        if visible(hwnd):
+        if include_hidden or visible(hwnd):
             label = ctypes.create_unicode_buffer(600)
             pid = wintypes.DWORD()
             owner(hwnd, ctypes.byref(pid))

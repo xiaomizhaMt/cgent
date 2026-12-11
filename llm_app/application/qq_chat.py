@@ -82,6 +82,14 @@ class QQChatService:
         self._last_reply = {}
         self.completed_replies = 0
         self.failed_replies = 0
+        self.reply_activity = ""
+
+    def activity(self, target, message):
+        self.reply_activity = f"{time.strftime('%H:%M:%S')} · {target} · {message}"
+
+    @property
+    def replying(self):
+        return self.active_target is not None or not self._queue.empty()
 
     def connection_changed(self, connected: bool, self_id: int = 0):
         self.epoch += 1
@@ -91,6 +99,7 @@ class QQChatService:
             if self.self_id and self.self_id != self_id:
                 # 同一接口切换账号时，不能沿用另一个账号的聊天历史。
                 self.histories.clear()
+                self.reply_activity = ""
                 self._seen.clear()
                 self.paused.clear()
                 self._own_message_ids.clear()
@@ -201,11 +210,16 @@ class QQChatService:
 
         # 本地收件箱也遵守账号范围、去重和时效；暂停自动回复仍能查看新消息。
         if self.on_incoming is not None and self.connected:
-            if self.on_incoming(message) is False:return
+            if self.on_incoming(message) is False:
+                self.activity(message.target, "已收录过的实时事件")
+                return
         if not self.connected or not self.enabled or message.target in self.paused:
+            if self.connected:
+                self.activity(message.target, "此会话已由人工接管" if message.target in self.paused else "收件时自动回复已关闭")
             return
         text = self._trigger_text(message)
         if not text:
+            self.activity(message.target, "未满足该会话的触发条件")
             return
         if len(text) > self.policy.max_input_chars:
             self.log(f"[忽略] {message.target} 输入过长。")
@@ -218,8 +232,10 @@ class QQChatService:
         job = ReplyJob(message, self.epoch, self.revisions.get(message.target, 0), time.monotonic())
         try:
             self._queue.put_nowait(job)
+            self.activity(message.target, "已入队，等待模型")
             self.log(f"[收到] {message.target}，已加入生成队列。")
         except asyncio.QueueFull:
+            self.activity(message.target, "回复队列已满")
             self.log("[忽略] 等待队列已满，没有启动额外模型进程。")
 
     def _current(self, job):
@@ -252,6 +268,7 @@ class QQChatService:
             job = await self._queue.get()
             try:
                 if not self._current(job):
+                    self.activity(job.message.target, "账号、开关或有效期已变化，本条已停止")
                     continue
                 delay = self.policy.reply_interval - (
                     time.monotonic() - self._last_reply.get(job.message.target, 0)
@@ -262,6 +279,7 @@ class QQChatService:
                     continue
                 messages = self._messages(job.message)
                 self.active_target = job.message.target
+                self.activity(job.message.target, "正在生成回复")
                 # 回答策略负责搜索等前置处理，QQ 用例只管理目标、历史和发送。
                 # 整个策略属于同一个可取消任务，暂停时也会取消尚未完成的网络读取。
                 generation = (self.answerer.answer(messages, text=job.message.text)
@@ -273,10 +291,12 @@ class QQChatService:
                     if self.stopping:
                         raise
                     self.log("[取消] 本轮生成已停止，未发送回复。")
+                    self.activity(job.message.target, "生成已取消")
                     continue
                 finally:
                     self.active_generation = None
                 if not self._current(job):
+                    self.activity(job.message.target, "生成后状态已变化，未发送")
                     self.log("[丢弃] 状态已变化，本轮结果不再发送。")
                     continue
 
@@ -293,6 +313,7 @@ class QQChatService:
                     body = body[:budget - len(suffix)] + suffix
                 text = self.policy.reply_prefix + body
                 if self.policy.dry_run:
+                    self.activity(job.message.target, "仅预览")
                     self.log(f"[预览，不发送] {job.message.target}\n{text}\n")
                 else:
                     # 目标取自已检查的消息事件，绝不让模型指定 QQ 号或群号。
@@ -305,6 +326,7 @@ class QQChatService:
                     sent_id = await self.sender.send_text(job.message.target, text)
                     self._remember(self._own_message_ids, (job.message.target, sent_id))
                     self.log(f"[已发送] {job.message.target}，message_id={sent_id}")
+                    self.activity(job.message.target, f"QQ 已返回发送回执 {sent_id}")
                 self._last_reply[job.message.target] = time.monotonic()
                 self.completed_replies += 1
                 if self._current(job):
@@ -316,6 +338,8 @@ class QQChatService:
                 raise
             except Exception as exc:
                 self.failed_replies += 1
+                reason = str(exc).splitlines()[0][:140] if str(exc) else type(exc).__name__
+                self.activity(job.message.target, "回复失败 · " + reason)
                 # 诊断只显示在本地，不把堆栈、模型路径等错误发给 QQ 联系人。
                 self.log(f"[失败，未重试] {type(exc).__name__}: {exc}")
             finally:

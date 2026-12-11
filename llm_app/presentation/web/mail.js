@@ -86,8 +86,12 @@ window.cgentMail = function ({
       jump.onclick = async (event) => {
         event.preventDefault();
         if (window.getSelection()?.toString()) return;
+        if (jump.getAttribute("aria-busy") === "true") return;
+        jump.setAttribute("aria-busy", "true");
+        hint.textContent = "正在 QQ 中定位会话…";
         try { hint.textContent = await call("mail_open_qq", { id: e.id }); }
         catch (error) { hint.textContent = error.message; }
+        finally { jump.removeAttribute("aria-busy"); }
       };
       hint.setAttribute("role", "status");
       parent.append(jump, hint);
