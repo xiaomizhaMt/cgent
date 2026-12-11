@@ -477,6 +477,7 @@ dialog button:not(.primary) {
 .execution-record { margin: 4px 0; min-width: 0; }
 .run-step > .execution-record { flex: 0 1 100%; }
 .execution-record > summary { max-width: 100%; }
+#messages .execution-record { margin: 4px 0; padding: 0; border: 0; }
 .execution-record .fold-body { padding: 4px 0 5px; }
 .execution-output { padding: 10px 12px; border-radius: 9px; background: var(--wash); color: var(--ink); }
 .execution-output pre { margin: 0 0 5px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 16em; overflow: auto; }
@@ -485,6 +486,9 @@ dialog button:not(.primary) {
 .deadline-card { padding: 12px 14px; border-radius: 10px; background: var(--wash); margin-block: 8px; }
 .deadline-card input { max-width: 100%; }
 .deadline-card .resource-actions { align-items: end; }
+.deadline-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#taskContent .deadline-heading .source-link { background: transparent; margin: 0; padding: 2px 4px; }
+.deadline-card .resource-actions { margin-bottom: 0; }
 .deadline-card label { display: grid; gap: 3px; }
 .linked-file { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 6px 0; }
 .linked-file strong { overflow-wrap: anywhere; }
@@ -493,7 +497,7 @@ dialog button:not(.primary) {
 .resource-manual summary { cursor: pointer; color: var(--muted); }
 .qq-original { display: block; border-radius: 8px; color: inherit; text-decoration: none; }
 .qq-original:hover pre { background: var(--wash); }
-.qq-original:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.qq-original:focus-visible { outline: 2px solid var(--rust); outline-offset: 3px; }
 .qq-original + [role="status"]:empty { display: none; }
 @media (max-width: 490px) {
   .resource-input-row { grid-template-columns: minmax(0,1fr); }

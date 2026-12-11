@@ -2,6 +2,7 @@
 window.cgentMail = function ({
   $,
   make,
+  activity,
   call,
   run,
   clicks,
@@ -159,12 +160,17 @@ window.cgentMail = function ({
       if (decision === "accept" && !input.reportValidity()) return;
       detail(await run("task_deadline", { id: t.id, proposal: p.id, decision, value: input.value }));
     };
-    box.append(make("strong", "截止时间待确认"), note(p.basis),
-      btn("依据 · 原文 #" + p.mail_id, async () => source(modal("聊天原文 #" + p.mail_id),
-        await call("mail_source", { id: p.mail_id }), p.quote)));
+    const heading = make("div", undefined, "deadline-heading");
+    const sourceButton = btn("原文 #" + p.mail_id, async () => source(modal("聊天原文 #" + p.mail_id),
+      await call("mail_source", { id: p.mail_id }), p.quote));
+    sourceButton.className = "source-link";
+    heading.append(make("strong", "截止时间待确认"), sourceButton);
+    box.append(heading, note(p.basis));
     const actions = make("div", undefined, "resource-actions");
-    actions.append(field("建议截止", input), btn("确认截止时间", () => decide("accept")),
-      btn("忽略建议", () => decide("dismiss")));
+    input.setAttribute("aria-label", "建议截止");
+    const accept = btn("确认截止时间", () => decide("accept"));
+    accept.className = "primary";
+    actions.append(input, accept, btn("忽略建议", () => decide("dismiss")));
     box.append(actions);
     parent.append(box);
   }
@@ -253,14 +259,15 @@ window.cgentMail = function ({
         detail(await run("task_opened", { id: t.id })),
       ),
     );
-    const manual = make("details", undefined, "resource-manual");
-    manual.append(make("summary", "手动关联资料"), bar);
+    const manual = make("details", undefined, "resource-manual panel-fold"), manualFields = make("div", undefined, "fold-body");
+    manualFields.append(bar);
+    manual.append(activity.disclosure("手动关联资料", "file"), manualFields);
     root.append(manual);
     const linkRow = make("div", undefined, "resource-input-row");
     linkRow.append(url, btn("关联网址", async () =>
       detail(await run("task_url", { id: t.id, url: url.value }))
     ));
-    manual.append(linkRow);
+    manualFields.append(linkRow);
     const find = make("input"),
       hits = make("div");
     find.placeholder = "例如 操作系统 或 实验模板";
@@ -289,7 +296,7 @@ window.cgentMail = function ({
           );
       }),
     );
-    manual.append(searchRow, hits);
+    manualFields.append(searchRow, hits);
     if (t.status !== "open") {
       root.append(
         note(t.status === "done" ? "已标记完成。" : "已取消，保留原文。"),
@@ -430,8 +437,18 @@ window.cgentMail = function ({
   setInterval(alerts, 15000);
   function update(s) {
     const oldAccount = state.account,
-      oldWx = state.wxProfile;
+      oldWx = state.wxProfile, priorBatches = state.reviewBatches;
     state = s;
+    if (priorBatches !== s.reviewBatches) {
+      const list = $("reviewBatches");
+      const opened = new Set([...list.querySelectorAll("details[open]")].map(d => d.dataset.part));
+      $("reviewDetails").hidden = !s.reviewBatches?.length;
+      list.replaceChildren(...(s.reviewBatches || []).slice().reverse().map(entry => {
+        const view = activity.recordView(entry);
+        if (opened.has(view.dataset.part)) view.open = true;
+        return view;
+      }));
+    }
     if (
       oldAccount !== undefined &&
       (s.account !== oldAccount || s.wxProfile !== oldWx)

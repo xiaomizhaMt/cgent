@@ -35,7 +35,8 @@
 <details id="syncInfo"><summary>关闭期间的消息 · 补收进度</summary><p id="recoveryNotes" class="note"></p><button id="retrySync">重新检查历史</button><div class="list" id="syncCoverage"></div></details>
 <div id="agendaAlerts" role="status"></div><div id="pendingChanges"></div>
 <div class="bar"><label>显示 <select id="taskFilter"><option>全部未完成</option><option>待我回复</option><option>等对方回复</option><option>已完成／已取消</option></select></label></div>
-<div class="bar"><button id="triageNow">现在整理</button><span class="note" id="triageState"></span></div><div id="inboxTodos"></div>
+<div class="bar"><button id="triageNow">现在整理</button><span class="note" id="triageState"></span></div>
+<details id="reviewDetails" hidden><summary>最近整理记录</summary><div id="reviewBatches"></div></details><div id="inboxTodos"></div>
 <details id="mailArchive"><summary>查找聊天原文</summary><div class="bar"><input id="mailQuery" aria-label="原文或会话关键词" placeholder="原文或会话关键词"><button id="searchMail">查找</button><button id="olderMail" hidden>更早记录</button></div><div id="mailMatches" class="list"></div></details>
 <h3>最近消息</h3><div class="list" id="inbox"></div><div class="bar"><button id="readSelectedMail" disabled>查看所选消息原文</button><button id="clearMail">清空本机收件和待办</button></div></section>
 <section id="schedules" class="pane toolpane"><h2>定时任务</h2>

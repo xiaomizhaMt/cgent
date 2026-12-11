@@ -152,6 +152,7 @@ class IncomingMessage:
     target_name: str = ""
     source_text: str = ""
     sender_name: str = ""
+    file_names: tuple[str, ...] | None = None
 
     def __post_init__(self):
         if not isinstance(self.target, ChatTarget) or not isinstance(self.message_id, str) or not self.message_id:

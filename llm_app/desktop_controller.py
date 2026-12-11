@@ -19,6 +19,7 @@ from .application.desktop import Source
 from .application.desktop_intent import dispatch, qq_support_intent, setting_request
 from .application.file_lookup import explicit_path, file_query
 from .application.inbox_query import inbox_query
+from .application.inbox_review import file_link_request
 from .activity import RunActivity, observer, step
 from .adapters.context_meter import measure
 from .application.durable_memory import memory_command, explicit_preference, supplement
@@ -356,7 +357,8 @@ class Controller:
             inbox=self.mail.items,
             todos=self.mail.todos,
             pendingMail=self.mail.remaining,
-            triageStatus=self.mail.status,
+            reviewBatches=self.mail.last_batches if tuple(self.mail.scopes()) == self.mail.batch_scopes else [],
+            triageStatus=self.mail.status if not self.mail.batch_scopes or tuple(self.mail.scopes()) == self.mail.batch_scopes else "",
             autoTriage=self.mail.auto_tasks,
             collectMail=self.mail.collect,
             coverage=self.mail.coverage,
@@ -535,14 +537,14 @@ class Controller:
             result = self.retry_qq()
             self.add("tool", result)
             return {"message": result}
-        named = re.fullmatch(r"(?:请帮我|帮我|请)?(?:把|将)?(.+?)(?:关联|绑定|添加|附加)(?:到|至|给)\s*(?:待办|事项|任务)\s*[#＃]?(\d+)[。！ ]*", text)
-        if not named:
-            reverse = re.fullmatch(r"(?:请帮我|帮我|请)?(?:给|为)?(?:待办|事项|任务)\s*[#＃]?(\d+)\s*(?:关联|绑定|添加|附加)\s*(.+?)[。！ ]*", text)
-            if reverse:
-                tid, query = int(reverse[1]), reverse[2]
-        else:
-            tid, query = int(named[2]), named[1]
-        if named or reverse:
+        link_request = file_link_request(text)
+        if link_request:
+            tid, query = link_request
+            if isinstance(tid, str):
+                matches = [t["id"] for t in self.mail.db.tasks(self.mail.scopes(), limit=-1) if t["title"] == tid]
+                if len(matches) != 1:
+                    raise ValueError("请用待办编号指定事项。" + (" 同名事项：" + "、".join(f"#{i}" for i in matches) if matches else ""))
+                tid = matches[0]
             result = await self.mail.attach_named(tid, query)
             message = ("请核对同名文件的来源" if result["fileChoices"] else "已关联指定文件") + f" · 查看事项 #{tid} 原文"
             self.add("tool", message, contextual=False)
@@ -1240,8 +1242,7 @@ class Controller:
                     scopes = self.mail.scopes()
 
                     async def clear_mail():
-                        self.mail.db.clear(scopes)
-                        self.mail.refresh()
+                        self.mail.clear(scopes)
                         return "已清空所选 QQ 账号和微信资料的本机收件及待办。"
 
                     return t.plan(

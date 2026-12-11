@@ -15,7 +15,8 @@ from llm_app.adapters.assistant_store import DesktopStore
 from llm_app.adapters.mail_store import MailStore
 from llm_app.adapters.onebot import parse_message, source_text
 from llm_app.adapters.qq_navigation import conversation_uri, open_conversation
-from llm_app.application.inbox_review import file_candidates, review_batch, ReviewFormatError
+from llm_app.application.inbox_review import file_link_request, review_batch, ReviewFormatError
+from llm_app.mail_materials import file_candidates
 from llm_app.contracts import ModelReply
 from llm_app.desktop_mail import MailDesk
 
@@ -151,6 +152,8 @@ class InboxReviewTests(IsolatedAsyncioTestCase):
         self.assertEqual(details["deadline_proposal"]["proposed"],"2026-12-14")
 
     def test_protocol_and_attachment_representations(self):
+        self.assertEqual(file_link_request("把《模板.docx》关联到待办 #21"), (21,"《模板.docx》"))
+        self.assertEqual(file_link_request("为事项「提交报告」关联模板.docx"), ("提交报告","模板.docx"))
         self.assertEqual(conversation_uri("private","42000"),"tencent://message/?uin=42000&Menu=yes")
         self.assertIn("chat_type=group&uin=42000", conversation_uri("group",42000))
         if os.name == "nt":
@@ -163,6 +166,12 @@ class InboxReviewTests(IsolatedAsyncioTestCase):
                 conversation_uri(kind,target)
         card=source_text([{"type":"file","data":{"file_name":"报告.pdf","file_id":"id-not-local"}}])
         self.assertEqual(card,"[file 报告.pdf]")
+        notice = dict(post_type="notice",notice_type="group_upload",self_id=12000, group_id=42000,
+                      user_id=12345,time=100,file={"name":"图纸.pdf","id":"remote"})
+        uploaded = parse_message(notice,12000)
+        self.assertEqual((uploaded.target.kind,uploaded.source_text,uploaded.text),("group","[file 图纸.pdf]",""))
+        self.assertEqual(uploaded.message_id, parse_message(notice,12000).message_id)
+        self.assertIsNone(parse_message(notice,55555))
         raw="[CQ:file,name=A&#44;B.pdf,id=opaque]"
         qq=parse_message(dict(post_type="message", message_type="private", self_id=12000,
                         user_id=42000, message_id=1, message=raw),12000)
@@ -170,6 +179,10 @@ class InboxReviewTests(IsolatedAsyncioTestCase):
         files=file_candidates([dict(id=1,text=qq.source_text),dict(id=2,text="请按《评分细则.docx》完成")])
         self.assertEqual(files["1:0"],dict(source=1,name="A,B.pdf",kind="聊天附件"))
         self.assertEqual(files["2:0"]["kind"],"提及文件")
+        typed = file_candidates([dict(id=3, text="[file 模板.docx]",file_names="[]")])
+        self.assertEqual(typed["3:0"]["kind"],"提及文件")
+        native = file_candidates([dict(id=3,text="[file a]b.docx]",file_names='["a]b.docx"]')])
+        self.assertEqual(native["3:0"],dict(source=3,name="a]b.docx",kind="聊天附件"))
 
     async def test_closed_session_cannot_commit_inflight_result(self):
         mid=self.append("测试")

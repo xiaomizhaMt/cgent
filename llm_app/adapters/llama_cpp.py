@@ -114,8 +114,9 @@ class _GenerationSpan(Extension):
 
 
 class LlamaCppBackend:
-    supports_json_schema = True
     """异步模型客户端。锁使同一个实例一次只运行一个模型进程。"""
+
+    supports_json_schema = True
 
     def __init__(self, settings: LlamaSettings):
         self.settings = settings

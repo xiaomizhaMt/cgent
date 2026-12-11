@@ -5,6 +5,13 @@ import re
 from uuid import uuid5, NAMESPACE_URL
 
 
+def deadline_value(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d\d-\d\d(?:T\d\d:\d\d)?", value):
+        raise ValueError("截止日期格式无效。")
+    datetime.fromisoformat(value)
+    return value
+
+
 def appointment(text, stamp):
     """只推导原文有日期和可辨认钟点的时间段；其他期限保留原话。"""
     base = datetime.fromtimestamp(stamp).date()

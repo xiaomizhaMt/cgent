@@ -1,13 +1,16 @@
 """OneBot v11 适配器：把平台事件转换成通用 IncomingMessage，并发送纯文本。"""
 import asyncio
+import hashlib
 import json
 import math
+import re
 import time
 import uuid
 from typing import Callable
 from urllib.parse import urlsplit
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidHeaderValue, InvalidStatus
+from ..mail_materials import attachment_names, file_name
 from ..contracts import ChatTarget, IncomingMessage, MessageConnectionError, qq_number
 
 
@@ -65,16 +68,40 @@ def source_text(message):
         elif k=="at":parts.append("@"+str(d.get("qq","")))
         elif k=="reply":parts.append("[引用消息 "+str(d.get("id",""))+"]")
         elif k=="file":
-            name = d.get("name") or d.get("file_name") or d.get("filename")
+            name = file_name(d)
             parts.append("[file " + str(name) + "]" if name else "[file]")
         else:parts.append("["+str(k or "消息段")+(" "+str(d["name"]) if d.get("name") else "")+"]")
     return "".join(parts)
+
+
+def _file_notice(event, self_id):
+    group = event.get("notice_type") == "group_upload"
+    try:
+        owner = qq_number(event["self_id"])
+        sender = qq_number(event["user_id"])
+        target = ChatTarget("group", event["group_id"]) if group else ChatTarget("private", sender)
+        file = event["file"]
+        name = file["name"]
+        fid = file.get("id") or (file.get("url") if not group else None)
+        stamp = float(event["time"])
+        if (owner != self_id or not group and sender == owner or not isinstance(name, str) or not 0 < len(name.strip()) <= 255
+                or not isinstance(fid, (str, int)) or not fid or not math.isfinite(stamp) or stamp <= 0):
+            return None
+    except (ValueError, KeyError, TypeError, OverflowError):
+        return None
+    # 通知只有文件 ID。将其用于本地去重，不能当作可访问的文件路径。
+    fingerprint = hashlib.sha256(f"{sender}:{stamp}:{fid}".encode()).hexdigest()[:24]
+    return IncomingMessage(target, "file:" + fingerprint, sender, "", False, sender == owner, stamp,
+                           source_text=source_text([{"type":"file", "data":{"name":name}}]), file_names=(name,))
+
 
 def parse_message(event: dict, self_id: int) -> IncomingMessage | None:
     """解析文字、@ 和戳一戳；媒体内容本身不会传给文字模型。"""
     if not isinstance(event, dict):
         return None
     if event.get("post_type") == "notice":
+        if event.get("notice_type") in ("group_upload", "offline_file"):
+            return _file_notice(event, self_id)
         return _parse_poke_notice(event, self_id)
     if event.get("post_type") not in ("message", "message_sent"):
         return None
@@ -129,7 +156,6 @@ def parse_message(event: dict, self_id: int) -> IncomingMessage | None:
                 has_poke = True
     elif isinstance(message, str):
         # 兼容 CQ 字符串格式。推荐在 QQ 接入工具中选择“消息段数组”。
-        import re
         mentioned = bool(re.search(r"\[CQ:at,qq=" + str(self_id) + r"(?:,|\])", message))
         has_poke = bool(re.search(r"\[CQ:poke(?:,|\])", message))
         text = re.sub(r"\[CQ:[^\]]*\]", "", message)
@@ -154,6 +180,7 @@ def parse_message(event: dict, self_id: int) -> IncomingMessage | None:
     return IncomingMessage(target, str(message_id), sender_id, text, mentioned, from_self, timestamp,
                            poked_self=poked_self, target_name=name[:100] if isinstance(name,str) else "",
                            source_text=source_text(message),
+                           file_names=attachment_names(message),
                            sender_name=str((sender or {}).get("card") or (sender or {}).get("nickname") or "")[:120] if isinstance(sender,dict) else "")
 
 class OneBotClient:

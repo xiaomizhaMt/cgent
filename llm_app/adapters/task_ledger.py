@@ -6,8 +6,8 @@ import unicodedata
 from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
-from ..agenda import appointment, valid_interval
-from ..application.inbox_review import deadline_value, file_candidates
+from ..agenda import appointment, deadline_value, valid_interval
+from ..mail_materials import file_candidates
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS task_events(id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE,
@@ -38,6 +38,7 @@ def upgrade(db):
     db.execute("INSERT OR IGNORE INTO task_sequence VALUES(1,(SELECT COALESCE(MAX(id),0) FROM todos))")
     for table, fields in {
         "mail": {
+            "file_names": "TEXT",
             "origin": "TEXT NOT NULL DEFAULT 'live'",
             "author": "TEXT NOT NULL DEFAULT ''",
             "retry_after": "REAL NOT NULL DEFAULT 0",
@@ -130,6 +131,10 @@ class TaskLedger:
             return False
         if db.execute("SELECT 1 FROM todos WHERE id=? AND deadline_at=?",(tid, proposed)).fetchone():
             return False
+        if db.execute("""SELECT 1 FROM deadline_proposals p JOIN mail newer ON newer.id=p.mail_id
+                JOIN mail src ON src.id=? WHERE p.task_id=? AND (newer.stamp,newer.id)>(src.stamp,src.id)
+                LIMIT 1""", (mid,tid)).fetchone():
+            return False
         db.execute("UPDATE deadline_proposals SET status='superseded' WHERE task_id=? AND status='pending'", (tid,))
         db.execute("INSERT INTO deadline_proposals(task_id,mail_id,proposed,basis,quote) VALUES(?,?,?,?,?)",
                    (tid, mid, deadline_value(proposed), basis, quote))
@@ -152,7 +157,7 @@ class TaskLedger:
 
     @staticmethod
     def attach_source_file(db, tid, file):
-        row = db.execute("""SELECT s.id,s.text FROM todos t JOIN mail m ON m.id=t.mail_id JOIN mail s ON
+        row = db.execute("""SELECT s.id,s.text,s.file_names FROM todos t JOIN mail m ON m.id=t.mail_id JOIN mail s ON
               (s.channel,s.account,s.kind,s.target)=(m.channel,m.account,m.kind,m.target)
               WHERE t.id=? AND s.id=?""", (tid, file["source"])).fetchone()
         if not row or file not in file_candidates([row]).values():
@@ -352,11 +357,13 @@ class TaskLedger:
         if name:
             where.append("instr(lower(text),lower(?))>0")
             args.append(name)
-        else:
-            where.append("(text LIKE '%[file %' OR text LIKE '%文件%' OR text LIKE '%[CQ:file,%' OR text LIKE '%.%')")
         with self.db() as db:
-            return [dict(x) for x in db.execute("SELECT id,text FROM mail WHERE " + " AND ".join(where)
-                       + " ORDER BY stamp DESC,id DESC LIMIT 24", args)]
+            query = "SELECT id,text,file_names FROM mail WHERE " + " AND ".join(where) + " ORDER BY stamp DESC,id DESC"
+            if not name:
+                # 走会话时间索引。即使这个会话从未发过附件，每批也只检查最近一小页原文。
+                query = ("SELECT id,text,file_names FROM (" + query + " LIMIT 80) WHERE text LIKE '%[file %' "
+                         "OR text LIKE '%文件%' OR text LIKE '%[CQ:file,%' OR text LIKE '%.%' LIMIT 24")
+            return [dict(x) for x in db.execute(query, args)]
 
     def supplement_task(self, scopes, tid, plans):
         changed = 0
@@ -366,7 +373,9 @@ class TaskLedger:
             if task["status"] != "open":
                 raise ValueError("这件事项已经结束。")
             for p in plans:
-                if p["for"] not in (0, tid) or p["source"] != task["mail_id"] or p["candidates"]:
+                evidence = db.execute("SELECT 1 FROM task_events WHERE task_id=? AND mail_id=?",
+                                      (tid,p["source"])).fetchone()
+                if p["for"] not in (0, tid) or not evidence or p["candidates"]:
                     continue
                 for file in p["files"]:
                     changed += self.attach_source_file(db, tid, file)
@@ -388,7 +397,7 @@ class TaskLedger:
             messages = [
                 dict(x)
                 for x in db.execute(
-                    """SELECT id,direction,substr(text,1,500) AS text FROM mail WHERE
+                    """SELECT id,direction,substr(text,1,500) AS text,file_names FROM mail WHERE
                 (channel,account,kind,target)=(?,?,?,?) AND (stamp<? OR stamp=? AND id<?) ORDER BY stamp DESC,id DESC LIMIT 6""",
                     (*key, r["stamp"], r["stamp"], r["id"]),
                 )

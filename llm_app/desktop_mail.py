@@ -9,7 +9,8 @@ from pathlib import Path
 from .adapters.mail_store import MailStore
 from .activity import step
 from .application.mail_assistant import draft_reply
-from .application.inbox_review import BATCH_SIZE, ReviewFormatError, batches, file_candidates, review_batch
+from .application.inbox_review import BATCH_SIZE, ReviewFormatError, batches, review_batch
+from .mail_materials import file_candidates
 
 
 class MailDesk:
@@ -21,6 +22,9 @@ class MailDesk:
         self.wx_profile = owner.prefs.get("wx_profile", "本机微信")
         self.wx_auto = False
         self.status = ""
+        self.last_batches = []
+        self.batch_scopes = ()
+        self._generation = 0
         self.items = []
         self.todos = []
         self.remaining = 0
@@ -44,6 +48,12 @@ class MailDesk:
         return bool(
             r and r.chat and r.chat.connected and str(r.chat.self_id) == dict(self.scopes()).get("QQ")
         )
+
+    def clear(self, scopes):
+        self.db.clear(scopes)
+        self._generation += 1
+        self.last_batches, self.batch_scopes, self.status = [], (), ""
+        self.refresh()
 
     def refresh(self):
         scopes = self.scopes()
@@ -86,6 +96,7 @@ class MailDesk:
             "outgoing" if e.from_self else "incoming",
             e.target.kind == "private" or e.mentioned_self or e.poked_self,
             author=e.sender_name,
+            file_names=e.file_names,
         )
         if self.collect and row is None:
             return False
@@ -145,7 +156,8 @@ class MailDesk:
     async def check_materials(self, tid):
         scopes = self.scopes()
         t = self.db.details(scopes, tid)
-        row = self.db.source(scopes, t["mail_id"])
+        latest = next((e["id"] for e in reversed(t["events"]) if e["action"] != "关联资料"), t["mail_id"])
+        row = self.db.source(scopes, latest)
         context = self.db.follow_context(row)
         context.update(tasks=[{k: t[k] for k in ("id", "title", "quote", "follow", "deadline_at")}],
                        file_sources=self.db.conversation_files(row))
@@ -166,6 +178,8 @@ class MailDesk:
         local = query.startswith("本地文件")
         chat_only = query.startswith("聊天附件")
         name = re.sub(r"^(?:本地文件|聊天附件|附件|文件)(?:[：:\s]+|(?=[《「“\"]|[A-Za-z]:))", "", query).strip(" “”“「」《》\"'")
+        if not name:
+            raise ValueError("请写出文件名或完整路径。")
         path = Path(name)
         if path.is_absolute():
             self.db.resource(scopes, tid, "文件", name)
@@ -248,9 +262,18 @@ class MailDesk:
     async def process(self, scopes, progress, report, *, background=False, ids=None):
         async with self._task_lock:
             rows = self.db.pending(scopes, len(ids) if ids is not None else BATCH_SIZE, ids=ids)
+            generation = self._generation
             def active():
                 return (self.app.session.started and not self.app.closing and all(s in self.scopes() for s in scopes)
-                        and (not background or self.auto_tasks))
+                        and generation == self._generation and (not background or self.auto_tasks))
+
+            def record(*args, **kwargs):
+                entry = report(*args, **kwargs)
+                identity = tuple(self.scopes())
+                previous = self.last_batches if identity == self.batch_scopes else []
+                self.batch_scopes = identity
+                self.last_batches = ([r for r in previous if r["id"] != entry["id"]] + [entry])[-12:]
+                self.app.rev += 1
 
             pending = list(batches(rows))
             while pending and active() and not (background and self.app.gate.locked()):
@@ -258,32 +281,38 @@ class MailDesk:
                 mids = [r["id"] for r in group]
                 title = f"{group[0]['channel']} · {group[0]['name'] or group[0]['target']} · {len(group)} 条"
                 item = "-".join(map(str, mids))
-                report(title, "正在核对待办、跟进、截止建议和相关文件", status="running", sources=mids, item=item)
+                record(title, "正在核对待办、跟进、截止建议和相关文件", status="running", sources=mids, item=item)
                 self.status = f"本轮已整理 {progress['done']} 条 · 正在分析 {title}"
                 self.app.rev += 1
                 try:
                     context = self.db.follow_context(group[0])
                     plans = await review_batch(self.model(), group, context, budget=self.app.cfg.NUM_PREDICT)
                     if not active():
+                        if tuple(self.scopes()) == self.batch_scopes:
+                            record(title, "已停止，原文保留在待整理队列。", status="cancelled", sources=mids, item=item)
                         return 0
                     outcomes = self.db.commit_review(group, plans)
+                except asyncio.CancelledError:
+                    if tuple(self.scopes()) == self.batch_scopes:
+                        record(title, "已停止，原文保留在待整理队列。", status="cancelled", sources=mids, item=item)
+                    raise
                 except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
                     if not active():
                         return 0
                     if isinstance(exc, (ReviewFormatError, ValueError)) and len(group) > 1:
                         mid = len(group) // 2
                         pending[:0] = [group[:mid], group[mid:]]
-                        report(title, "结果未通过校验，拆分后重新核对。", status="retry", sources=mids, item=item)
+                        record(title, "结果未通过校验，拆分后重新核对。", status="retry", sources=mids, item=item)
                         continue
                     for rid in mids:
                         self.db.defer(rid)
                     progress["deferred"] += len(group)
                     reason = ("原文、事项引用或日期未通过校验" if isinstance(exc, (ValueError, ReviewFormatError))
                               else "本地模型调用未完成（" + type(exc).__name__ + "）")
-                    report(title, reason + "，原文已保留，稍后重试。", status="failed", sources=mids, item=item)
+                    record(title, reason + "，原文已保留，稍后重试。", status="failed", sources=mids, item=item)
                 else:
                     progress["done"] += len(outcomes)
-                    report(title, "\n".join(f"#{r['source']}　{r['text']}" for r in outcomes), sources=mids, item=item)
+                    record(title, "\n".join(f"#{r['source']}　{r['text']}" for r in outcomes), sources=mids, item=item)
                 self.status = f"本轮已整理 {progress['done']} 条" + (
                     f" · 延后重试 {progress['deferred']} 条" if progress["deferred"] else "")
                 self.refresh()
@@ -374,7 +403,8 @@ class MailDesk:
             source = f"{label} · {r['channel']} · {r['name'] or r['target']}"
             if query.tasks:
                 role = r["follow"] or ("待核对" if r["ownership"] == "uncertain" else "待我处理")
-                lines.append(f"• [{role}] {r['title']}　{source}　查看事项 #{r['id']} 原文")
+                deadline = " · 截止 " + r["deadline_at"].replace("T", " ") if r["deadline_at"] else ""
+                lines.append(f"• [{role}] {r['title']}{deadline}　{source}　查看事项 #{r['id']} 原文")
             else:
                 lines.append(f"• {source}　{r['preview']}　查看消息 #{r['id']} 原文")
         if query.tasks and pending:
@@ -413,6 +443,8 @@ class MailDesk:
             label = t["follow"] or ("待核对" if t["ownership"] == "uncertain" else "待办")
             lines.append(
                 f"• [{label}] {t['title']}"
+                + (f" · 截止 {t['deadline_at'].replace('T', ' ')}" if t.get("deadline_at") else "")
+                + (f" · 截止待确认 {t['suggested_deadline'].replace('T', ' ')}" if t.get("suggested_deadline") else "")
                 + (f"（{t['due']}）" if t["due"] else "")
                 + (f" · 提醒 {t['remind'].replace('T', ' ')}" if t["remind"] else "")
                 + f"\n  {t['channel']} · {t['name'] or t['target']} · “{t['quote']}” · 查看事项 #{t['id']} 原文"

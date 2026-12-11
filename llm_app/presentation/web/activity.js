@@ -41,6 +41,10 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
         (running ? "正在查看 " : "已查看 ") + (r.imageCount || 1) + " 张图像";
     } else if (label === "运行本地模型" || label === "运行本地图像模型") {
       action = running ? "正在运行模型命令" : "运行了模型命令";
+    } else if (label === "整理收件") {
+      glyph = "messages";
+      const count = (s.records || []).filter(v => v.status === "done").reduce((n,v) => n + v.sources.length, 0);
+      action = (running ? "正在整理收件" : "已整理收件") + (count && !s.omitted ? " · " + count + " 条" : "");
     } else if (label === "查询本机收件记录") {
       glyph = "messages";
       action = running ? "正在查询收件记录" : "查询了收件记录";
@@ -59,6 +63,21 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
     if (s.status === "failed" || s.status === "cancelled")
       action = label + " · " + flags[s.status];
     return { glyph, action };
+  }
+  function recordView(entry, glyph = "messages") {
+    const output = make("div", undefined, "execution-output");
+    output.append(make("pre", entry.output));
+    if (entry.sources?.length && openSource) {
+      const sources = make("div", undefined, "execution-sources");
+      for (const id of entry.sources) {
+        const jump = make("button", "原文 #" + id, "source-link");
+        jump.onclick = () => openSource(id);
+        sources.append(jump);
+      }
+      output.append(sources);
+    }
+    output.append(make("small", flags[entry.status] || ""));
+    return row("record-" + entry.id, "execution-record", entry.title, glyph, [output]);
   }
   function pieces(parent, r, text, live, kind) {
     const steps = r.steps || [];
@@ -86,21 +105,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       const block = make("div", undefined, "run-step");
       if (s.detail) block.append(make("code", s.detail));
       if (s.omitted) block.append(make("small", "另有 " + s.omitted + " 项较早记录"));
-      for (const entry of s.records || []) {
-        const output = make("div", undefined, "execution-output");
-        output.append(make("pre", entry.output));
-        if (entry.sources?.length && openSource) {
-          const sources = make("div", undefined, "execution-sources");
-          for (const id of entry.sources) {
-            const jump = make("button", "原文 #" + id, "source-link");
-            jump.onclick = () => openSource(id);
-            sources.append(jump);
-          }
-          output.append(sources);
-        }
-        output.append(make("small", flags[entry.status] || ""));
-        block.append(row("record-" + entry.id, "execution-record", entry.title, glyph, [output]));
-      }
+      for (const entry of s.records || []) block.append(recordView(entry, glyph));
       if (!s.records?.length && !s.detail && s.label !== "查看图片") {
         block.append(make("small", s.status === "running" ? "等待工具返回结果…" : "这条记录仅保存了执行状态和耗时。"));
       }
@@ -268,5 +273,5 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       d.classList.add("panel-fold");
     }
   }
-  return { disclosure, pieces, liveView, legacyTool, decorate };
+  return { disclosure, pieces, liveView, legacyTool, decorate, recordView };
 };

@@ -4,6 +4,7 @@ import asyncio
 import math
 import time
 from ..contracts import ChatTarget
+from ..mail_materials import attachment_names
 from .onebot import parse_message, source_text
 
 
@@ -134,13 +135,15 @@ class QQHistory:
                             "user_id": uid, idfield: target.number, "target_id": target.number,
                         }
                         e = parse_message(event, int(account))
-                        body = source_text(obj.get("message") or obj.get("raw_message", ""))
+                        message = obj.get("message") or obj.get("raw_message", "")
+                        body = source_text(message)
                         if body:
                             rid = self.db.append(
                                 *key, name, uid, mid, body, ts,
                                 "outgoing" if uid == int(account) else "incoming",
                                 target.kind == "private" or bool(e and e.mentioned_self),
                                 origin="history", author=str(sender.get("card") or sender.get("nickname") or ""),
+                                file_names=e.file_names if e is not None else attachment_names(message),
                                 connection=connection,
                             )
                             added += rid is not None

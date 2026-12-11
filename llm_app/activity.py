@@ -42,8 +42,10 @@ def step(label, detail=""):
     key = uuid4().hex[:12]
     emit("step", key=key, label=label, detail=detail)
     def record(title, output="", *, sources=(), status="done", item="result"):
-        emit("step_record", key=key, record=dict(id=str(item)[:100], title=str(title)[:220],
-             output=str(output)[:2200], sources=list(sources)[:12], status=status))
+        data = dict(id=str(item)[:100], title=str(title)[:220], output=str(output)[:2200],
+                    sources=list(sources)[:12], status=status)
+        emit("step_record", key=key, record=data)
+        return data
     try:
         yield record
     except asyncio.CancelledError:
@@ -129,6 +131,8 @@ class RunActivity:
                         status="cancelled" if p.get("cancelled") else "done" if p["ok"] else "failed",
                         seconds=round(now - s["begin"], 2),
                     )
+                    if s.get("records") and s["status"] != "done":
+                        s["records"] = [dict(r, status=s["status"]) if r["status"] == "running" else r for r in s["records"]]
                     break
 
     def finish(self, status):

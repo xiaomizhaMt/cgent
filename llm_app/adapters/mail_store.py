@@ -2,6 +2,7 @@
 
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
+import json
 import sqlite3
 import time
 from .task_ledger import TaskLedger, upgrade
@@ -62,6 +63,7 @@ class MailStore(TaskLedger):
         *,
         origin="live",
         author="",
+        file_names=None,
         connection=None,
     ):
         if direction not in {"incoming", "outgoing", "unknown"} or not text.strip() or not account:
@@ -69,7 +71,7 @@ class MailStore(TaskLedger):
         with (self.db() if connection is None else nullcontext(connection)) as db:
             c = db.execute(
                 """INSERT OR IGNORE INTO mail(channel,account,kind,target,name,sender,remote_id,text,
-                  stamp,direction,addressed,processed,origin,author) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  stamp,direction,addressed,processed,origin,author,file_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     channel,
                     str(account),
@@ -85,6 +87,7 @@ class MailStore(TaskLedger):
                     0,
                     origin,
                     author,
+                    json.dumps(file_names, ensure_ascii=False) if file_names is not None else None,
                 ),
             )
             return c.lastrowid if c.rowcount else None
@@ -135,7 +138,7 @@ class MailStore(TaskLedger):
                 if mine:
                     where += " AND t.follow!='等对方回复'"
                 sql = f"""WITH matches AS (
-                    SELECT t.id,t.title,t.ownership,t.follow,t.due,m.channel,m.name,m.target,m.stamp,
+                    SELECT t.id,t.title,t.ownership,t.follow,t.due,t.deadline_at,m.channel,m.name,m.target,m.stamp,
                     e.quote,m.id AS source_id,row_number() OVER(PARTITION BY t.id
                     ORDER BY m.stamp DESC,m.id DESC,e.id DESC) AS pos
                     FROM task_events e JOIN todos t ON t.id=e.task_id JOIN mail m ON m.id=e.mail_id

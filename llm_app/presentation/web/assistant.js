@@ -552,6 +552,7 @@
   const board = window.cgentMail({
     $,
     make,
+    activity,
     call,
     run,
     clicks,
