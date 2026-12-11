@@ -10,7 +10,7 @@ from threading import Event, Lock, Thread
 
 PUBLIC = frozenset(
     """state start stop cancel_job turn queue_submit queue_action cancel_plan confirm switch_account auto_reply qq_retry work_targets work_choose work_action work_file computer_start computer_command repair_log open_repair_folder
-files open_file paragraph edit_draft write detach image remove_image
+hardware_sample hardware_options files open_file paragraph edit_draft write detach image remove_image
 act pointer browser_tabs browser_switch browser_act page_source wx_windows wx_bind
 model_view model_read_ui model_apply clear archive archive_entry
 memory_compact memory_toggle memory_options memory_note memory_adjust prompt_library archive_use sidebar message_preset system_preset schedule_create schedule_action schedule_result

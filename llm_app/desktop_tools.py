@@ -124,7 +124,7 @@ class WorkTools:
         if len(self.images) >= 3:
             raise ValueError("本轮最多选择三张图片。")
         self.images.append(image)
-        return dict(name=image.name, preview=image.preview)
+        return dict(name=image.name, preview=image.preview, key=image.key)
 
     async def refresh_windows(self):
         self.windows = await self.desktop.windows()

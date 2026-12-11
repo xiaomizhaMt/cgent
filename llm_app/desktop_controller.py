@@ -22,6 +22,7 @@ from .application.inbox_query import inbox_query
 from .application.inbox_review import file_link_request
 from .activity import RunActivity, observer, step
 from .adapters.context_meter import measure
+from .adapters.hardware_usage import HardwareUsage, METRICS
 from .application.durable_memory import memory_command, explicit_preference, supplement
 from .application.memory_edit import propose_memory_edit
 from .memory_text import SECRET
@@ -50,6 +51,11 @@ class Controller:
         self.cfg, self.no_qq = cfg, no_qq
         self.store = store or DesktopStore(cfg.PROJECT_DIR / ".assistant-runtime")
         self.prefs = self.store.load("preferences", {})
+        saved_metrics = self.prefs.get("header_resources")
+        saved_metrics = saved_metrics if isinstance(saved_metrics, dict) else {}
+        self.header_resources = {k: saved_metrics.get(k, True) is not False for k in ("enabled", *METRICS)}
+        self.hardware = HardwareUsage()
+        self.hardware_lock = asyncio.Lock()
         self.journal = ConversationJournal(self.store.root)
         self.memory = ConversationMemory(self.journal)
         self.memory_enabled = self.prefs.get("memory_enabled", True) is True
@@ -332,6 +338,8 @@ class Controller:
                     await self.session.stop()
         finally:
             self.busy = ""
+            async with self.hardware_lock:
+                await asyncio.to_thread(self.hardware.close)
             self.closing = False
             self.rev += 1
 
@@ -387,6 +395,7 @@ class Controller:
             mode=self.prefs.get("mode", "full"),
             corner=self.prefs.get("corner", "br"),
             sidebarCollapsed=self.prefs.get("sidebar_collapsed", False) is True,
+            headerResources=self.header_resources,
             busy=self.busy,
             wx=self.tools.wechat.target,
             vision=self.tools.vision.ready(),
@@ -515,7 +524,7 @@ class Controller:
             if self.live_run:
                 self.live_run.image_count = len(imgs)
                 self.live_run.images = [
-                    dict(name=i.name, preview=i.preview)
+                    dict(name=i.name, preview=i.preview, key=getattr(i, "key", ""))
                     for i in imgs
                     if isinstance(getattr(i, "preview", None), str)
                 ]
@@ -848,6 +857,23 @@ class Controller:
                 raise ValueError("侧栏开关需要布尔值。")
             self.settings(sidebar_collapsed=collapsed)
             return self.snapshot()
+        if name == "hardware_sample":
+            async with self.hardware_lock:
+                fields = [k for k in METRICS if self.header_resources[k]]
+                if self.closing or not self.header_resources["enabled"] or not fields:
+                    return {}
+                return await asyncio.to_thread(self.hardware.read, fields)
+        if name == "hardware_options":
+            key, value = d.get("key"), d.get("value")
+            if key not in self.header_resources or type(value) is not bool:
+                raise ValueError("硬件占用显示选项无效。")
+            updated = {**self.header_resources, key: value}
+            self.settings(header_resources=updated)
+            self.header_resources = updated
+            if not updated["enabled"] or not any(updated[k] for k in METRICS):
+                async with self.hardware_lock:
+                    await asyncio.to_thread(self.hardware.close)
+            return self.header_resources
         if name == "stop":
             await self.stop()
             return self.snapshot()

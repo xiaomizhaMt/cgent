@@ -333,18 +333,17 @@
       }
     }
     pics.forEach((p, i) => {
-      const c = make("button", undefined, "chip");
-      const image = make("img");
-      image.src = p.preview;
-      image.alt = p.name;
-      c.append(image, document.createTextNode(p.name), iconNode("close"));
-      c.setAttribute("aria-label", "移除图片 " + p.name);
-      c.onclick = async () => {
+      const c = make("span", undefined, "chip"), remove = make("button", undefined, "chip-remove");
+      remove.append(iconNode("close"));
+      c.append(activity.imageButton(p), document.createTextNode(p.name), remove);
+      remove.setAttribute("aria-label", "移除图片 " + p.name);
+      remove.onclick = async () => {
         if (submitting || imageReads) return;
         imageReads++;
         updateSendButton();
         try {
           await call("remove_image", { index: i });
+          activity.forgetImage(p.key);
           pics.splice(i, 1);
           chips();
         } catch (e) {
@@ -529,7 +528,7 @@
       imageReads++;
       updateSendButton();
       try {
-        pics.push(await call("image", { name: "窗口截图.jpg", data: preview.split(",")[1] }));
+        pics.push(activity.rememberImage(await call("image", { name: "窗口截图.jpg", data: preview.split(",")[1] }), preview));
         chips();
       } finally {
         imageReads--;
@@ -618,9 +617,77 @@
     b.setAttribute("aria-label", label);
     b.disabled = submitting || imageReads > 0 || (action === "send" && (!hasDraft || (!state?.started && !offlineRequest)));
   }
+  const hardwareNames = { vram: "显存", memory: "内存", gpu: "GPU", cpu: "CPU" };
+  const hardwareInputs = {}, hardwareItems = {};
+  let hardwarePrefs = null, sampling = false, hardwareDue = 0, savingHardware = false;
+  for (const [key, name] of Object.entries(hardwareNames)) {
+    const label = make("label"), input = make("input");
+    input.type = "checkbox";
+    input.onchange = () => saveHardware(key, input.checked);
+    label.append(input, document.createTextNode(" " + name));
+    $("hardwareOptions").append(label);
+    hardwareInputs[key] = input;
+    const item = make("span", undefined, "hardware-item");
+    item.append(make("span", name), make("b", "—"));
+    $("headerResources").append(item);
+    hardwareItems[key] = item;
+  }
+  $("hardwareEnabled").onchange = () => saveHardware("enabled", $("hardwareEnabled").checked);
+  function renderHardware(prefs) {
+    if (!prefs) return;
+    hardwarePrefs = prefs;
+    $("hardwareEnabled").checked = prefs.enabled;
+    $("hardwareEnabled").disabled = savingHardware;
+    $("hardwareOptions").hidden = !prefs.enabled;
+    $("headerResources").hidden = !prefs.enabled || !Object.keys(hardwareNames).some(k => prefs[k]);
+    for (const key of Object.keys(hardwareNames)) {
+      hardwareInputs[key].checked = prefs[key];
+      hardwareInputs[key].disabled = savingHardware;
+      hardwareItems[key].hidden = !prefs[key];
+    }
+  }
+  async function saveHardware(key, value) {
+    if (savingHardware) return;
+    savingHardware = true;
+    const prior = hardwarePrefs;
+    renderHardware({ ...prior, [key]: value });
+    try {
+      hardwarePrefs = await call("hardware_options", { key, value });
+      if (state) state.headerResources = hardwarePrefs;
+    } catch (e) { hardwarePrefs = prior; warn(e.message); }
+    finally { savingHardware = false; renderHardware(hardwarePrefs); hardwareDue = 0; sampleHardware(); }
+  }
+  async function sampleHardware() {
+    if (!hardwarePrefs?.enabled || $("headerResources").hidden || document.hidden || sampling ||
+        savingHardware || performance.now() < hardwareDue) return;
+    sampling = true;
+    const prefs = hardwarePrefs;
+    try {
+      const data = await call("hardware_sample");
+      if (prefs !== hardwarePrefs) return;
+      for (const [key, item] of Object.entries(hardwareItems)) {
+        if (!prefs[key]) continue;
+        const value = data[key], memory = key === "vram" || key === "memory";
+        let display = "—", info = "等待读数或设备未提供";
+        if (memory && Array.isArray(value) && value[1] > 0) {
+          const [used, total] = value.map(n => (n / 2 ** 30).toFixed(1));
+          display = used + "/" + total + " G";
+          info = used + " / " + total + " GiB · " + Math.round(100 * value[0] / value[1]) + "%";
+        } else if (!memory && Number.isFinite(value)) {
+          display = info = value + "%";
+        }
+        if (item.lastChild.textContent !== display) item.lastChild.textContent = display;
+        item.title = (["gpu","vram"].includes(key) && data.adapter ? data.adapter + " · " : "本机 · ") +
+          hardwareNames[key] + " " + info;
+      }
+    } catch { for (const item of Object.values(hardwareItems)) { item.lastChild.textContent = "—"; item.title = "暂时无法采样"; } }
+    finally { sampling = false; hardwareDue = performance.now() + 2000; }
+  }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { hardwareDue = 0; sampleHardware(); } });
   function render(s) {
     if (state && Number.isInteger(s.rev) && s.rev < state.rev) return;
     state = s;
+    if (!savingHardware) renderHardware(s.headerResources);
     renderQueue(s.chatQueue);
     if (!formProfile.MODEL_FILE && s.modelDefaults?.saved) {
       const defaults = s.modelDefaults;
@@ -788,6 +855,7 @@
   function schedulePoll(delay) {
     clearTimeout(pollTimer);
     pollTimer = setTimeout(async () => {
+      sampleHardware();
       try { await sync(); } catch { /* 暂时断开时在下一轮重试。 */ }
       schedulePoll(sending || state?.liveRun ? 220 : 750);
     }, delay);
@@ -1112,7 +1180,7 @@
           r.onerror = rej;
           r.readAsDataURL(file);
         });
-        pics.push(await call("image", { name: file.name, data }));
+        pics.push(activity.rememberImage(await call("image", { name: file.name, data }), file));
         chips();
       }
     } finally {

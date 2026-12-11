@@ -7,6 +7,8 @@ import sqlite3
 import time
 from .task_ledger import TaskLedger, upgrade
 
+FIRST_REVIEW_SECONDS = 7 * 24 * 60 * 60
+
 
 class MailStore(TaskLedger):
     def __init__(self, root):
@@ -23,6 +25,8 @@ class MailStore(TaskLedger):
               CREATE INDEX IF NOT EXISTS by_profile_stamp ON mail(channel,account,stamp,id);
               CREATE INDEX IF NOT EXISTS by_conversation ON mail(channel,account,kind,target,stamp,id);
               CREATE INDEX IF NOT EXISTS awaiting ON mail(processed,channel,account,id);
+              CREATE TABLE IF NOT EXISTS review_scope(channel TEXT NOT NULL,account TEXT NOT NULL,
+                since REAL NOT NULL,PRIMARY KEY(channel,account));
               CREATE TABLE IF NOT EXISTS todos(
                 id INTEGER PRIMARY KEY, mail_id INTEGER NOT NULL REFERENCES mail(id) ON DELETE CASCADE,
                 title TEXT NOT NULL, quote TEXT NOT NULL, due TEXT NOT NULL, ownership TEXT NOT NULL,
@@ -69,6 +73,10 @@ class MailStore(TaskLedger):
         if direction not in {"incoming", "outgoing", "unknown"} or not text.strip() or not account:
             return None
         with (self.db() if connection is None else nullcontext(connection)) as db:
+            boundary = db.execute("SELECT since FROM review_scope WHERE channel=? AND account=?",
+                                  (channel, str(account))).fetchone()
+            # 2 表示只归档、没有经过模型整理，不能当成已经核对的消息。
+            processed = 2 if boundary and stamp < boundary[0] else 0
             c = db.execute(
                 """INSERT OR IGNORE INTO mail(channel,account,kind,target,name,sender,remote_id,text,
                   stamp,direction,addressed,processed,origin,author,file_names) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -84,7 +92,7 @@ class MailStore(TaskLedger):
                     stamp,
                     direction,
                     int(bool(addressed)),
-                    0,
+                    processed,
                     origin,
                     author,
                     json.dumps(file_names, ensure_ascii=False) if file_names is not None else None,
@@ -150,6 +158,32 @@ class MailStore(TaskLedger):
                     FROM mail m WHERE {where} ORDER BY m.stamp DESC,m.id DESC LIMIT ?"""
             rows = [dict(r) for r in db.execute(sql, (*params, limit))]
         return total, pending, rows
+
+    def begin_review(self, scopes, *, now=None):
+        """每个账号只建一次起点；重开、补收和失败重试均使用相同的起点。"""
+        initial = (time.time() if now is None else now) - FIRST_REVIEW_SECONDS
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for channel, account in scopes:
+                if not account:
+                    continue
+                key = (channel, str(account))
+                if db.execute("SELECT 1 FROM review_scope WHERE channel=? AND account=?", key).fetchone():
+                    continue
+                # 已用旧版整理过的账号承接其未完成队列，包括很久以前失败的原文。
+                reviewed = db.execute("SELECT 1 FROM mail WHERE channel=? AND account=? AND processed=1 LIMIT 1", key).fetchone()
+                since = initial
+                if reviewed:
+                    earliest = db.execute("SELECT min(stamp) FROM mail WHERE channel=? AND account=?", key).fetchone()[0]
+                    checkpoint = db.execute("SELECT min(baseline) FROM sync_state WHERE channel=? AND account=? AND baseline>0", key).fetchone()[0]
+                    since = min(initial, earliest, checkpoint if checkpoint is not None else initial)
+                db.execute("INSERT INTO review_scope VALUES(?,?,?)", (*key, since))
+                db.execute("UPDATE mail SET processed=2 WHERE channel=? AND account=? AND processed=0 AND stamp<?", (*key, since))
+
+    def review_floor(self, channel, account):
+        with self.db() as db:
+            row = db.execute("SELECT since FROM review_scope WHERE channel=? AND account=?", (channel,str(account))).fetchone()
+        return row[0] if row else None
 
     def review_ids(self, scopes):
         where, params = self.scope(scopes)
@@ -330,6 +364,7 @@ class MailStore(TaskLedger):
             db.execute(f"DELETE FROM mail WHERE {where}", params)
             db.execute(f"DELETE FROM sync_state WHERE {where}", params)
             db.execute(f"DELETE FROM scan_pages WHERE {where}", params)
+            db.execute(f"DELETE FROM review_scope WHERE {where}", params)
 
     def search_mail(self, scopes, query="", before=0, limit=40):
         where, params = self.scope(scopes)

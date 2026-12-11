@@ -28,6 +28,7 @@ class MailDesk:
         self.items = []
         self.todos = []
         self.remaining = 0
+        self._review_scopes = ()
         self._task_lock = asyncio.Lock()
         self._analysis = self._respond = None
         self._signal = asyncio.Event()
@@ -53,10 +54,12 @@ class MailDesk:
         self.db.clear(scopes)
         self._generation += 1
         self.last_batches, self.batch_scopes, self.status = [], (), ""
+        self._review_scopes = ()
         self.refresh()
 
     def refresh(self):
         scopes = self.scopes()
+        self.ensure_review_scope(scopes)
         self.items = [{**r, "text": r["text"][:600]} for r in self.db.recent(scopes)]
         self.todos = self.db.tasks(scopes, limit=-1)
         self.agenda = self.db.agenda(scopes, active=self.todos)
@@ -64,6 +67,11 @@ class MailDesk:
         self.coverage = self.db.coverage(scopes)
         self.remaining = self.db.unprocessed_count(scopes)
         self.app.rev += 1
+
+    def ensure_review_scope(self, scopes):
+        if tuple(scopes) != self._review_scopes:
+            self.db.begin_review(scopes)
+            self._review_scopes = tuple(scopes)
 
     def record(
         self, channel, account, kind, target, name, sender, key, text, stamp, direction, addressed, **meta
@@ -353,6 +361,7 @@ class MailDesk:
                 self._signal.set()
 
     async def review(self, channel=None, *, follow=None):
+        self.ensure_review_scope(self.scopes())
         scopes = [s for s in self.scopes() if not channel or s[0] == channel]
         self.db.retry_pending(scopes)
         ids = self.db.review_ids(scopes)

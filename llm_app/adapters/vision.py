@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from ..activity import observer, emit, step
 from .output_stream import read_completion
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from uuid import uuid4
 from io import BytesIO
 from pathlib import Path
 import shutil
@@ -25,6 +26,7 @@ class AttachedImage:
     name: str
     pixels: bytes
     preview: str
+    key: str = field(default_factory=lambda: uuid4().hex, compare=False)
 
 
 def decode_image(name, payload):

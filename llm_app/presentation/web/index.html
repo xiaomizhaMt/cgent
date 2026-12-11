@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__' 'unsafe-eval'; style-src 'nonce-__NONCE__'; img-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__' 'unsafe-eval'; style-src 'nonce-__NONCE__'; img-src data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>桌面助手</title>
 <style nonce="__NONCE__">__STYLE__</style></head><body>
 <div id="shell"><aside id="rail"><div class="rail-mast"><div class="brand pywebview-drag-region"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt=""><span class="brand-text">Cgent<small>桌面助手</small></span></div><span id="railToggleSlot" class="toggle-slot"></span></div>
@@ -9,7 +9,7 @@
 <button id="qqIndicator" class="channel-state" type="button" title="查看所选 QQ 账号与补收进度"><span id="qqIndicatorText">QQ 状态</span></button>
 <div id="modelSmall" class="mono note">本机模型</div><button id="power" class="quiet">停止服务</button></div></aside>
 <section id="main"><header class="pywebview-drag-region"><span id="headerToggleSlot" class="toggle-slot"><button type="button" id="menu" class="icon" title="收起菜单栏" aria-label="收起菜单栏" aria-controls="rail" aria-expanded="true">☰</button></span><span id="titleGroup"><span class="compact-brand"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt="">桌面助手</span><strong id="heading">对话</strong></span>
-<span class="spacer"></span><span id="topModel" class="stat model-tag"></span><span id="statePill" class="stat">本机</span>
+<span class="spacer"></span><div id="headerResources" class="hardware-strip" role="group" aria-label="本机硬件占用" hidden></div><span id="topModel" class="stat model-tag"></span><span id="statePill" class="stat">本机</span>
 <button type="button" id="layoutBtn" class="icon" title="吸附到最近的屏幕角落" aria-label="吸附到最近的屏幕角落">▣</button>
 <button id="minBtn" class="icon" title="最小化" aria-label="最小化">−</button>
 <button id="closeBtn" class="icon close" title="退出" aria-label="关闭并退出">×</button></header>
@@ -23,6 +23,7 @@
 <div class="composebar"><button type="button" id="workMenu" class="icon" title="使用本机工具" aria-label="使用本机工具" aria-controls="workTray" aria-expanded="false">＋</button><button id="attachBtn" class="icon" title="附加图片" aria-label="附加图片">⊕</button><button id="attachFile" class="icon" title="选择本地文件" aria-label="选择文件">▱</button>
 <span class="spacer"></span><button id="sendBtn" title="发送" aria-label="发送提问">↑</button></div></div></div>
 <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" multiple hidden></section>
+<dialog id="imageViewer" aria-labelledby="imageTitle"><div class="image-viewer-head"><strong id="imageTitle"></strong><button type="button" id="imageScale">实际大小</button><button type="button" id="imageClose" aria-label="关闭图片预览">关闭</button></div><div id="imageCanvas" tabindex="0" aria-label="图片查看区域"><img id="largeImage" alt=""></div></dialog>
 <section id="messages" class="pane toolpane"><h2>消息</h2><div class="account-head"><div><h3>QQ 连接</h3><p class="note">启动后自动识别本机已登录的账号。连接成功即可收件。</p></div><button id="qqRetry">重新检测</button></div>
 <div class="note" id="qqState" role="status"></div><details id="qqChoices"><summary>账号选择</summary><div class="bar"><select id="qqAccount" aria-label="QQ 账号模式"></select><button id="useQQ">应用选择</button></div></details>
 <label><input type="checkbox" id="qqReply"> 开启 QQ 收件自动回复</label>
@@ -47,6 +48,8 @@
 <h3>我的任务</h3><div id="scheduleJobs" class="schedule-list"></div>
 <h3>最近活动</h3><div id="scheduleEvents" class="schedule-list"></div></section>
 <section id="settings" class="pane toolpane"><h2>设置</h2>
+<div class="setting-group"><h3>标题栏</h3><label><input id="hardwareEnabled" type="checkbox"> 显示硬件占用</label>
+<div id="hardwareOptions" class="hardware-options" role="group" aria-label="标题栏显示项目"></div></div>
 <div class="setting-group"><h3><label for="systemPrompt">普通对话预设提示词</label></h3>
 <p class="note">决定普通对话的身份和语气。联系人回复可以单独设置。</p>
 <textarea id="systemPrompt" rows="2" maxlength="4000" placeholder="设置普通对话的身份、语气和回答偏好"></textarea>

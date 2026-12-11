@@ -1,6 +1,44 @@
 "use strict";
 // 展示记录只消费已有事件，任何展开、收起或预览操作都不会重新执行工具。
 window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
+  const originals = new Map(), viewer = document.getElementById("imageViewer"),
+    large = document.getElementById("largeImage"), scale = document.getElementById("imageScale");
+  let objectUrl = "";
+  function rememberImage(picture, file) {
+    if (picture.key) originals.set(picture.key, file);
+    if (originals.size > 400) originals.delete(originals.keys().next().value);
+    return picture;
+  }
+  function imageButton(picture) {
+    const button = make("button", undefined, "image-thumb"), img = make("img");
+    button.type = "button";
+    img.src = picture.preview;
+    img.alt = picture.name || "本轮附图";
+    button.setAttribute("aria-label", "放大查看 " + img.alt);
+    button.title = "放大查看";
+    button.append(img);
+    button.onclick = () => {
+      const file = originals.get(picture.key);
+      objectUrl = file instanceof Blob ? URL.createObjectURL(file) : "";
+      large.src = objectUrl || file || picture.preview;
+      large.alt = img.alt;
+      document.getElementById("imageTitle").textContent = img.alt + (file ? "" : " · 缩略图");
+      viewer.classList.remove("actual-size");
+      scale.textContent = "实际大小";
+      viewer.showModal();
+    };
+    return button;
+  }
+  scale.onclick = () => {
+    scale.textContent = viewer.classList.toggle("actual-size") ? "适应窗口" : "实际大小";
+  };
+  document.getElementById("imageClose").onclick = () => viewer.close();
+  viewer.onclick = event => { if (event.target === viewer) viewer.close(); };
+  viewer.addEventListener("close", () => {
+    large.removeAttribute("src");
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = "";
+  });
   const flags = {
     running: "运行中",
     done: "完成",
@@ -94,11 +132,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
         const strip = make("div", undefined, "fold-gallery");
         for (const p of r.images) {
           if (!/^data:image\/jpeg;base64,/.test(p.preview)) continue;
-          const img = make("img");
-          img.src = p.preview;
-          img.alt = p.name || "本轮附图";
-          img.title = img.alt;
-          strip.append(img);
+          strip.append(imageButton(p));
         }
         body.push(strip);
       } else if (s.label === "查看图片")
@@ -274,5 +308,6 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       d.classList.add("panel-fold");
     }
   }
-  return { disclosure, pieces, liveView, legacyTool, decorate, recordView };
+  return { disclosure, pieces, liveView, legacyTool, decorate, recordView, imageButton, rememberImage,
+    forgetImage: key => originals.delete(key) };
 };

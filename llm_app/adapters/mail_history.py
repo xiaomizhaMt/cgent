@@ -6,6 +6,7 @@ import time
 from ..contracts import ChatTarget
 from ..mail_materials import attachment_names
 from .onebot import parse_message, source_text
+from .mail_store import FIRST_REVIEW_SECONDS
 
 
 class QQHistory:
@@ -42,10 +43,15 @@ class QQHistory:
     async def sync(self, gateway, account, target, name, alive):
         key = ("QQ", str(account), target.kind, str(target.number))
         prev = self.db.cursor(*key)
-        baseline = prev["baseline"] if prev else self.clock() - 86400
+        now = self.clock()
+        if prev:
+            baseline = prev["baseline"]
+        else:
+            floor = self.db.review_floor("QQ", account)
+            baseline = floor if floor is not None else now - FIRST_REVIEW_SECONDS
         anchor = prev["anchor"] if prev else ""
         checkpoint = self.db.scan_page(key)
-        upper = self.clock() if not checkpoint else checkpoint["upper"]
+        upper = now if not checkpoint else checkpoint["upper"]
         newest = checkpoint["newest"] if checkpoint else ""
         cursor = checkpoint["cursor"] if checkpoint else 0
         count = 0

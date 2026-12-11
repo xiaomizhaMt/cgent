@@ -156,6 +156,29 @@ header .stat {
 header .model-tag {
   background: transparent;
 }
+.hardware-strip { display: flex; align-items: baseline; gap: clamp(8px,1vw,16px); color: var(--quiet); font-size: 11px; }
+.hardware-item { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.hardware-item b { font: 500 11px var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.hardware-options { display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 7px 0; }
+.hardware-strip[hidden],.hardware-item[hidden],.hardware-options[hidden] { display: none; }
+@media (min-width: 701px) and (max-width: 950px) {
+  header #topModel { max-width: 110px; margin-right: 0; padding-inline: 3px; }
+  .hardware-strip { gap: 7px; }
+}
+@media (max-width: 760px) {
+  #main > header:has(.hardware-strip:not([hidden])) { flex-wrap: wrap; height: auto; padding-bottom: 5px; align-content: center; }
+  #main > header .hardware-strip { order: 1; flex-basis: 100%; gap: 13px; justify-content: flex-end; padding-right: 5px; }
+}
+.image-thumb,.chip .image-thumb { display: inline-flex; padding: 0; border: 0; background: none; box-shadow: none; cursor: zoom-in; }
+.image-thumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+#imageViewer { width: fit-content; max-width: 96vw; max-height: 94vh; padding: 0; overflow: hidden; border: 0; border-radius: 12px; background: var(--paper); }
+#imageViewer[open] { display: flex; flex-direction: column; }
+.image-viewer-head { padding: 8px 12px; display: flex; align-items: center; gap: 8px; }
+#imageTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.image-viewer-head button { flex: none; }
+#imageCanvas { max-width: 94vw; min-width: min(300px,90vw); max-height: calc(90vh - 50px); overflow: auto; text-align: center; }
+#largeImage { display: block; max-width: 94vw; max-height: calc(90vh - 50px); width: auto; height: auto; margin: auto; }
+#imageViewer.actual-size #largeImage { max-width: none; max-height: none; }
 .toolpane {
   scrollbar-width: thin;
 }
