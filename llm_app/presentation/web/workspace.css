@@ -1,0 +1,65 @@
+/* 桌面工作区。工具在对话内按需展开，默认的视线落点是正文和输入框。 */
+:root{--paper:#fbfaf7;--rail:#f2f0eb;--ink:#302e2b;--muted:#696660;--line:#e1ddd5;--rust:#a25339;--wash:#eae3da;}
+#rail{width:192px;padding-inline:12px;}
+.brand{gap:8px;padding-inline:5px;letter-spacing:-.04em;}
+.brand-text{display:grid;gap:1px;line-height:1.15;font:600 22px/1.1 Georgia,"Segoe UI",serif;letter-spacing:-.045em;}
+.brand-text small{font:11px/1.45 "Segoe UI","Microsoft YaHei UI",sans-serif;letter-spacing:.045em;color:var(--muted);}
+#nav::before{content:"工作区";display:block;margin:19px 10px 7px;font-size:11px;letter-spacing:.08em;color:var(--muted);}
+.navbtn{font-size:14px;min-height:37px;padding:8px 10px;margin:3px 0;}
+.navbtn[data-page="settings"]{margin-top:15px;}
+.navbtn.active{background:#e7e2da;color:#493e35;font-weight:550;}
+.navbtn.active svg{color:var(--rust);}
+.footrail{border-top:1px solid #dedbd2;padding:13px 7px 1px;}
+header{background:var(--paper);border-color:#e8e4dc;}
+header #heading{font-weight:550;}
+#timeline .empty{max-width:650px;margin:clamp(28px,13vh,138px) auto 8px;}
+.welcome-mark{width:39px;height:39px;display:grid;place-items:center;background:#f0e5db;color:var(--rust);border-radius:12px;}
+.welcome-mark svg,.suggest-icon,.work-glyph{width:18px;height:18px;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;fill:none;}
+.welcome-mark svg{width:23px;height:23px;}
+#timeline .empty h1{font:500 clamp(25px,3.1vw,37px)/1.38 Georgia,"Noto Serif CJK SC","Microsoft YaHei UI",serif;letter-spacing:-.045em;margin:16px 0 7px;}
+.welcome-intro{color:var(--muted);margin:0 0 17px;font-size:14px;}
+.samples{display:flex;gap:7px;}
+.samples button{display:inline-flex;align-items:center;gap:6px;border-radius:9px;border-color:#dedad2;background:#fbfaf7;padding:6px 10px;color:#534f48;}
+.samples .suggest-icon{width:15px;height:15px;}
+#composerWrap{box-sizing:border-box;width:100%;max-width:854px;align-self:center;padding:0 clamp(13px,3.7vw,42px) 10px;}
+.composer{background:#fffefa;border-color:#d4cec4;border-radius:15px;padding:11px 12px 8px;box-shadow:0 2px 6px #49331809;}
+#prompt{font:15px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif;}
+.conversation-sheet{display:flex;flex-direction:column;flex:0 1 auto;min-height:0;max-height:min(47vh,430px);
+  align-self:center;width:calc(100% - clamp(26px,7.4vw,84px));max-width:770px;margin:0 0 8px;background:#fffefa;
+  border:1px solid #ddd7cc;border-radius:13px;box-shadow:0 4px 18px #44362209;overflow:hidden;}
+.conversation-sheet[hidden]{display:none!important;}
+.sheet-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:12px 14px 8px;}
+.sheet-head>div{min-width:0;}
+.sheet-head h2{font-size:15px;font-weight:600;line-height:1.45;margin:0;overflow-wrap:anywhere;}
+.sheet-head h2:focus{outline:none;}
+.work-original{font:14px/1.65 inherit;white-space:pre-wrap;overflow-wrap:anywhere;}
+#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) {justify-content:center;}
+#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) #timeline {flex:0 1 auto;padding:12px clamp(13px,3.7vw,42px) 18px;}
+#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) .empty {max-width:770px;margin:0 auto;}
+#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) #composerWrap {margin-bottom:clamp(20px,8vh,74px);}
+.sheet-head p{margin:3px 0 0;overflow-wrap:anywhere;}
+.sheet-body{min-height:0;overflow-y:auto;padding:0 14px 12px;scrollbar-width:thin;}
+.sheet-body>p{margin:6px 0;}
+.work-choice{display:flex;align-items:center;gap:11px;width:100%;border:0;border-top:1px solid #ede9e2;
+  padding:8px 3px;background:transparent;text-align:left;border-radius:0;}
+.work-choice:hover:not(:disabled){background:#f4f1eb;}
+.work-glyph{flex:none;color:#777269;width:17px;height:17px;}
+.work-choice-text{display:grid;gap:2px;min-width:0;flex:1;}
+.work-choice-text strong{font-size:13px;font-weight:550;color:var(--ink);}
+.work-choice-text small,.work-note{font-size:12px;color:var(--muted);overflow-wrap:anywhere;}
+.work-actions,.account-head{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:6px 0;}
+.work-actions input{min-width:110px;flex:1;}
+.work-editor{width:100%;resize:vertical;min-height:88px;max-height:23vh;}
+.work-shot{display:block;max-width:100%;max-height:23vh;cursor:crosshair;}
+.work-actions button,.sheet-body>button{border-radius:7px;}
+#workMenu[aria-expanded="true"]{color:var(--rust);background:var(--wash);}
+.account-head{justify-content:space-between;align-items:baseline;}
+.account-head h3,.account-head p{margin:4px 0;}
+.prompt-library{margin:10px 0;border:0;}
+.memory-items{display:grid;gap:4px;}
+.memory-item{padding:7px 0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:9px;}
+.memory-item>span{flex:1;min-width:0;overflow-wrap:anywhere;}
+@media(max-width:700px){#rail{width:165px;}#timeline .empty{margin-top:clamp(12px,7vh,45px);}
+ .conversation-sheet{width:calc(100% - 20px);max-height:48vh;}
+ .sheet-head{padding:9px 10px 5px;}.sheet-body{padding:0 10px 8px;}
+ #composerWrap{padding:0 10px 4px;}.welcome-intro{font-size:13px;}.samples{gap:5px;flex-wrap:wrap;}}

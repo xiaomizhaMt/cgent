@@ -315,7 +315,7 @@ class MailDesk:
         if "QQ" in channels:
             if not self.qq_connected():
                 lines.append(
-                    "所选 QQ 尚未连接。到「消息 → QQ」选择要查的账号，点「记住并连接」，再查看补收进度。"
+                    "所选 QQ 尚未连接。Cgent 会自动检测本机已登录账号；检测进度和接口状态见「消息 → QQ 连接」。"
                 )
             else:
                 lines.append("QQ 只统计所选账号已收录的消息，完整性见「消息 → 关闭期间的消息 · 补收进度」。")

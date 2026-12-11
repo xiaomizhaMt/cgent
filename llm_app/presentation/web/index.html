@@ -3,7 +3,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__' 'unsafe-eval'; style-src 'nonce-__NONCE__'; img-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>桌面助手</title>
 <style nonce="__NONCE__">__STYLE__</style></head><body>
-<div id="shell"><aside id="rail"><div class="brand pywebview-drag-region"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt="">桌面助手</div>
+<div id="shell"><aside id="rail"><div class="brand pywebview-drag-region"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt=""><span class="brand-text">Cgent<small>桌面助手</small></span></div>
 <nav id="nav" aria-label="工作区"></nav>
 <div class="footrail"><div class="local"><i id="lamp"></i><span id="localState">正在启动</span></div>
 <button id="qqIndicator" class="channel-state" type="button" title="查看所选 QQ 账号与补收进度"><span id="qqIndicatorText">QQ 状态</span></button>
@@ -15,27 +15,14 @@
 <button id="closeBtn" class="icon close" title="退出" aria-label="关闭并退出">×</button></header>
 <div id="stage">
 <section id="chat" class="pane selected"><div id="timeline" aria-live="polite"></div>
+<section id="workTray" class="conversation-sheet" role="region" aria-labelledby="workTitle" hidden><div class="sheet-head"><div><h2 id="workTitle" tabindex="-1"></h2><p id="workCaption" class="note" hidden></p></div><button type="button" id="closeWork" class="icon" aria-label="收起工具" title="收起工具">×</button></div><div id="workBody" class="sheet-body"></div></section>
 <div id="composerWrap"><div id="contextRow"></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Enter 发送 · Shift+Enter 换行" aria-label="对话输入"></textarea>
-<div class="composebar"><button id="attachBtn" class="icon" title="附加图片" aria-label="附加图片">⊕</button><button id="attachFile" class="icon" title="选择本地文件" aria-label="选择文件">▱</button>
+<div class="composebar"><button type="button" id="workMenu" class="icon" title="使用本机工具" aria-label="使用本机工具" aria-controls="workTray" aria-expanded="false">＋</button><button id="attachBtn" class="icon" title="附加图片" aria-label="附加图片">⊕</button><button id="attachFile" class="icon" title="选择本地文件" aria-label="选择文件">▱</button>
 <span class="spacer"></span><button id="sendBtn" title="发送" aria-label="发送提问">↑</button></div></div><div class="below"><span id="actionState"></span><button id="cancelBtn" hidden>取消本轮</button></div></div>
 <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" multiple hidden></section>
-<section id="files" class="pane toolpane"><h2>本地文件</h2>
-<form class="bar" id="fileSearch"><input id="fileQuery" maxlength="180" placeholder="文件名或关键词" aria-label="文件名或关键词"><select id="findScope" aria-label="查找范围"><option value="common">常用位置</option><option value="desktop">桌面</option><option value="documents">文档</option><option value="downloads">下载</option><option value="project">当前项目</option><option value="home">个人目录</option><option value="all">所有本地磁盘</option><option value="selected">所选工作目录</option></select><button class="primary" id="findBtn" type="submit">查找</button></form>
-<p class="note" id="foundInfo" role="status">可直接搜索桌面、文档、下载和项目目录，无需先选择文件夹。</p><div class="list" id="foundFiles"></div>
-<div class="bar"><button id="folderBtn">选择文件夹</button><button id="fileBtn">打开文件</button><button id="upBtn">上一级</button></div>
-<div class="note path" id="pathLabel"></div><div id="entries" class="list"></div><div class="bar" id="pagination"></div>
-<div id="editBox" hidden><h3 id="editName"></h3><select id="paragraph" hidden aria-label="选择 Word 段落"></select><textarea id="editor" rows="10" aria-label="文件正文"></textarea>
-<div class="bar"><input id="editInstruction" placeholder="如何修改这段文字？"><button id="rewrite">让模型修改</button></div>
-<div class="bar"><button id="writeBtn">比较并保存原件</button><button id="copyBtn">另存副本</button><button id="useFile">带入对话</button></div></div></section>
-<section id="desktop" class="pane toolpane"><h2>窗口与浏览器</h2><h3>当前桌面</h3><div class="bar"><button id="winRefresh">刷新窗口</button><select id="winSelect" aria-label="桌面窗口"></select></div>
-<div class="bar"><button id="readCurrent">读取当前网页</button><button id="inspectWin">列出控件</button><button id="shotBtn">截取所选窗口</button></div>
-<div id="shotBox" hidden><img id="shot" alt="所选窗口截图，点击选定坐标"><div class="bar"><span id="pointLabel" class="note">点图选坐标</span><select id="pointerMode"><option value="click">单击</option><option value="up">向上滚动</option><option value="down">向下滚动</option></select><button id="pointerBtn">预览执行</button><button id="askShot">带图提问</button></div></div><select id="controls" size="4" aria-label="窗口控件"></select>
-<div class="bar"><input id="controlAsk" placeholder="例如：找到搜索输入框"><button id="suggestBtn">模型选取</button></div><div class="bar"><input id="controlValue" placeholder="填写内容（点击按钮可留空）"><button id="actBtn">执行选中操作</button></div>
-<h3>助手浏览器</h3><div class="bar"><input id="url" placeholder="https://example.com"><button id="openUrl">打开新标签</button></div>
-<div class="bar"><select id="browserTabs" aria-label="助手标签页"></select><button id="switchTab">切换</button><button id="refreshPage">刷新读取</button><button id="usePage">带入对话</button></div>
-<select id="webControls" size="4" aria-label="网页控件"></select><div class="bar"><input id="webValue" placeholder="填写内容"><button id="webAct">点击 / 填写</button></div></section>
-<section id="messages" class="pane toolpane"><h2>消息</h2><h3>QQ · SnowLuma</h3><div class="bar"><select id="qqAccount" aria-label="发件 QQ"></select><button id="useQQ">记住并连接</button></div>
-<div class="note" id="qqState"></div><p class="note">选择要查历史的发件账号。确认这里显示在线后再检查补收进度，收件不需要开启自动回复。</p><label><input type="checkbox" id="qqReply"> 开启 QQ 收件自动回复</label>
+<section id="messages" class="pane toolpane"><h2>消息</h2><div class="account-head"><div><h3>QQ 连接</h3><p class="note">启动后自动识别本机已登录的账号。连接成功即可收件。</p></div><button id="qqRetry">重新检测</button></div>
+<div class="note" id="qqState" role="status"></div><details id="qqChoices"><summary>账号选择</summary><div class="bar"><select id="qqAccount" aria-label="QQ 账号模式"></select><button id="useQQ">应用选择</button></div></details>
+<label><input type="checkbox" id="qqReply"> 开启 QQ 收件自动回复</label>
 <h3>微信 · 当前会话</h3><div class="bar"><input id="wxProfileName" maxlength="60" aria-label="微信账号的本地名称" placeholder="微信账号的本地名称"><button id="wxRefresh">查找微信会话</button><select id="wxWindows" aria-label="微信独立聊天窗口"></select><button id="wxBind">绑定</button></div><div class="note" id="wxState"></div>
 <label><input type="checkbox" id="wxReply"> 开启当前微信会话自动回复</label>
 <h3><label for="messageReplyPreset">消息回复预设提示词</label></h3>
@@ -65,6 +52,8 @@
 <p class="note">决定普通对话的身份和语气。联系人回复可以单独设置。</p>
 <textarea id="systemPrompt" rows="2" maxlength="4000" placeholder="设置普通对话的身份、语气和回答偏好"></textarea>
 <div class="bar"><button id="saveSystemPrompt">保存对话提示词</button><button id="goReplyPreset">编辑 QQ / 微信回复提示词</button><span id="systemPromptState" class="note" role="status"></span></div>
+<details class="prompt-library"><summary>我的提示词预设</summary><div class="bar"><select id="presetList" aria-label="已保存的提示词预设"></select><button id="usePreset">应用到普通对话</button><button id="removePreset">删除预设</button></div>
+<div class="bar"><input id="presetName" maxlength="60" placeholder="给当前提示词起个名字" aria-label="预设名称"><button id="storePreset">保存当前文本为预设</button></div><p id="presetNote" class="note" role="status"></p></details>
 </div><div class="setting-group"><h3>模型来源</h3>
 <div class="bar"><select id="providerMode" aria-label="模型来源"><option value="local">本地 llama.cpp</option><option value="api">第三方 API（兼容 Chat Completions）</option></select></div>
 <div id="providerFields" hidden><div class="bar"><input id="providerBase" aria-label="API 基础地址" placeholder="https://服务地址/v1"><input id="providerModel" aria-label="API 模型 ID" placeholder="模型 ID"></div>
@@ -81,7 +70,13 @@
 <div id="modelApplied" class="note path"></div>
 </div><div class="setting-group"><h3>对话记忆</h3>
 <label><input type="checkbox" id="memoryEnabled"> 自动整理旧对话</label>
+<div class="bar"><label>整理策略 <select id="memoryStrategy"><option value="adaptive">按上下文占用（推荐）</option><option value="classic">固定轮数与字符</option></select></label></div>
+<label><input id="longEnabled" type="checkbox"> 使用长期记忆并自动回查相关原文</label><br>
+<label><input id="autoNotes" type="checkbox"> 自动记住我明确说出的长期偏好</label>
 <div class="note" id="memoryStatus" aria-live="polite"></div>
+<details><summary>管理长期记忆</summary><p class="note">例如在对话中说「记住 项目代号：蓝桥」。更正会替换同名条目。忘记条目会停止引用这条记忆，独立的聊天原文仍保留。</p>
+<div id="longNotes" class="memory-items"></div><div class="bar"><input id="noteName" maxlength="80" aria-label="记忆名称" placeholder="名称"><input id="noteBody" maxlength="1500" aria-label="记忆内容" placeholder="希望长期保留的内容"><button id="saveNote">保存记忆</button></div></details>
+<div id="recallLinks" class="bar"></div>
 <details><summary>查看当前摘要</summary><pre id="memoryNotes"></pre></details>
 <div class="bar"><button id="compactMemory">立即整理</button><input id="historyQuery" placeholder="输入旧对话中的关键词" aria-label="搜索聊天原文"><button id="searchArchive">查找原文</button></div>
 <div class="list" id="archiveList"></div><div class="bar"><button id="olderRecords" hidden>更早的记录</button></div>
@@ -92,4 +87,4 @@
 <dialog id="dialog"><div class="dialoginside"><h3 id="dialogTitle"></h3><pre id="detail"></pre><div class="bar"><button id="dismiss">取消</button><button class="primary" id="approve">确认执行</button></div></div></dialog>
 <dialog id="taskDialog"><div class="dialoginside"><div class="bar"><h3 id="taskTitle">事项详情</h3><button id="closeTask">关闭</button></div><div id="taskContent"></div></div></dialog>
 <button id="reminderBadge" hidden aria-live="polite"></button>
-<script nonce="__NONCE__">__MAIL_UI__</script><script nonce="__NONCE__">__ACTIVITY_UI__</script><script nonce="__NONCE__">__SCRIPT__</script></body></html>
+<script nonce="__NONCE__">__MAIL_UI__</script><script nonce="__NONCE__">__ACTIVITY_UI__</script><script nonce="__NONCE__">__WORK_UI__</script><script nonce="__NONCE__">__PREFS_UI__</script><script nonce="__NONCE__">__SCRIPT__</script></body></html>

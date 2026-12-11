@@ -18,8 +18,12 @@ from .application.desktop_intent import dispatch, setting_request
 from .application.file_lookup import explicit_path, file_query
 from .application.inbox_query import inbox_query
 from .activity import RunActivity, observer, step
+from .adapters.context_meter import measure
+from .application.durable_memory import memory_command, explicit_preference, supplement
+from .memory_text import SECRET
 from .desktop_runtime import DesktopSession
 from .desktop_tools import WorkTools
+from .desktop_workspace import ChatWorkspace
 from .desktop_models import ModelPanel
 from .desktop_mail import MailDesk
 from .adapters.provider_vault import ProviderVault
@@ -40,6 +44,10 @@ class Controller:
         self.memory_enabled = self.prefs.get("memory_enabled", True) is True
         self.memory_status = self.journal.info()
         self.memory_issue = ""
+        self.context_strategy=self.prefs.get("context_strategy","adaptive")
+        self.context_meter={}
+        self.recalled=[]
+        self.saved_notes=self.journal.notes()
         self.history = self.journal.latest()
         self.logs = deque(maxlen=100)
         self.providers = ProviderVault(self.store.root)
@@ -52,6 +60,7 @@ class Controller:
             vault=self.providers,
         )
         self.tools = WorkTools(cfg, headless=demo)
+        self.workspace=ChatWorkspace(self)
         self.models = ModelPanel(self)
         self.choices = account_choices(cfg)
         self.account = next(
@@ -91,9 +100,11 @@ class Controller:
         except (OSError, sqlite3.Error) as exc:
             self.log("本机收件保存失败 · " + type(exc).__name__)
 
-    def add(self, kind, text):
+    def add(self, kind, text, *, contextual=None):
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
-        rid = self.journal.append(kind, text, stamp)
+        if contextual is None:
+            contextual=not bool(self.providers.remote)
+        rid = self.journal.append(kind, text, stamp,contextual=contextual)
         self.history = (self.history + [dict(id=rid, kind=kind, text=text, time=stamp)])[-120:]
         self.memory_status["total"] += 1
         self.rev += 1
@@ -106,6 +117,12 @@ class Controller:
         if vision:
             # 视觉后端有独立的 8192 窗口，近期文字与摘要另设上限，给像素留空间。
             chat_room = min(chat_room, 2500)
+        meter=None
+        self.recalled=[]
+        if self.memory_enabled and self.context_strategy=="adaptive":
+            meter=await measure(self.journal,cfg,self.journal.checkpoint(),before,window,output,text,extra_chars,
+                                external=bool(self.session.external_context))
+            self.context_meter={k:meter[k] for k in ("used","limit","method")}
         if self.memory_enabled:
             previous = self.busy
             self.busy = "整理对话记忆"
@@ -117,6 +134,7 @@ class Controller:
                     history_budget=max(0, chat_room),
                     force=force,
                     max_batches=5 if force else 2,
+                    pressure=meter["pressure"] if meter else None,
                 )
                 if changed:
                     self.memory_status = self.journal.info()
@@ -131,7 +149,29 @@ class Controller:
                 raise
             finally:
                 self.busy = previous
-        return self.memory.recall(before, max(0, chat_room), enabled=self.memory_enabled)
+        raw=min(meter["rawBytes"],2700) if vision and meter else meter["rawBytes"] if meter else None
+        extra=min(1250,meter["extraBytes"]) if vision and meter else meter["extraBytes"] if meter else min(1800,max(0,chat_room)//5)
+        recall=self.memory.recall(before,max(0,chat_room-extra if not meter else chat_room),
+                                  enabled=self.memory_enabled,raw_bytes=raw)
+        if self.memory_enabled and self.prefs.get("use_long_memory",True) and not self.providers.remote:
+            recall,self.recalled=await asyncio.to_thread(supplement,self.journal,recall,text,before,extra)
+        return recall
+
+    def preset_catalog(self):
+        return self.prefs.get("prompt_presets",{"简明中文":"请用简体中文回答，输出清晰简洁。",
+                                            "学习讲解":"请用简体中文解释思路，给一个具体例子，最后说明如何验证。"})
+
+    def note_change(self,verb,title,body,source=None):
+        if verb=="list":
+            notes=self.journal.notes()
+            return "\n".join(f"#{n['id']} {n['title']} · {n['body']}" for n in notes) or "还没有单独保存的长期记忆。"
+        if verb=="forget":
+            removed=self.journal.forget_note(title)
+            self.saved_notes=self.journal.notes()
+            return "已忘记这条长期记忆。" if removed else "没有找到这个编号或名称的记忆。"
+        n=self.journal.save_note(title,body,source,replace_only=verb=="update")
+        self.saved_notes=self.journal.notes()
+        return f"已保存长期记忆 #{n['id']} · {n['title']}。"
 
     def settings(self, **values):
         updated = {**self.prefs, **values}
@@ -154,6 +194,7 @@ class Controller:
                 self.delivery.batch = ""
                 self.auto_reply = False
                 runtime.chat.pause()
+            if not self.auto_reply and runtime.chat.enabled: runtime.chat.pause()
             runtime.chat.policy = replace(runtime.chat.policy, expected_self_id=account[0])
             self.account = account
             if changed or self.prefs.get("account") != account[0] or self.prefs.get("endpoint") != account[1]:
@@ -196,6 +237,7 @@ class Controller:
                     await self.schedules.stop()
                     await self.recovery.stop()
                     await self.mail.stop()
+                    self.workspace.clear()
                     await self.tools.close()
                 finally:
                     await self.session.stop()
@@ -236,17 +278,24 @@ class Controller:
             provider=self.providers.view(),
             messageReplyPreset=self.prefs.get("message_reply_preset", ""),
             systemPrompt=self.cfg.SYSTEM_PROMPT,
+            promptPresets=self.preset_catalog(),
             liveRun=self.live_run.view(live=True) if self.live_run else None,
             schedules=self.schedules.view(),
             history=self.history,
             source=self.tools.source.title if self.tools.source else "",
+            sourceFile=bool(self.tools.source and self.tools.opened and
+                            (self.tools.source.title==self.tools.opened.path.name or self.tools.source.title.startswith(self.tools.opened.path.name+" · "))),
+            workspaceTarget=self.workspace.target.title if self.workspace.target else "",
             mode=self.prefs.get("mode", "full"),
             corner=self.prefs.get("corner", "br"),
             sidebarCollapsed=self.prefs.get("sidebar_collapsed", False) is True,
             busy=self.busy,
             wx=self.tools.wechat.target,
             vision=self.tools.vision.ready(),
-            memory={**self.memory_status, "enabled": self.memory_enabled, "warning": self.memory_issue},
+            memory={**self.memory_status,"enabled":self.memory_enabled,"warning":self.memory_issue,
+                    "strategy":self.context_strategy,"usage":self.context_meter,"notes":self.saved_notes,
+                    "longEnabled":self.prefs.get("use_long_memory",True),"autoNotes":self.prefs.get("auto_notes",True),
+                    "references":self.recalled},
             rev=self.rev,
         )
 
@@ -314,7 +363,21 @@ class Controller:
         text = text.strip()
         if not text or len(text) > 5000:
             raise ValueError("请输入 1～5000 个字符。")
-        before = self.add("user", text)
+        cmd=memory_command(text)
+        if not cmd and self.memory_enabled and self.prefs.get("use_long_memory",True) and self.prefs.get("auto_notes",True) and not self.providers.remote:
+            cmd=explicit_preference(text)
+        if cmd and SECRET.search(text):raise ValueError("不要把密码、令牌或密钥写入长期记忆。")
+        before = self.add("user", text,contextual=False if cmd else None)
+        self.recalled=[]
+        if cmd:
+            verb,title,body=cmd
+            if verb=="compact":
+                if not self.memory_enabled:raise ValueError("请先在设置中开启对话记忆。")
+                await self._recall(before,"",force=True)
+                result=self.memory_issue or "已检查上下文并整理可压缩的早期记录。"
+            else:result=self.note_change(verb,title,body,before)
+            self.add("tool",result,contextual=False)
+            return {"message":result}
         if self.tools.images:
             imgs = self.tools.images[:]
             if self.live_run:
@@ -332,7 +395,9 @@ class Controller:
                 self.latest_draft = answer
                 self.add("answer", answer)
             return {"message": answer, "imagesConsumed": True}
-        if re.fullmatch(r"(?:请|帮我|请帮我)?(?:自动)?(?:重新)?(?:连接|连上|接入)(?:我(?:当前)?(?:已)?登录的|我现在登录的|我的)?\s*QQ(?:账号)?[。！! ]*",text,re.I):
+        if re.fullmatch(r"(?:请|帮我|请帮我)?(?:自动)?(?:重新)?(?:连接|连上|接入|切换到)(?:(?:我)?(?:当前|现在)?(?:已|已经)?(?:登录|登陆)的|我的)?\s*QQ(?:账号)?[。！! ]*",text,re.I):
+            if self.qq_pinned and re.search(r"自动|登录的|登陆的",text):
+                self.qq_pinned=False;self.settings(qq_account_mode="auto")
             result=self.retry_qq()
             self.add("tool",result)
             return {"message":result}
@@ -370,21 +435,25 @@ class Controller:
                 "查询本机收件记录", (query.channel or "QQ 和微信") + " · " + (query.period or "所有日期")
             ):
                 result = await self.mail.lookup(query)
-            self.add("tool", result)
+            self.add("tool", result,contextual=False)
             return {"message": result}
+        context=await self.workspace.route(text)
+        if context is not None:
+            return await self._workspace_result(context,before)
         full_path = explicit_path(text)
         if full_path:
             opened = await self.tools.open_file(path=self.tools.finder.explicit_file(full_path))
             self.add("tool", "已读取 " + full_path + "，可以就这份文件提问。")
-            return {"openedFile": opened}
+            return {"openedFile": opened,"editFile":"编辑" in text[:8]}
         lookup = file_query(text)
         if lookup is not None:
             if not lookup.query:
                 self.add("tool", "请输入文件名或关键词，例如“帮我找桌面上的实验报告文件”。")
-                return {"panel": "files"}
+                return {"work":{"kind":"prompt","value":"帮我找 "}}
             with step("查找本机文件", lookup.query):
                 found = await self.tools.find(lookup.query, lookup.scope)
             files = found["items"]
+            self.workspace.last_files,self.workspace.last_edit=found,lookup.edit
             report = f"查找“{lookup.query}” · {'、'.join(found['locations'])}，找到 {found['total']} 个匹配。"
             if found["partial"] or found["unreadable"]:
                 report += " 有位置未查完或无法访问，可指定更小的范围。"
@@ -397,21 +466,12 @@ class Controller:
             ):
                 opened = await self.tools.open_hit(files[0]["key"])
                 self.add("tool", report + " 已读取 " + opened["path"] + "，可以就这份文件提问。")
-                return {"fileLookup": found, "openedFile": opened}
+                return {"fileLookup": found, "openedFile": opened,"editFile":lookup.edit}
             self.add(
                 "tool",
-                report + (" 可在文件页选择要打开的路径。" if files else " 可更换关键词或选择其他磁盘。"),
+                report + (" 可直接点选，或说「打开第 2 个」。" if len(files)>1 else " 可以打开这份文件。" if files else " 可以指定其他位置或换个文件名。"),
             )
-            return {"fileLookup": found, "panel": "files"}
-        if text.startswith(("/打开网页 ", "/浏览 ")):
-            page = await self.tools.browser.open(text.split(maxsplit=1)[1])
-            self.add("tool", "已打开网页 · " + page["title"])
-            return {"page": page}
-        if text == "/文件":
-            return {"panel": "files"}
-        if text == "/窗口":
-            return {"panel": "desktop"}
-        # 显式本机指令可以直接调用面板同一套工具。目标窗口仍由用户选择。
+            return {"fileLookup":found,"editFile":lookup.edit}
         if text.startswith(("点击网页里的", "点击网页上的", "点击网页中", "填写网页里的", "填写网页中的")):
             page = await self.tools.browser.state()
             idx = await self.session.editor.suggest_control(text, page["controls"])
@@ -419,19 +479,6 @@ class Controller:
             if text.startswith("填写") and not value:
                 raise ValueError("填写指令请写明“为”以及内容。")
             return self.tools.browser_plan(idx, value)
-        if text.startswith(("点击窗口里的", "点击窗口中的", "填写窗口里的", "填写窗口中的")):
-            idx = await self.session.editor.suggest_control(text, [c.label for c in self.tools.controls])
-            value = text.partition("为")[2] if text.startswith("填写") else ""
-            if text.startswith("填写") and not value:
-                raise ValueError("填写指令请写明“为”以及内容。")
-            return self.tools.action_plan(idx, value)
-        if text.startswith(("总结当前网页", "读取当前网页")) and self.tools.browser.page:
-            page = await self.tools.browser.state()
-            self.tools.source = Source(page["title"], page["text"], page.get("truncated", False))
-        if text in ("打开文件夹", "浏览本地文件", "浏览文件"):
-            return {"panel": "files"}
-        if text in ("查看浏览器", "查看电脑窗口", "操作电脑"):
-            return {"panel": "desktop"}
         if text.startswith("/search") or self.tools.source is None:
             model = self.session.answerer
             recall = (
@@ -465,6 +512,17 @@ class Controller:
                 del self.api_history[:2]
         self.add("answer", answer)
         return {"message": answer}
+
+    async def _workspace_result(self,result,before=None):
+        request=result.pop("summarize","")
+        if request:
+            if not self.tools.source:raise ValueError("没有可读的网页正文。")
+            before=before or (self.history[-1]["id"]+1 if self.history else 1)
+            recall=(Recall("",list(self.api_history)) if self.providers.remote else await self._recall(
+                before,request,extra_chars=min(12000,len(self.tools.source.text))))
+            reply=await self.session.editor.compose(request,self.tools.source,memory=recall.summary,history=recall.history)
+            self.latest_draft=reply; self.add("answer",reply); result["message"]=reply
+        return result
 
     async def _wechat_watch(self):
         try:
@@ -567,6 +625,7 @@ class Controller:
             "memory_compact",
             "archive_use",
             "system_preset",
+            "prompt_library","memory_note","memory_options",
             "clear",
         }
         if self.gate.locked() and not wait_for_catalog:
@@ -614,6 +673,15 @@ class Controller:
                 if name == "start":
                     await self.start()
                     return self.snapshot()
+                if name in {"work_targets","work_choose","work_action"}:
+                    if not self.session.started: raise ValueError("请先启动助手。")
+                    if name=="work_choose": v=await self.workspace.choose(d.get("key"))
+                    else:
+                        action=d.get("action","choose")
+                        if action not in {"choose","read","summarize","shot","controls"}: raise ValueError("未知窗口动作。")
+                        v=await (self.workspace.targets(action,d.get("instruction","")) if name=="work_targets"
+                                 else self.workspace.window_action(action))
+                    return await self._workspace_result(v)
                 if name == "schedule_create":
                     return await self.schedules.create(d.get("text"))
                 if name == "schedule_action":
@@ -642,6 +710,35 @@ class Controller:
                     return await self.models.apply(d)
                 if name == "system_preset":
                     return self.models.save_prompt(d.get("text"))
+                if name=="prompt_library":
+                    catalog=dict(self.preset_catalog());key=d.get("label","").strip()
+                    if not key or len(key)>60:raise ValueError("请填写 1～60 字的预设名称。")
+                    if d.get("op")=="delete":
+                        if key not in catalog:raise ValueError("预设不存在。")
+                        del catalog[key]
+                    elif d.get("op")=="save":
+                        value=d.get("text")
+                        if not isinstance(value,str) or not value.strip() or len(value)>4000:raise ValueError("预设内容需填写 1～4000 字。")
+                        catalog[key]=value.strip()
+                    else: raise ValueError("未知预设操作。")
+                    self.settings(prompt_presets=catalog)
+                    return catalog
+                if name=="memory_options":
+                    if "strategy" in d:
+                        if d["strategy"] not in {"adaptive","classic"}:raise ValueError("未知整理策略。")
+                        self.context_strategy=d["strategy"];self.context_meter={}
+                        self.settings(context_strategy=d["strategy"])
+                    if "longEnabled" in d:
+                        self.settings(use_long_memory=d["longEnabled"] is True)
+                        if not d["longEnabled"]:self.recalled=[]
+                    if "autoNotes" in d:self.settings(auto_notes=d["autoNotes"] is True)
+                    return True
+                if name=="memory_note":
+                    op=d.get("op")
+                    if op not in {"list","forget","save","update"}:raise ValueError("未知记忆操作。")
+                    result=self.note_change(op,d.get("title",""),d.get("body",""))
+                    self.rev+=1
+                    return result
                 if name == "memory_toggle":
                     self.memory_enabled = d.get("enabled") is True
                     self.settings(memory_enabled=self.memory_enabled)
@@ -650,6 +747,8 @@ class Controller:
                     self.journal.clear()
                     self.memory_status = self.journal.info()
                     self.memory_issue = ""
+                    self.context_meter={};self.recalled=[]
+                    self.saved_notes=self.journal.notes()
                     self.history = []
                     self.api_history = []
                     self.latest_draft = ""
@@ -972,6 +1071,8 @@ class Controller:
                     ):
                         row = self.history[-1]
                         row["run"] = trace.view()
+                        if name=="turn" and row["kind"]=="answer" and self.recalled:
+                            row["run"]["references"]=self.recalled
                         self.journal.save_run(row["id"], row["run"])
                         if trace.thought:
                             row["run"] = {**row["run"], "thought": trace.thought}

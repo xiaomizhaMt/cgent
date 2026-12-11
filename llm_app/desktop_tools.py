@@ -68,6 +68,7 @@ class WorkTools:
         self.source = Source(data.path.name, data.text[:12000], len(data.text) > 12000)
         return dict(
             name=data.path.name,
+            path=str(data.path),
             text=data.text,
             word=data.encoding == "docx",
             paragraphs=[p[:100] for p in data.paragraphs],

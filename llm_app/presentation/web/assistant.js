@@ -10,6 +10,7 @@
   };
   // 24px 原生矢量图标，中文名称与键盘操作独立保留。
   const icon = {
+    tools:'<path d="M12 5v14M5 12h14"/>',
     chat: '<path d="M7.3 4.8h9.4a4.1 4.1 0 0 1 4.1 4.1v4.9a4.1 4.1 0 0 1-4.1 4.1H10l-4.3 2.7.6-3a4 4 0 0 1-3.1-3.9V8.9a4.1 4.1 0 0 1 4.1-4.1Z"/><path d="M8 10h8m-8 3h5"/>',
     file: '<path d="M3.4 9V7.1a2.4 2.4 0 0 1 2.4-2.4h3.8c.8 0 1.2.3 1.7.9l1.2 1.3h5.8a2.3 2.3 0 0 1 2.3 2.3v1"/><path d="M4 9.6h15.5c.9 0 1.5.7 1.4 1.5l-1 6.2a2.4 2.4 0 0 1-2.4 2H6.1a2.4 2.4 0 0 1-2.4-2.1l-.9-6.1A1.3 1.3 0 0 1 4 9.6Z"/>',
     doc: '<path d="M7 3.5h6.3l4.8 4.8v10a2.3 2.3 0 0 1-2.3 2.3H7a2.3 2.3 0 0 1-2.3-2.3V5.8A2.3 2.3 0 0 1 7 3.5Z"/><path d="M13 3.8v3.3a1.4 1.4 0 0 0 1.4 1.4h3.3M8.5 12.3h5.9m-5.9 3.1h4"/>',
@@ -67,8 +68,6 @@
     $(id).innerHTML = svg(key);
   const names = {
     chat: "对话",
-    files: "文件",
-    desktop: "窗口",
     messages: "消息",
     schedules: "定时任务",
     settings: "设置",
@@ -79,8 +78,6 @@
     cacheBox = "",
     cacheAccounts = "",
     page = null,
-    fstate = null,
-    opened = null,
     pics = [],
     selectedSetting = [],
     toc = 0,
@@ -164,8 +161,7 @@
     $("heading").textContent = names[id];
     document.body.classList.remove("menu-open");
     updateMenu();
-    if (id === "files" && state?.started)
-      driveChoices().catch((e) => warn(e.message));
+    if (id !== "chat" && !$("workTray").hidden) work.hide(false);
   }
   function warn(s) {
     $("toast").textContent = s;
@@ -216,10 +212,10 @@
     $("dialog").close();
     if (!id) return;
     const ans = await run("confirm", { token: id });
-    if (ans?.page) renderPage(ans.page);
+    if (ans?.page) work.web(ans.page);
     else if (typeof ans === "string") warn(ans);
     if (area === "settings") await settingsRead();
-    if (area === "files" && fstate) await files(fstate.folder, fstate.offset);
+
   });
   function chips() {
     const e = $("contextRow");
@@ -236,6 +232,9 @@
         await run("detach");
       };
       e.append(c);
+      if(state?.sourceFile && work.hasFile()) {
+        const edit=make("button","编辑正文","chip");edit.onclick=()=>work.editor();e.append(edit);
+      }
     }
     pics.forEach((p, i) => {
       const c = make("button", undefined, "chip");
@@ -289,6 +288,7 @@
     }
   }
   function history(items) {
+    $("chat").classList.toggle("fresh-chat",items.length===0);
     const signature = JSON.stringify(items);
     if (signature === cacheHist) return;
     cacheHist = signature;
@@ -304,29 +304,15 @@
     lastDraft = "";
     if (!items.length) {
       const box = make("div", undefined, "empty");
-      box.append(make("div", "›_", "cursor"), make("h1", "你想做什么？"));
+      const mark=make("div",undefined,"welcome-mark");mark.append(iconNode("chat"));
+      box.append(mark,make("h1","有什么想一起处理的？"), make("p","从一句话开始。文件、网页和电脑操作都可以在这里继续。","welcome-intro"));
       const samples = make("div", undefined, "samples");
-      for (const [name, fn] of [
-        [
-          "浏览文件",
-          () => {
-            panel("files");
-            $("fileQuery").focus();
-          },
-        ],
-        [
-          "读取网页",
-          () => {
-            panel("desktop");
-            $("winRefresh").click();
-          },
-        ],
-        ["添加图片", () => $("imageFile").click()],
-      ]) {
-        let b = make("button", name);
-        b.onclick = fn;
-        samples.append(b);
-      }
+      for (const [label,glyph,fn] of [
+        ["查找文件","file",()=>work.seed("帮我找 ")],
+        ["读取网页","desktop",()=>work.request("read")],
+        ["查看待办","schedules",()=>work.seed("今天有什么待办")],
+      ]){const b=make("button");b.append(iconNode(glyph,"suggest-icon"),document.createTextNode(label));
+         b.onclick=()=>Promise.resolve(fn()).catch(e=>warn(e.message));samples.append(b);}
       box.append(samples);
       root.append(box);
       return;
@@ -357,6 +343,11 @@
             col.querySelector(".fold-body pre"),
           m.text,
         );
+      if(m.kind==="answer" && m.run?.references?.length){
+        const refs=make("div",undefined,"run-meta"); refs.append(document.createTextNode("历史依据 "));
+        for(const r of m.run.references){const b=make("button","原文 #"+r.id,"source-link");b.onclick=()=>personal.original(r.id).catch(e=>warn(e.message));refs.append(b);}
+        col.append(refs);
+      }
       if (m.kind === "answer") {
         lastDraft = m.text;
         const bar = make("div", undefined, "toolsline");
@@ -392,6 +383,12 @@
     savedPreset = null,
     savedSystemPrompt = null,
     storedWX = null;
+  const putPrompt=(value)=>{panel("chat");$("prompt").value=value;$("prompt").focus();$("prompt").setSelectionRange(value.length,value.length);};
+  const work=window.cgentWork({$,make,iconNode,run,call,warn,panel,putPrompt,onFile:chips,attachShot:async preview=>{
+    pics.push(await call("image",{name:"窗口截图.jpg",data:preview.split(",")[1]}));chips();}});
+  $("workMenu").innerHTML=svg("tools"); $("closeWork").innerHTML=svg("close");
+  clicks("workMenu",()=>work.menu(state||{}));
+  const personal=window.cgentPreferences({$,make,run,call,clicks,warn,showOriginal:r=>work.original(r)});
   const board = window.cgentMail({
     $,
     make,
@@ -400,14 +397,8 @@
     clicks,
     warn,
     panel,
-    openFile: (v) => {
-      setFile(v);
-      panel("files");
-    },
-    openPage: (v) => {
-      renderPage(v);
-      panel("desktop");
-    },
+    openFile: (v) => {panel("chat");work.file(v,true);},
+    openPage: (v) => {panel("chat");work.web(v);},
   });
   activity.decorate(document.querySelectorAll(".toolpane details"));
   function inbox(items) {
@@ -531,16 +522,13 @@
       $("memoryNotes").textContent =
         m.summary || "暂时没有摘要。短对话直接保留原文。";
     }
+    personal.update(s);
     $("logs").textContent = s.logs.join("\n");
-    const key = JSON.stringify(s.accounts);
-    if (key !== cacheAccounts) {
-      cacheAccounts = key;
-      opts(
-        $("qqAccount"),
-        s.accounts.map((x) => x.account + "  ·  " + x.port),
-      );
-      $("qqAccount").selectedIndex = s.accountIndex;
-    }
+    const key = JSON.stringify([s.accounts,s.accountIndex,s.qqPinned]);
+    if(key!==cacheAccounts){cacheAccounts=key;const sel=$("qqAccount");
+      sel.replaceChildren(new Option("自动识别已登录账号","auto"));
+      s.accounts.forEach((a,i)=>sel.add(new Option("固定使用 "+a.account+" · "+a.port,String(i))));
+      sel.value=s.qqPinned?String(s.accountIndex):"auto";}
     if (lastSource !== s.source) {
       lastSource = s.source;
       chips();
@@ -573,6 +561,7 @@
   }
   async function send() {
     if (sending || onlineBusy) return;
+    $("toast").hidden=true;
     const text =
       $("prompt").value.trim() || (pics.length ? "请描述这些图片。" : "");
     if (!text) return;
@@ -587,18 +576,11 @@
     $("prompt").value = "";
     try {
       const value = await run("turn", { text });
-      if (value?.fileLookup) renderFound(value.fileLookup);
-      if (value?.openedFile) {
-        setFile(value.openedFile);
-        panel("chat");
-      }
+      await work.handle(value);
+      if(value?.openedFile)chips();
       if (value?.imagesConsumed) {
         pics = [];
         chips();
-      }
-      if (value?.page) {
-        panel("desktop");
-        renderPage(value.page);
       }
       if (value?.panel) panel(value.panel);
       if (value?.task) board.detail(value.task);
@@ -718,7 +700,7 @@
   async function power() {
     if (state?.started) {
       await run("stop");
-      pics = [];
+      pics = [];work.reset();
       chips();
     } else {
       await run("start");
@@ -730,8 +712,7 @@
   clicks("attachFile", async () => {
     const v = await run("pick_file");
     if (v) {
-      setFile(v);
-      panel("chat");
+      work.file(v);chips();
     }
   });
   async function addImages(files) {
@@ -789,174 +770,16 @@
       }
     }
   });
-  function setFile(v) {
-    opened = v;
-    $("editBox").hidden = false;
-    $("editName").textContent = v.path || v.name;
-    $("editor").value = v.text;
-    $("paragraph").hidden = !v.word;
-    $("editor").readOnly = v.word;
-    opts(
-      $("paragraph"),
-      v.word
-        ? ["选择正文段落…", ...v.paragraphs.map((s, i) => i + 1 + ". " + s)]
-        : [],
-    );
-  }
-  function fileList(v) {
-    fstate = v;
-    $("pathLabel").textContent =
-      v.root + " / " + v.folder + "   ·   " + v.total + " 项";
-    const box = $("entries");
-    box.replaceChildren();
-    v.entries.forEach((e) => {
-      const b = make("button");
-      b.append(
-        iconNode(e.dir ? "file" : "doc", "entry-icon"),
-        document.createTextNode(e.name),
-      );
-      b.disabled = !e.dir && !e.editable;
-      b.onclick = async () => {
-        try {
-          if (e.dir) await files(e.path);
-          else setFile(await run("open_file", { rel: e.path }));
-        } catch (x) {
-          warn(x.message);
-        }
-      };
-      box.append(b);
-    });
-    const pg = $("pagination");
-    pg.replaceChildren();
-    for (const [l, n] of [
-      ["上一页", v.offset - 150],
-      ["下一页", v.offset + 150],
-    ])
-      if (n >= 0 && n < v.total) {
-        const b = make("button", l);
-        b.onclick = () => files(v.folder, n);
-        pg.append(b);
-      }
-  }
-  async function files(rel, offset = 0) {
-    fileList(await call("files", { rel, offset }));
-  }
-  async function driveChoices() {
-    const el = $("findScope");
-    for (const drive of await call("find_locations")) {
-      const value = "drive:" + drive;
-      if (!Array.from(el.options).some((o) => o.value === value)) {
-        const o = make("option", drive + " 盘");
-        o.value = value;
-        el.append(o);
-      }
-    }
-  }
-  function renderFound(r) {
-    $("fileQuery").value = r.query;
-    if (Array.from($("findScope").options).some((o) => o.value === r.scope))
-      $("findScope").value = r.scope;
-    $("foundInfo").textContent =
-      r.locations.join("、") +
-      " · 已找到 " +
-      r.total +
-      " 个，显示 " +
-      r.items.length +
-      (r.partial ? "。达到本轮查找上限，可缩小范围继续" : "") +
-      (r.unreadable ? "。部分位置不可访问" : "");
-    const list = $("foundFiles");
-    list.replaceChildren();
-    for (const item of r.items) {
-      const b = make(
-        "button",
-        item.name + "　" + item.path + (item.readable ? "" : "（仅定位）"),
-      );
-      b.title = item.path;
-      b.disabled = !item.readable;
-      b.onclick = async () => {
-        try {
-          setFile(await run("open_hit", { key: item.key }));
-        } catch (e) {
-          warn(e.message);
-        }
-      };
-      list.append(b);
-    }
-  }
-  $("fileSearch").onsubmit = async (e) => {
-    e.preventDefault();
-    const query = $("fileQuery").value.trim();
-    if (!query) {
-      $("fileQuery").focus();
-      return;
-    }
-    $("findBtn").disabled = true;
-    $("foundFiles").replaceChildren();
-    $("foundInfo").textContent = "正在按文件名查找…";
-    try {
-      const result = await run("find_files", {
-        query,
-        scope: $("findScope").value,
-      });
-      renderFound(result);
-    } catch (error) {
-      $("foundInfo").textContent = error.message;
-    } finally {
-      $("findBtn").disabled = false;
-    }
-  };
-  clicks("folderBtn", async () => {
-    const f = await call("pick_root");
-    if (f) fileList(f);
+  clicks("useQQ",async()=>{
+    const v=$("qqAccount").value;
+    const result=await run("switch_account",v==="auto"?{automatic:true}:{index:Number(v)});
+    warn(result||"已指定账号，正在验证登录状态。");
   });
-  clicks("fileBtn", async () => {
-    const v = await run("pick_file");
-    if (v) setFile(v);
-  });
-  clicks("upBtn", () => {
-    if (fstate) {
-      const parts = fstate.folder.split(/[\\/]/).filter((p) => p && p !== ".");
-      parts.pop();
-      return files(parts.join("/"));
-    }
-  });
-  $("paragraph").onchange = async () => {
-    let i = $("paragraph").selectedIndex - 1;
-    if (i < 0) return;
-    try {
-      $("editor").value = await run("paragraph", { index: i });
-      $("editor").readOnly = false;
-    } catch (e) {
-      warn(e.message);
-    }
-  };
-  clicks("rewrite", async () => {
-    if ($("editor").readOnly) throw Error("请先选择一个 Word 段落。");
-    $("editor").value = await run("edit_draft", {
-      text: $("editor").value,
-      instruction: $("editInstruction").value,
-    });
-  });
-  clicks("writeBtn", () => run("write", { text: $("editor").value }));
-  clicks("copyBtn", () =>
-    run("pick_save", {
-      text: $("editor").value,
-      edit: true,
-      filename: opened?.name.replace(/(\.[^.]+)$/, "-副本$1"),
-    }),
-  );
-  clicks("useFile", () => {
-    panel("chat");
-    $("prompt").focus();
-  });
-  clicks("useQQ", async () => {
-    await run("switch_account", { index: $("qqAccount").selectedIndex });
-    warn("已记住所选账号，正在连接。");
-  });
+  clicks("qqRetry",async()=>warn(await run("qq_retry")));
   $("qqIndicator").append(iconNode("caret", "fold-caret"));
   clicks("qqIndicator", () => {
     panel("messages");
-    $("qqAccount").focus();
+    $("qqRetry").focus();
   });
   $("messageReplyPreset").oninput = () => {
     $("replyPresetState").textContent = "尚未保存";
@@ -1031,102 +854,6 @@
       kind: $("channel").value,
       target: $("target").value,
       text: $("outgoing").value,
-    }),
-  );
-  clicks("winRefresh", async () => {
-    opts($("winSelect"), await call("windows"));
-    opts($("controls"), []);
-  });
-  let shot = null,
-    point = null;
-  $("winSelect").onchange = () => {
-    opts($("controls"), []);
-    shot = point = null;
-    $("shotBox").hidden = true;
-  };
-  clicks("shotBtn", async () => {
-    shot = await run("screenshot", { index: $("winSelect").selectedIndex });
-    point = null;
-    $("shot").src = shot.preview;
-    $("shotBox").hidden = false;
-    $("pointLabel").textContent = "点图选坐标";
-  });
-  $("shot").onclick = (e) => {
-    if (!shot) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    point = {
-      x: (e.clientX - r.left) / r.width,
-      y: (e.clientY - r.top) / r.height,
-    };
-    $("pointLabel").textContent =
-      Math.floor(point.x * shot.width) +
-      ", " +
-      Math.floor(point.y * shot.height);
-  };
-  clicks("pointerBtn", () => {
-    if (!shot || !point) throw Error("请先点击截图选择位置。");
-    return run("pointer", {
-      token: shot.token,
-      ...point,
-      action: $("pointerMode").value,
-    });
-  });
-  clicks("askShot", async () => {
-    if (!shot) return;
-    pics.push(
-      await call("image", {
-        name: "窗口截图.jpg",
-        data: shot.preview.split(",")[1],
-      }),
-    );
-    chips();
-    panel("chat");
-  });
-  clicks("readCurrent", async () => {
-    await run("capture", { index: $("winSelect").selectedIndex });
-    panel("chat");
-  });
-  clicks("inspectWin", async () =>
-    opts(
-      $("controls"),
-      await call("controls", { index: $("winSelect").selectedIndex }),
-    ),
-  );
-  clicks("suggestBtn", async () => {
-    $("controls").selectedIndex = await run("suggest", {
-      instruction: $("controlAsk").value,
-    });
-  });
-  clicks("actBtn", () =>
-    run("act", {
-      index: $("controls").selectedIndex,
-      value: $("controlValue").value,
-    }),
-  );
-  function renderPage(p) {
-    if (!p) return;
-    page = p;
-    opts($("browserTabs"), p.tabs);
-    $("browserTabs").selectedIndex = p.active;
-    opts($("webControls"), p.controls);
-  }
-  clicks("openUrl", async () =>
-    renderPage(await run("browser_open", { url: $("url").value })),
-  );
-  clicks("switchTab", async () =>
-    renderPage(
-      await run("browser_switch", { index: $("browserTabs").selectedIndex }),
-    ),
-  );
-  clicks("refreshPage", async () => renderPage(await run("browser_tabs")));
-  clicks("usePage", async () => {
-    await run("page_source");
-    panel("chat");
-  });
-  clicks("webAct", () =>
-    run("browser_act", {
-      index: $("webControls").selectedIndex,
-      value: $("webValue").value,
     }),
   );
   async function settingsRead() {
@@ -1228,7 +955,7 @@
   clicks("clear", async () => {
     if (
       confirm(
-        "清空这个助手在本机保存的全部聊天原文和记忆摘要？清空后无法恢复。",
+        "清空本机聊天原文和滚动摘要？单独保存的长期记忆保留。清空后无法恢复。",
       )
     ) {
       await run("clear");

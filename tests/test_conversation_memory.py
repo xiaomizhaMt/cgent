@@ -262,6 +262,7 @@ class MemoryTests(unittest.IsolatedAsyncioTestCase):
     async def test_controller_reopens_model_recalls_without_leaking_summary_into_transcript(self):
         cfg = SimpleNamespace(**{k: v for k, v in vars(config).items() if k.isupper()})
         app = Controller(cfg, no_qq=True, store=DesktopStore(Path(self.tmp.name)))
+        await app.execute("memory_options",{"strategy":"classic"})
         for i in range(8):
             app.add("user", "代号海星-471" if i == 0 else "问题" + str(i))
             app.add("answer", "回答")
@@ -288,6 +289,7 @@ class MemoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_document_and_vision_share_background_but_it_cannot_dispatch_messages(self):
         app = Controller(config, no_qq=True, store=DesktopStore(Path(self.tmp.name)))
+        await app.execute("memory_options",{"strategy":"classic"})
         for _ in range(8):
             app.add("user", "测试")
             app.add("answer", "回复")
@@ -308,6 +310,7 @@ class MemoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_old_backend_failure_still_answers_and_archive_survives(self):
         app = Controller(config, no_qq=True, store=DesktopStore(Path(self.tmp.name)))
+        await app.execute("memory_options",{"strategy":"classic"})
         for _ in range(8):
             app.add("user", "字")
             app.add("answer", "答")

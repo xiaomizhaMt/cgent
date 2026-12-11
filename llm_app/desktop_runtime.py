@@ -206,7 +206,7 @@ class DesktopSession:
             prefix = "演示" if self.demo else "在线"
             state = f"{prefix} {r.chat.self_id} · 自动回复{'开' if r.chat.enabled else '关'}"
         else:
-            state = self.qq_error or ("等待所选账号连接" if self.started else "已停止")
+            state = self.qq_error or ("正在检测已登录的 QQ" if self.started else "已停止")
         url = r.bridge.webui_url if r and r.bridge else self.cfg.SNOWLUMA_WEBUI_URL
         model = self.model_label
         if self.started and self.vault and self.vault.remote:

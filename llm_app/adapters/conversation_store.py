@@ -6,9 +6,10 @@ import json
 import sqlite3
 
 from ..conversation_types import Checkpoint, Fragment
+from .long_memory import LongMemory
 
 
-class ConversationJournal:
+class ConversationJournal(LongMemory):
     def __init__(self, root):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
@@ -42,6 +43,7 @@ class ConversationJournal:
                     ((m["kind"], m["text"], m.get("time", "")) for m in old),
                 )
                 db.execute("INSERT INTO metadata VALUES('legacy_imported')")
+            self.setup_long_memory(db)
 
     @contextmanager
     def _db(self):
@@ -51,13 +53,14 @@ class ConversationJournal:
             with db:
                 yield db
 
-    def append(self, kind, text, stamp):
+    def append(self, kind, text, stamp, *, contextual=True):
         if kind not in ("user", "answer", "tool") or not isinstance(text, str):
             raise ValueError("无效的对话记录。")
         with self._db() as db:
-            return db.execute(
-                "INSERT INTO messages(kind,text,time) VALUES(?,?,?)", (kind, text, stamp)
-            ).lastrowid
+            rid=db.execute("INSERT INTO messages(kind,text,time,contextual) VALUES(?,?,?,?)",
+                           (kind,text,stamp,int(contextual))).lastrowid
+            if contextual and kind in {"user","answer"}:self.index_source(db,rid,text)
+            return rid
 
     def latest(self, limit=120):
         with self._db() as db:
@@ -91,18 +94,42 @@ class ConversationJournal:
             ).fetchone()
             return Checkpoint(*row)
 
+    def history_size(self,cp,before):
+        with self._db() as db:
+            row=db.execute("""SELECT coalesce(sum(length(CAST(CASE WHEN id=? THEN substr(text,?+1)
+                ELSE text END AS BLOB))+12),0), count(*) FROM messages WHERE contextual=1 AND id>=? AND id<?""",
+                (cp.next_id,cp.offset,cp.next_id,before)).fetchone()
+            return row[0],row[1]
+
+    def recent_bytes(self,cp,before,budget):
+        rows=[]
+        with self._db() as db:
+            for rid,kind,value in db.execute("""SELECT id,kind,CASE WHEN id=? THEN substr(text,?+1) ELSE text END
+                FROM messages WHERE contextual=1 AND id>=? AND id<? ORDER BY id DESC""",
+                (cp.next_id,cp.offset,cp.next_id,before)):
+                budget-=12
+                if budget<=0: break
+                raw=value.encode("utf8")
+                if len(raw)>budget:
+                    mark=" …〔原文可查〕… "
+                    left=max(0,budget-len(mark.encode("utf8")))
+                    if left>6:rows.append((kind,raw[:left//2].decode("utf8","ignore")+mark+raw[-(left-left//2):].decode("utf8","ignore")))
+                    break
+                rows.append((kind,value));budget-=len(raw)
+        return rows[::-1]
+
     def pending(self, cp, before, keep_turns, char_budget):
         """给最近的完整用户轮次留空间；过长的单条消息仍可按偏移量分批整理。"""
         with self._db() as db:
             bounds = (cp.next_id, before)
             turns, chars, entries = db.execute(
-                "SELECT COALESCE(SUM(kind='user'),0), COALESCE(SUM(length(text)),0), COUNT(*) FROM messages WHERE id>=? AND id<?",
+                "SELECT COALESCE(SUM(kind='user'),0), COALESCE(SUM(length(text)),0), COUNT(*) FROM messages WHERE contextual=1 AND id>=? AND id<?",
                 bounds,
             ).fetchone()
             chars = max(0, chars - cp.offset)
             start, used, kept = before, 0, 0
             for rid, kind, size in db.execute(
-                "SELECT id,kind,length(text) FROM messages WHERE id>=? AND id<? ORDER BY id DESC", bounds
+                "SELECT id,kind,length(text) FROM messages WHERE contextual=1 AND id>=? AND id<? ORDER BY id DESC", bounds
             ):
                 used += size - (cp.offset if rid == cp.next_id else 0)
                 if used > char_budget:
@@ -120,7 +147,7 @@ class ConversationJournal:
         rows = []
         with self._db() as db:
             for rid, kind, size in db.execute(
-                "SELECT id,kind,length(text) FROM messages WHERE id>=? AND id<? ORDER BY id LIMIT 64",
+                "SELECT id,kind,length(text) FROM messages WHERE contextual=1 AND id>=? AND id<? ORDER BY id LIMIT 64",
                 (cp.next_id, until),
             ):
                 off = cp.offset if rid == cp.next_id else 0
@@ -149,7 +176,7 @@ class ConversationJournal:
         available = char_budget
         with self._db() as db:
             for rid, kind, length in db.execute(
-                "SELECT id,kind,length(text) FROM messages WHERE id>=? AND id<? ORDER BY id DESC LIMIT ?",
+                "SELECT id,kind,length(text) FROM messages WHERE contextual=1 AND id>=? AND id<? ORDER BY id DESC LIMIT ?",
                 (cp.next_id, before, limit),
             ):
                 if available < 32:
@@ -220,6 +247,8 @@ class ConversationJournal:
         with self._db() as db:
             db.execute("PRAGMA secure_delete=ON")
             db.execute("DELETE FROM messages")
+            if self.fts: db.execute("DELETE FROM recall_index")
+            db.execute("UPDATE saved_notes SET source_id=NULL")
             db.execute("DELETE FROM display_runs")
             db.execute(
                 "UPDATE memory SET next_id=1,offset=0,notes='',revision=revision+1,batches=0 WHERE singleton=1"

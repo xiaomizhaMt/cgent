@@ -41,7 +41,7 @@ class ChatWorkspace:
             and (not match or w.exe.casefold()==match) and (not title or title[1].casefold() in w.title.casefold())]
         self.intent=(action,instruction)
         self.offer={secrets.token_hex(8):w for w in ws}
-        if len(ws)==1 and action!="choose":
+        if len(ws)==1:
             return await self.choose(next(iter(self.offer)))
         labels={"choose":"选择要操作的窗口","read":"要读取哪个浏览器窗口？","summarize":"要总结哪个浏览器窗口？",
                 "shot":"要截取哪个窗口？","controls":"要操作哪个应用？","suggest":"要在哪个窗口执行？"}

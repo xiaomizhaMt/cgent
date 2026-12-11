@@ -33,6 +33,7 @@ class DesktopQQAccounts:
         choices = list(dict.fromkeys(self.candidates()))
         if pinned: choices = [a for a in choices if a==preferred]
         clients = {}
+        issues = {}
         async def check(a):
             uid, url = a
             if not uid or urlsplit(url).hostname not in {"127.0.0.1","localhost","::1"}:
@@ -42,19 +43,23 @@ class DesktopQQAccounts:
                 clients[a] = c
                 async with asyncio.timeout(self.timeout):
                     actual = await c.connect()
-                    if str(actual)!=str(uid): return None
+                    if str(actual)!=str(uid):
+                        issues[a]="登录身份与配置不符"; return None
                     status = await c.call_action("get_status")
                     if not isinstance(status,dict) or status.get("online") is not True or status.get("good") is False:
-                        return None
+                        issues[a]="接口未报告在线"; return None
                     return a
-            except (ValueError, OSError, RuntimeError, TimeoutError):
+            except TimeoutError:
+                issues[a]="登录核验超时";return None
+            except (ValueError, OSError, RuntimeError):
+                issues[a]="接口尚不可用"
                 return None
         try:
             online = [a for a in await asyncio.gather(*(check(a) for a in choices)) if a]
             if not online:
                 if not choices: raise MessageConnectionError("未找到已配置的本机 QQ 接口。请先在 SnowLuma 配置账号。")
-                ports = "、".join(str(urlsplit(a[1]).port or 80) for a in choices)
-                raise MessageConnectionError(f"尚无已验证在线的 QQ（本机端口 {ports}）。请保持 QQ 登录，并确认 SnowLuma 已接入。")
+                info = "，".join(f"{urlsplit(a[1]).port or 80} {issues.get(a,'未验证')}" for a in choices)
+                raise MessageConnectionError(f"尚无已验证在线的 QQ（{info}）。请保持 QQ 登录，并确认 SnowLuma 已接入。")
             target = preferred if preferred in online else online[0] if len(online)==1 else None
             if target is None:
                 raise MessageConnectionError("有多个已登录的 QQ，请在消息里指定一次要使用的账号。")

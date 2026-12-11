@@ -186,6 +186,7 @@ class ConversationMemory:
         history_budget: int,
         force=False,
         max_batches=2,
+        pressure=None,
     ) -> int:
         p = self.policy
         cp = self.journal.checkpoint()
@@ -193,7 +194,7 @@ class ConversationMemory:
         turns, chars, entries, boundary = self.journal.pending(
             cp, before, 1 if force else p.keep_turns, threshold // 2
         )
-        if not force and turns < p.trigger_turns and chars <= threshold and entries <= p.trigger_turns * 4:
+        if not force and (pressure is False or (pressure is None and turns < p.trigger_turns and chars <= threshold and entries <= p.trigger_turns * 4)):
             return 0
         count = 0
         # 即使导入许多旧记录，每轮处理量仍有界。剩余原文下次从检查点继续。
@@ -220,8 +221,10 @@ class ConversationMemory:
             count += 1
         return count
 
-    def recall(self, before: int, budget: int, *, enabled: bool) -> Recall:
+    def recall(self, before: int, budget: int, *, enabled: bool, raw_bytes=None) -> Recall:
         cp = self.journal.checkpoint()
+        if enabled and raw_bytes is not None:
+            return Recall(fit_notes(cp.notes,max(0,budget)),_messages(self.journal.recent_bytes(cp,before,raw_bytes)))
         if not enabled:
             # 关闭摘要只改变输入，原文照常归档。重新开启仍能继续整理。
             from dataclasses import replace

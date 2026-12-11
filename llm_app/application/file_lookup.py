@@ -9,6 +9,7 @@ class FileQuery:
     query: str
     scope: str = "common"
     read: bool = False
+    edit: bool = False
 
 
 def file_query(text: str) -> FileQuery | None:
@@ -18,7 +19,7 @@ def file_query(text: str) -> FileQuery | None:
     s = re.sub(r"^(?:我想|请(?:你)?|能不能|能否|可以)?\s*(?:帮我|帮忙|替我|给我)?\s*", "", s)
     where = r"(?:当前项目|工作目录|个人目录|全盘|整个电脑|所有磁盘|桌面|下载(?:目录)?|文档(?:目录)?|[a-zA-Z]\s*盘)"
     m = re.fullmatch(
-        rf"(?:在\s*({where})(?:里|中|上)?\s*)?(找一下|找找|找|搜索|查找|搜一下|搜|读取|读一下|读|打开)\s*(.+)",
+        rf"(?:在\s*({where})(?:里|中|上)?\s*)?(找一下|找找|找|搜索|查找|搜一下|搜|读取|读一下|读|打开|编辑)\s*(.+)",
         s,
     )
     if not m:
@@ -59,12 +60,12 @@ def file_query(text: str) -> FileQuery | None:
             scope = "documents"
         elif re.fullmatch(r"[a-zA-Z]\s*盘", area):
             scope = "drive:" + area[0].upper()
-    return FileQuery(rest, scope, verb in {"打开", "读取", "读一下", "读"})
+    return FileQuery(rest, scope, verb in {"打开", "读取", "读一下", "读","编辑"},verb=="编辑")
 
 
 def explicit_path(text):
     m = re.fullmatch(
-        r"(?:请|请帮我|帮我)?\s*(?:读取|读一下|打开)\s*(?:文件\s*)?[“「\x22']?([A-Za-z]:[\\/][^\r\n\x22”」]+?)[”」\x22']?",
+        r"(?:请|请帮我|帮我)?\s*(?:读取|读一下|打开|编辑)\s*(?:文件\s*)?[“「\x22']?([A-Za-z]:[\\/][^\r\n\x22”」]+?)[”」\x22']?",
         text.strip(),
     )
     return m[1].strip() if m else None
