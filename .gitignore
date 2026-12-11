@@ -7,7 +7,9 @@ __pycache__/
 models/
 model/
 mode/
-/requirement.md
+# 仅将各级目录中的 README.md 纳入版本控制。
+*.[mM][dD]
+![rR][eE][aA][dD][mM][eE].[mM][dD]
 /config.local.json
 /release/
 /build/

@@ -40,7 +40,7 @@
 
 ## 模型与 llama.cpp 设置
 
-**消息工作台** 的操作、补收范围及提醒规则见 **[聊天历史、待办与模型来源](docs/message-workspace.md)**。日常使用可从 **消息 → 关闭期间的消息 · 补收进度** 开始。
+使用 **消息工作台** 时，可从 **消息 → 关闭期间的消息 · 补收进度** 查看各会话已收录的范围。本机文档 `docs/message-workspace.md` 另有补收和提醒规则的详细说明。
 
 **第三方 API** 在 **设置 → 模型来源** 中配置。填写兼容 Chat Completions 的基础地址、模型 ID、密钥（若需要）以及服务商支持的上下文和输出上限。保存后点击 **测试 API**，它会进行一次简短的实际调用，可能产生费用。默认由本地模型处理联系人消息，只有单独勾选才用该 API 拟写 QQ、微信回复。
 
@@ -83,7 +83,7 @@
 | `services/searxng/` | 自行启停的搜索服务 |
 | `tests/` | 协议、架构、生命周期和工具测试 |
 
-保留 [模型和 QQ 终端使用说明](docs/model-and-qq.md) 和 [架构说明](ARCHITECTURE.md)。测试在仓库根目录运行 `python -B -m unittest discover -s tests -v`。
+测试在仓库根目录运行 `python -B -m unittest discover -s tests -v`。Git 只跟踪各级目录中的 `README.md`。模型和 QQ 终端的详细说明 `docs/model-and-qq.md` 及架构说明 `ARCHITECTURE.md` 保留在本机。
 
 ## 联网搜索
 
