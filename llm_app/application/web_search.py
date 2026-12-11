@@ -191,9 +191,11 @@ class WebSearchAnswerer:
         self.log("[联网搜索] 正在检索并读取资料……")
         # 手动模式使用命令参数，自动模式使用模型提取的关键词，不直接上传整段历史。
         from ..activity import step
-        with step("联网搜索并读取来源", query):
+        with step("联网搜索并读取来源", query) as report:
             hits, pages = await self._retrieve(query)
-        evidence, sources = self._evidence(hits, pages)
+            evidence, sources = self._evidence(hits, pages)
+            report("检索结果", f"返回 {len(hits)} 条，读取 {len(pages)} 篇，引用 {len(sources)} 项。\n"
+                   + "\n".join(source.url for source in sources))
         self.log(f"[联网搜索] 返回 {len(hits)} 条，读取 {len(pages)} 篇正文；本轮使用 {len(sources)} 个来源。")
         # 只在本地最终生成时加入摘要。查询词生成与外部 HTTP 从未接收长期摘要。
         result = await generate_final(self.model, self._messages(messages, evidence, memory), options)

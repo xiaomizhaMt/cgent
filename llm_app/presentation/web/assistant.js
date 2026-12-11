@@ -361,6 +361,7 @@
     make,
     iconNode,
     timeline: () => $("timeline"),
+    openSource: (id) => board.original(id).catch((e) => warn(e.message)),
   });
   const { disclosure, liveView } = activity;
   function sourceLinks(node, text) {

@@ -1,5 +1,6 @@
 """llama.cpp 适配器：只依赖显式传入的设置与通用数据契约，不读取入口或全局配置。"""
 import asyncio
+import json
 import shutil
 import subprocess
 import tempfile
@@ -113,6 +114,7 @@ class _GenerationSpan(Extension):
 
 
 class LlamaCppBackend:
+    supports_json_schema = True
     """异步模型客户端。锁使同一个实例一次只运行一个模型进程。"""
 
     def __init__(self, settings: LlamaSettings):
@@ -186,7 +188,7 @@ class LlamaCppBackend:
             command += ["--seed", str(s.seed)]
         return command
 
-    async def generate(self, messages: list[Message], options: GenerationOptions | None = None) -> ModelReply:
+    async def generate(self, messages: list[Message], options: GenerationOptions | None = None, *, json_schema=None) -> ModelReply:
         """调用模型并返回结构化结果；超时或取消时清理自己启动的进程。"""
         async with self._lock:
             if self._closing:
@@ -198,7 +200,7 @@ class LlamaCppBackend:
             self._active = asyncio.current_task()
             try:
                 async with asyncio.timeout(settings.timeout):
-                    output = await self._complete(prompt, settings)
+                    output = await self._complete(prompt, settings, json_schema)
                 text, thinking = split_model_output(output, settings.thinking, cli_footer=self.server is None)
                 return ModelReply(text, thinking, time.monotonic() - started)
             except TimeoutError as exc:
@@ -206,11 +208,13 @@ class LlamaCppBackend:
             finally:
                 self._active = None
 
-    async def _complete(self, prompt, settings):
+    async def _complete(self, prompt, settings, json_schema=None):
         if self.server is not None:
             try:
-                with step("运行本地模型", "llama-server · " + settings.model_path.name):
-                    return await self.server.complete(prompt, settings)
+                with step("运行本地模型", "llama-server · " + settings.model_path.name) as report:
+                    output = await self.server.complete(prompt, settings, json_schema=json_schema)
+                    report("本机推理", f"模型已完成生成 · 上下文 {settings.context_size} · 输出上限 {settings.max_tokens} token")
+                    return output
             except ServerUnsupported:
                 self.server = None  # 旧版只支持 completion，此时还未提交提示。
         # completion 模式用临时文件避开 Windows 命令行长度限制。
@@ -222,6 +226,8 @@ class LlamaCppBackend:
             prompt_file = folder / "prompt.txt"
             prompt_file.write_text(prompt, encoding="utf-8")
             command = self._command(prompt_file, settings)
+            if json_schema:
+                command += ["--json-schema", json.dumps(json_schema, ensure_ascii=False, separators=(",", ":"))]
             live = observer.get() is not None
             if live:
                 command[command.index("--log-verbosity") + 1] = "5"
@@ -232,8 +238,10 @@ class LlamaCppBackend:
                 shown[0] = Path(shown[0]).name
                 shown[shown.index("-m") + 1] = settings.model_path.name
                 shown[shown.index("--file") + 1] = "<本轮临时输入文件>"
-                with step("运行本地模型", subprocess.list2cmdline(shown)):
+                with step("运行本地模型", subprocess.list2cmdline(shown)) as report:
                     stdout, stderr = await (read_completion(process, settings) if live else process.communicate())
+                    report("进程结果", f"退出码 {process.returncode} · 收到 {len(stdout)} 字节标准输出",
+                           status="failed" if process.returncode else "done")
                     if process.returncode:
                         detail = stderr.decode("utf-8", errors="replace").strip()[-1800:]
                         raise ModelError(f"本地模型进程退出，退出码 {process.returncode}。" + detail)

@@ -64,6 +64,9 @@ def source_text(message):
         if k=="text":parts.append(str(d.get("text","")))
         elif k=="at":parts.append("@"+str(d.get("qq","")))
         elif k=="reply":parts.append("[引用消息 "+str(d.get("id",""))+"]")
+        elif k=="file":
+            name = d.get("name") or d.get("file_name") or d.get("filename")
+            parts.append("[file " + str(name) + "]" if name else "[file]")
         else:parts.append("["+str(k or "消息段")+(" "+str(d["name"]) if d.get("name") else "")+"]")
     return "".join(parts)
 
@@ -141,7 +144,8 @@ def parse_message(event: dict, self_id: int) -> IncomingMessage | None:
     # OneBot 将 @ 放在独立的 at 消息段中；纯 @ 消息的 text 必然为空。
     # 保留“别人群内 @ 本账号”的空正文事件，交给业务层决定如何回应。
     # 此处不编造用户问题；图片/空消息/@全体/@其他账号仍不会凭空触发模型。
-    has_file=isinstance(message,list) and any(isinstance(seg,dict) and seg.get("type")=="file" for seg in message)
+    has_file = ("[CQ:file," in message if isinstance(message, str) else
+                any(isinstance(seg, dict) and seg.get("type") == "file" for seg in message))
     if not text and not has_file and not poked_self and not (target.kind == "group" and mentioned and not from_self):
         return None
     sender = event.get("sender")

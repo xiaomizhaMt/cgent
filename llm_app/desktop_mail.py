@@ -2,11 +2,14 @@
 
 import asyncio
 import time
+import re
 from datetime import datetime
+from pathlib import Path
 
 from .adapters.mail_store import MailStore
-from .application.mail_assistant import draft_reply, extract_tasks, chunks
-from .application.followup import plan_followups
+from .activity import step
+from .application.mail_assistant import draft_reply
+from .application.inbox_review import BATCH_SIZE, ReviewFormatError, batches, file_candidates, review_batch
 
 
 class MailDesk:
@@ -139,6 +142,61 @@ class MailDesk:
             local_only=local_only,
         )
 
+    async def check_materials(self, tid):
+        scopes = self.scopes()
+        t = self.db.details(scopes, tid)
+        row = self.db.source(scopes, t["mail_id"])
+        context = self.db.follow_context(row)
+        context.update(tasks=[{k: t[k] for k in ("id", "title", "quote", "follow", "deadline_at")}],
+                       file_sources=self.db.conversation_files(row))
+        plans = await review_batch(self.model(), [row], context, budget=self.app.cfg.NUM_PREDICT, focus=tid)
+        if scopes != self.scopes():
+            raise ValueError("账号已切换，请重新打开事项。")
+        changed = self.db.supplement_task(scopes, tid, plans)
+        self.refresh()
+        return {**self.db.details(scopes, tid), "reviewNote": f"已核对 · 新增 {changed} 项关联或截止建议"}
+
+    async def attach_named(self, tid, query, *, chosen=None):
+        scopes = self.scopes()
+        task = self.db.details(scopes, tid)
+        query = query.strip().strip("“”「」《》\"'")
+        if not query or len(query) > 300:
+            raise ValueError("请指明文件名或完整路径。")
+        options = []
+        local = query.startswith("本地文件")
+        chat_only = query.startswith("聊天附件")
+        name = re.sub(r"^(?:本地文件|聊天附件|附件|文件)(?:[：:\s]+|(?=[《「“\"]|[A-Za-z]:))", "", query).strip(" “”“「」《》\"'")
+        path = Path(name)
+        if path.is_absolute():
+            self.db.resource(scopes, tid, "文件", name)
+        else:
+            source_files = file_candidates(self.db.conversation_files(task, name=name)).values()
+            matches = [f for f in source_files if f["name"].casefold() == name.casefold()]
+            if chosen is not None:
+                matches = [f for f in matches if f["source"] == chosen]
+                if not matches:
+                    raise ValueError("找不到这条来源中的指定文件。")
+            if matches and not local:
+                if len(matches) == 1:
+                    with self.db.db() as db:
+                        self.db.attach_source_file(db, tid, matches[0])
+                else:
+                    options = [dict(label=f["kind"] + " · 原文 #" + str(f["source"]), source=f["source"]) for f in matches]
+            else:
+                if chat_only:
+                    raise ValueError("在该会话中未找到这个附件名。")
+                found = await self.app.tools.find(name, "common")
+                if scopes != self.scopes():
+                    raise ValueError("账号已切换，请重新打开事项。")
+                hits = [f for f in found["items"] if f["name"].casefold() == name.casefold()]
+                if not hits:
+                    raise ValueError("未找到这个名称的文件，可指定完整路径。")
+                if len(hits) == 1 and len(found["items"]) == found["total"] and not (found["partial"] or found["unreadable"]):
+                    self.db.resource(scopes, tid, "文件", str(self.app.tools.finder.resolve_hit(hits[0]["key"], readable=False)))
+                else:
+                    options = [dict(label=f["path"], key=f["key"]) for f in hits]
+        return {**self.db.details(scopes, tid), "fileChoices": options, "fileQuery": query}
+
     async def set_wechat_auto(self, enabled):
         wx = self.app.tools.wechat
         if enabled and not wx.window:
@@ -187,48 +245,48 @@ class MailDesk:
             finally:
                 self._replies.task_done()
 
-    async def process(self, *, background=False, channel=None):
+    async def process(self, scopes, progress, report, *, background=False, ids=None):
         async with self._task_lock:
-            scopes = self.scopes()
-            if channel:
-                scopes = [s for s in scopes if s[0] == channel]
-            rows = self.db.pending(scopes, 4)
-            if not rows:
-                return 0
-            total = 0
-            planned = 0
-            deferred = []
-            for r in rows:
-                # 按消息顺序提交，让下一条看到同批上一条刚建立的跟进。
+            rows = self.db.pending(scopes, len(ids) if ids is not None else BATCH_SIZE, ids=ids)
+            def active():
+                return (self.app.session.started and not self.app.closing and all(s in self.scopes() for s in scopes)
+                        and (not background or self.auto_tasks))
+
+            pending = list(batches(rows))
+            while pending and active() and not (background and self.app.gate.locked()):
+                group = pending.pop(0)
+                mids = [r["id"] for r in group]
+                title = f"{group[0]['channel']} · {group[0]['name'] or group[0]['target']} · {len(group)} 条"
+                item = "-".join(map(str, mids))
+                report(title, "正在核对待办、跟进、截止建议和相关文件", status="running", sources=mids, item=item)
+                self.status = f"本轮已整理 {progress['done']} 条 · 正在分析 {title}"
+                self.app.rev += 1
                 try:
-                    tasks = await extract_tasks(self.model(), [r], budget=min(650, self.app.cfg.NUM_PREDICT))
-                    context = self.db.follow_context(r)
-                    plans = []
-                    for part in chunks(r["text"]):
-                        for p in await plan_followups(self.model(), {**r, "text": part}, context):
-                            if not any(
-                                (q["source"], q["for"], q["quote"]) == (p["source"], p["for"], p["quote"])
-                                for q in plans
-                            ):
-                                plans.append(p)
-                except (RuntimeError, ValueError, OSError, TimeoutError):
-                    self.db.defer(r["id"])
-                    deferred.append(str(r["id"]))
-                    continue
-                if (
-                    not self.app.session.started
-                    or self.app.closing
-                    or (background and not self.auto_tasks)
-                    or not all(s in self.scopes() for s in scopes)
-                ):
-                    return total
-                self.db.commit([r], tasks, plans)
-                total += 1
-                planned += len(plans)
-            self.status = f"本地模型已整理 {total} 条消息，作出 {planned} 项跟进判断"
-            if deferred:
-                self.status += "。原文 #" + ", #".join(deferred) + " 暂未整理成功，保留并稍后重试"
-            self.refresh()
+                    context = self.db.follow_context(group[0])
+                    plans = await review_batch(self.model(), group, context, budget=self.app.cfg.NUM_PREDICT)
+                    if not active():
+                        return 0
+                    outcomes = self.db.commit_review(group, plans)
+                except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
+                    if not active():
+                        return 0
+                    if isinstance(exc, (ReviewFormatError, ValueError)) and len(group) > 1:
+                        mid = len(group) // 2
+                        pending[:0] = [group[:mid], group[mid:]]
+                        report(title, "结果未通过校验，拆分后重新核对。", status="retry", sources=mids, item=item)
+                        continue
+                    for rid in mids:
+                        self.db.defer(rid)
+                    progress["deferred"] += len(group)
+                    reason = ("原文、事项引用或日期未通过校验" if isinstance(exc, (ValueError, ReviewFormatError))
+                              else "本地模型调用未完成（" + type(exc).__name__ + "）")
+                    report(title, reason + "，原文已保留，稍后重试。", status="failed", sources=mids, item=item)
+                else:
+                    progress["done"] += len(outcomes)
+                    report(title, "\n".join(f"#{r['source']}　{r['text']}" for r in outcomes), sources=mids, item=item)
+                self.status = f"本轮已整理 {progress['done']} 条" + (
+                    f" · 延后重试 {progress['deferred']} 条" if progress["deferred"] else "")
+                self.refresh()
             return len(rows)
 
     def start(self):
@@ -238,24 +296,26 @@ class MailDesk:
             self.app.faults.watch(self._analysis, "收件整理")
 
     async def _auto_loop(self):
+        progress = dict(done=0, deferred=0)
         while self.app.session.started and not self.app.closing:
             await self._signal.wait()
             self._signal.clear()
             if not self.auto_tasks or not self.remaining:
                 continue
             # 合并连续来信。正在与用户交互时优先前台；提取失败保留原文和未处理标志。
-            await asyncio.sleep(3)
-            if not self.auto_tasks:
-                continue
             if self.app.gate.locked():
+                await asyncio.sleep(1)
                 self._signal.set()
                 continue
             try:
-                done = await self.process(background=True)
+                with step("整理收件") as report:
+                    done = await self.process(self.scopes(), progress, report, background=True)
                 if self.remaining:
                     if not done:
                         await asyncio.sleep(15)
                     self._signal.set()
+                else:
+                    progress = dict(done=0, deferred=0)
             except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
                 self.status = "整理未完成，可以重试 · " + str(exc)[:140]
                 self.app.faults.notice("收件整理", exc)
@@ -266,9 +326,15 @@ class MailDesk:
     async def review(self, channel=None, *, follow=None):
         scopes = [s for s in self.scopes() if not channel or s[0] == channel]
         self.db.retry_pending(scopes)
-        for _ in range((self.db.unprocessed_count(scopes) + 3) // 4):
-            if not await self.process(channel=channel):
-                break
+        ids = self.db.review_ids(scopes)
+        progress = dict(done=0, deferred=0)
+        with step("整理收件", f"本次待核对 {len(ids)} 条 · 按会话分批") as report:
+            if not ids:
+                report("收件队列", "当前没有待整理的原文。")
+            for start in range(0, len(ids), 32):
+                if not all(s in self.scopes() for s in scopes):
+                    raise ValueError("收件账号已切换，本次整理已停止。")
+                await self.process(scopes, progress, report, ids=ids[start:start+32])
         tasks = self.db.tasks(scopes, limit=-1)
         if follow:
             tasks = [t for t in tasks if t["follow"] == follow]

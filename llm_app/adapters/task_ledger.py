@@ -7,6 +7,7 @@ from difflib import SequenceMatcher
 from urllib.parse import urlsplit
 
 from ..agenda import appointment, valid_interval
+from ..application.inbox_review import deadline_value, file_candidates
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS task_events(id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE,
@@ -16,6 +17,13 @@ CREATE TABLE IF NOT EXISTS task_candidates(mail_id INTEGER NOT NULL REFERENCES m
  task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE, PRIMARY KEY(mail_id,task_id));
 CREATE TABLE IF NOT EXISTS task_resources(id INTEGER PRIMARY KEY,task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE,
  kind TEXT NOT NULL, location TEXT NOT NULL, UNIQUE(task_id,kind,location));
+CREATE TABLE IF NOT EXISTS task_files(task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE,
+ mail_id INTEGER NOT NULL REFERENCES mail ON DELETE CASCADE, name TEXT NOT NULL, kind TEXT NOT NULL,
+ PRIMARY KEY(task_id,mail_id,name));
+CREATE TABLE IF NOT EXISTS deadline_proposals(id INTEGER PRIMARY KEY AUTOINCREMENT, task_id INTEGER NOT NULL REFERENCES todos ON DELETE CASCADE,
+ mail_id INTEGER NOT NULL REFERENCES mail ON DELETE CASCADE, proposed TEXT NOT NULL, basis TEXT NOT NULL, quote TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'pending', UNIQUE(task_id,mail_id,proposed));
+CREATE UNIQUE INDEX IF NOT EXISTS pending_deadline ON deadline_proposals(task_id) WHERE status='pending';
 CREATE TABLE IF NOT EXISTS sync_state(channel TEXT,account TEXT,kind TEXT,target TEXT,name TEXT,
  baseline REAL NOT NULL, anchor TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', checked REAL NOT NULL DEFAULT 0,
  PRIMARY KEY(channel,account,kind,target));
@@ -35,12 +43,16 @@ def upgrade(db):
             "retry_after": "REAL NOT NULL DEFAULT 0",
         },
         "task_candidates": {
+            "deadline": "TEXT NOT NULL DEFAULT ''",
+            "basis": "TEXT NOT NULL DEFAULT ''",
+            "reviewed": "INTEGER NOT NULL DEFAULT 0",
             "remind": "TEXT NOT NULL DEFAULT ''",
             "state": "TEXT NOT NULL DEFAULT 'revised'",
             "quote": "TEXT NOT NULL DEFAULT ''",
             "due": "TEXT NOT NULL DEFAULT ''",
         },
         "todos": {
+            "deadline_at": "TEXT NOT NULL DEFAULT ''",
             "follow": "TEXT NOT NULL DEFAULT ''",
             "starts": "TEXT NOT NULL DEFAULT ''",
             "ends": "TEXT NOT NULL DEFAULT ''",
@@ -75,13 +87,15 @@ def links(db, tid, text):
             )
 
 
-def apply_change(db, task, r, quote, due, *, drop=False):
+def apply_change(db, task, r, quote, due, *, drop=False, reviewed=False):
     action = "取消" if drop else "变更"
     db.execute(
         "INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote,due) VALUES(?,?,?,?,?)",
         (task, r["id"], action, quote, due),
     )
     # 日期变更会撤销基于旧日期的提醒，无法解析的新时间留给主人核对。
+    if reviewed and not drop and not due:
+        return
     slot = (
         appointment(due or quote, r["stamp"])
         if r["channel"] == "QQ" or re.search(r"20\d{2}[-/.年]", quote)
@@ -109,6 +123,43 @@ def subject_match(a, b):
 
 
 class TaskLedger:
+    @staticmethod
+    def propose_deadline(db, tid, mid, proposed, basis, quote):
+        if db.execute("SELECT 1 FROM deadline_proposals WHERE task_id=? AND mail_id=? AND proposed=?",
+                      (tid, mid, proposed)).fetchone():
+            return False
+        if db.execute("SELECT 1 FROM todos WHERE id=? AND deadline_at=?",(tid, proposed)).fetchone():
+            return False
+        db.execute("UPDATE deadline_proposals SET status='superseded' WHERE task_id=? AND status='pending'", (tid,))
+        db.execute("INSERT INTO deadline_proposals(task_id,mail_id,proposed,basis,quote) VALUES(?,?,?,?,?)",
+                   (tid, mid, deadline_value(proposed), basis, quote))
+        return True
+
+    def decide_deadline(self, scopes, tid, proposal, decision, value=""):
+        if decision not in {"accept", "dismiss"}:
+            raise ValueError("请选择确认或忽略建议。")
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = self._task(db, scopes, tid)
+            p = db.execute("SELECT * FROM deadline_proposals WHERE task_id=? AND id=? AND status='pending'",
+                           (tid, proposal)).fetchone()
+            if not p or task["status"] != "open":
+                raise ValueError("这项建议已变更，请重新打开事项。")
+            if decision == "accept":
+                when = deadline_value(value or p["proposed"])
+                db.execute("UPDATE todos SET deadline_at=? WHERE id=?", (when, tid))
+            db.execute("UPDATE deadline_proposals SET status=? WHERE id=?", (decision, proposal))
+
+    @staticmethod
+    def attach_source_file(db, tid, file):
+        row = db.execute("""SELECT s.id,s.text FROM todos t JOIN mail m ON m.id=t.mail_id JOIN mail s ON
+              (s.channel,s.account,s.kind,s.target)=(m.channel,m.account,m.kind,m.target)
+              WHERE t.id=? AND s.id=?""", (tid, file["source"])).fetchone()
+        if not row or file not in file_candidates([row]).values():
+            raise ValueError("文件在此会话的原文中无法核实。")
+        return db.execute("INSERT OR IGNORE INTO task_files(task_id,mail_id,name,kind) VALUES(?,?,?,?)",
+                          (tid, row["id"], file["name"], file["kind"])).rowcount
+
     def ingest(self, db, rows, tasks):
         for r in sorted(rows, key=lambda item: (item["stamp"], item["id"])):
             rid, body = r["id"], r["text"]
@@ -131,7 +182,7 @@ class TaskLedger:
                 )
                 slot = (
                     appointment(t["due"] or t["quote"], r["stamp"])
-                    if r["channel"] == "QQ" or re.search(r"20\d{2}[-/.年]", body)
+                    if t.get("calendar", True) and (r["channel"] == "QQ" or re.search(r"20\d{2}[-/.年]", body))
                     else None
                 )
                 if slot:
@@ -199,6 +250,10 @@ class TaskLedger:
                 dict(x)
                 for x in db.execute("SELECT * FROM task_resources WHERE task_id=? ORDER BY id", (tid,))
             ]
+            row["files"] = [dict(x) for x in db.execute(
+                "SELECT mail_id,name,kind FROM task_files WHERE task_id=? ORDER BY mail_id,name", (tid,))]
+            pending = db.execute("SELECT * FROM deadline_proposals WHERE task_id=? AND status='pending'", (tid,)).fetchone()
+            row["deadline_proposal"] = dict(pending) if pending else None
             row["suggested"] = self.related_work(scopes, tid)
             return row
 
@@ -237,7 +292,10 @@ class TaskLedger:
                     plan["quote"] or r["text"][:550],
                     plan["due"],
                     drop=plan["state"] == "cancelled",
+                    reviewed=bool(plan["reviewed"]),
                 )
+                if plan["deadline"] and plan["state"] != "cancelled":
+                    self.propose_deadline(db, tid, mid, plan["deadline"], plan["basis"], plan["quote"])
                 if plan["state"] == "revised" and not task["follow_locked"] and plan["remind"]:
                     db.execute(
                         "UPDATE todos SET remind=?,follow_origin='本地模型',follow_note='已核对所指事项，模型重新安排提醒' WHERE id=?",
@@ -284,6 +342,38 @@ class TaskLedger:
             ).fetchone()
             db.execute("UPDATE mail SET processed=0 WHERE id=?", (last[0] if last else t["mail_id"],))
 
+    def conversation_files(self, r, *, name=None, before=None):
+        key = tuple(r[k] for k in ("channel", "account", "kind", "target"))
+        where = ["(channel,account,kind,target)=(?,?,?,?)"]
+        args = list(key)
+        if before:
+            where.append("(stamp,id)<(?,?)")
+            args.extend(before)
+        if name:
+            where.append("instr(lower(text),lower(?))>0")
+            args.append(name)
+        else:
+            where.append("(text LIKE '%[file %' OR text LIKE '%文件%' OR text LIKE '%[CQ:file,%' OR text LIKE '%.%')")
+        with self.db() as db:
+            return [dict(x) for x in db.execute("SELECT id,text FROM mail WHERE " + " AND ".join(where)
+                       + " ORDER BY stamp DESC,id DESC LIMIT 24", args)]
+
+    def supplement_task(self, scopes, tid, plans):
+        changed = 0
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = self._task(db, scopes, tid)
+            if task["status"] != "open":
+                raise ValueError("这件事项已经结束。")
+            for p in plans:
+                if p["for"] not in (0, tid) or p["source"] != task["mail_id"] or p["candidates"]:
+                    continue
+                for file in p["files"]:
+                    changed += self.attach_source_file(db, tid, file)
+                if p["deadline"]:
+                    changed += self.propose_deadline(db, tid, p["source"], p["deadline"], p["basis"], p["quote"])
+        return changed
+
     def follow_context(self, r):
         key = tuple(r[k] for k in ("channel", "account", "kind", "target"))
         with self.db() as db:
@@ -298,12 +388,13 @@ class TaskLedger:
             messages = [
                 dict(x)
                 for x in db.execute(
-                    """SELECT direction,substr(text,1,500) AS text FROM mail WHERE
+                    """SELECT id,direction,substr(text,1,500) AS text FROM mail WHERE
                 (channel,account,kind,target)=(?,?,?,?) AND (stamp<? OR stamp=? AND id<?) ORDER BY stamp DESC,id DESC LIMIT 6""",
                     (*key, r["stamp"], r["stamp"], r["id"]),
                 )
             ][::-1]
-            return {"tasks": tasks, "messages": messages}
+        return {"tasks": tasks, "messages": messages,
+                "file_sources": self.conversation_files(r, before=(r["stamp"], r["id"]))}
 
     def apply_followups(self, db, r, plans):
         for p in plans:
@@ -315,27 +406,29 @@ class TaskLedger:
             key = tuple(r[k] for k in ("channel", "account", "kind", "target"))
             choices = p.get("candidates", [])
             if mode in ("revised", "cancelled") or (mode == "review" and choices):
-                possible = [
-                    x["id"]
-                    for x in self.follow_context(r)["tasks"]
-                    if x["id"] in set(choices or ([p["for"]] if p["for"] else []))
-                ]
+                known = [x[0] for x in db.execute("""SELECT t.id FROM todos t JOIN mail m ON m.id=t.mail_id
+                    WHERE (m.channel,m.account,m.kind,m.target)=(?,?,?,?) AND t.status='open' AND m.stamp<=?
+                    ORDER BY t.id DESC LIMIT 24""", (*key, r["stamp"]))]
+                allowed = set(choices or ([p["for"]] if p["for"] else []))
+                possible = [tid for tid in known if tid in allowed]
                 if not possible and not p["for"] and mode in ("revised", "cancelled"):
-                    possible = [x["id"] for x in self.follow_context(r)["tasks"]]
+                    possible = known
                 if len(possible) == 1 and p["for"] == possible[0] and mode != "review":
                     tid = possible[0]
                     locked = db.execute("SELECT follow_locked FROM todos WHERE id=?", (tid,)).fetchone()[0]
-                    apply_change(db, tid, r, p["quote"], p["time_quote"], drop=mode == "cancelled")
-                    if mode == "revised" and not locked:
+                    apply_change(db, tid, r, p["quote"], p["time_quote"], drop=mode == "cancelled",
+                                 reviewed="deadline" in p)
+                    if mode == "revised" and not locked and (p["remind_at"] or "deadline" not in p):
                         db.execute(
                             "UPDATE todos SET remind=?,follow_origin='本地模型',follow_note='依据本次变更重新安排提醒' WHERE id=?",
                             (p["remind_at"], tid),
                         )
                 elif possible:
                     db.executemany(
-                        "INSERT OR IGNORE INTO task_candidates(mail_id,task_id,state,quote,due,remind) VALUES(?,?,?,?,?,?)",
+                        "INSERT OR IGNORE INTO task_candidates(mail_id,task_id,state,quote,due,remind,deadline,basis,reviewed) VALUES(?,?,?,?,?,?,?,?,?)",
                         [
-                            (r["id"], tid, mode, p["quote"], p["time_quote"], p["remind_at"])
+                            (r["id"], tid, mode, p["quote"], p["time_quote"], p["remind_at"],
+                             p.get("deadline", ""), p.get("basis", ""), int("deadline" in p))
                             for tid in possible
                         ],
                     )
@@ -415,11 +508,10 @@ class TaskLedger:
                     and (r["channel"] == "QQ" or re.search(r"20\d{2}[-/.年]", r["text"]))
                     and appointment(p["time_quote"], r["stamp"])
                 )
-                note = "依据原文约定安排" if exact_time else "模型安排的复查时间，聊天中没有约定这个时刻"
-                db.execute(
-                    "UPDATE todos SET follow=?,remind=?,follow_origin='本地模型',follow_note=? WHERE id=?",
-                    (follow, p["remind_at"], note, tid),
-                )
+                note = ("依据原文约定安排" if exact_time else "模型安排的复查时间，聊天中没有约定这个时刻") if p["remind_at"] else ""
+                remind = p["remind_at"] or (row["remind"] if row and "deadline" in p else "")
+                db.execute("UPDATE todos SET follow=?,remind=?,follow_origin='本地模型',follow_note=? WHERE id=?",
+                           (follow, remind, note, tid))
                 action = "模型安排" + follow
             db.execute(
                 "INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote,due) VALUES(?,?,?,?,?)",

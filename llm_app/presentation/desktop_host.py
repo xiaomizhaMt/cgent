@@ -15,7 +15,7 @@ act pointer browser_tabs browser_switch browser_act page_source wx_windows wx_bi
 model_view model_read_ui model_apply clear archive archive_entry
 memory_compact memory_toggle memory_options memory_note memory_adjust prompt_library archive_use sidebar message_preset system_preset schedule_create schedule_action schedule_result
 collect_mail auto_tasks review_tasks complete_task clear_mail wx_auto provider_save provider_test
-retry_sync resolve_change task_detail task_listing task_edit task_auto task_url task_opened task_open_resource task_link_mail matched_resources task_link_hit mail_source mail_search delivery_preview""".split()
+retry_sync resolve_change task_detail task_listing task_edit task_deadline task_check_materials task_attach_named task_auto task_url task_opened task_open_resource task_link_mail matched_resources task_link_hit mail_source mail_open_qq mail_search delivery_preview""".split()
 )
 
 

@@ -41,8 +41,11 @@ def metrics_only():
 def step(label, detail=""):
     key = uuid4().hex[:12]
     emit("step", key=key, label=label, detail=detail)
+    def record(title, output="", *, sources=(), status="done", item="result"):
+        emit("step_record", key=key, record=dict(id=str(item)[:100], title=str(title)[:220],
+             output=str(output)[:2200], sources=list(sources)[:12], status=status))
     try:
-        yield
+        yield record
     except asyncio.CancelledError:
         emit("ended", key=key, ok=False, cancelled=True)
         raise
@@ -110,6 +113,15 @@ class RunActivity:
             self.steps.append(
                 dict(key=p["key"], label=p["label"], detail=p.get("detail", ""), begin=now, status="running")
             )
+        elif event == "step_record":
+            for s in reversed(self.steps):
+                if s["key"] == p["key"]:
+                    entry = p["record"]
+                    records = [v for v in s.get("records", []) if v["id"] != entry["id"]] + [entry]
+                    if len(records) > 40:
+                        s["omitted"] = s.get("omitted", 0) + 1
+                    s["records"] = records[-40:]
+                    break
         elif event == "ended":
             for s in reversed(self.steps):
                 if s["key"] == p["key"] and s["status"] == "running":

@@ -148,8 +148,16 @@ class MailStore(TaskLedger):
             rows = [dict(r) for r in db.execute(sql, (*params, limit))]
         return total, pending, rows
 
-    def pending(self, scopes, size=4):
+    def review_ids(self, scopes):
         where, params = self.scope(scopes)
+        with self.db() as db:
+            return [r[0] for r in db.execute(f"SELECT id FROM mail WHERE {where} AND processed=0 ORDER BY stamp,id", params)]
+
+    def pending(self, scopes, size=4, *, ids=None):
+        where, params = self.scope(scopes)
+        if ids is not None:
+            where += " AND id IN (" + ",".join("?" for _ in ids) + ")"
+            params.extend(ids)
         with self.db() as db:
             return [
                 dict(r)
@@ -204,12 +212,66 @@ class MailStore(TaskLedger):
             return [
                 dict(r)
                 for r in db.execute(
-                    f"""SELECT t.*,m.channel,m.account,m.kind,m.target,m.name,m.sender,m.stamp,m.remote_id
+                    f"""SELECT t.*,m.channel,m.account,m.kind,m.target,m.name,m.sender,m.stamp,m.remote_id,
+                (SELECT proposed FROM deadline_proposals WHERE task_id=t.id AND status='pending') AS suggested_deadline
                 FROM todos t JOIN mail m ON t.mail_id=m.id WHERE {where} AND {("t.status='open'" if active else "1")}
                 ORDER BY t.id DESC LIMIT ?""",
                     (*params, limit),
                 )
             ]
+
+    def commit_review(self, rows, plans):
+        """按原文顺序原子提交一批结果，后面的变更可引用本批刚建的事项。"""
+        outcomes = []
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            for r in rows:
+                rid = r["id"]
+                if not db.execute("SELECT 1 FROM mail WHERE id=? AND processed=0", (rid,)).fetchone():
+                    continue
+                notes = []
+                for plan in (p for p in plans if p["source"] == rid):
+                    p = dict(plan)
+                    tid = p["for"]
+                    if p["previous"]:
+                        refs = db.execute("SELECT id,title FROM todos WHERE mail_id=? AND status='open'",
+                                          (p["previous"],)).fetchall()
+                        exact = [t for t in refs if t["title"] == p["title"]]
+                        options = exact or refs
+                        if len(options) != 1:
+                            raise ValueError("未能唯一定位本批引用的事项。")
+                        tid = p["for"] = options[0]["id"]
+                    mode = p["state"]
+                    if tid:
+                        key = tuple(r[k] for k in ("channel","account","kind","target"))
+                        if not db.execute("""SELECT 1 FROM todos t JOIN mail m ON m.id=t.mail_id WHERE t.id=?
+                                AND (m.channel,m.account,m.kind,m.target)=(?,?,?,?) AND t.status='open'""",
+                                          (tid, *key)).fetchone():
+                            raise ValueError("所引用的事项已变更。")
+                    if not tid and not p["candidates"]:
+                        self.ingest(db, [r], [dict(source=rid, title=p["title"], quote=p["quote"],
+                                    due=p["time_quote"], calendar=bool(p["time_quote"]),
+                                    ownership="uncertain" if mode == "review" else "mine")])
+                        tid = db.execute("SELECT id FROM todos WHERE mail_id=? AND title=? AND quote=?",
+                                         (rid, p["title"], p["quote"])).fetchone()[0]
+                        p["for"] = tid
+                    if mode != "link":
+                        self.apply_followups(db, r, [p])
+                    if p["candidates"] or not tid:
+                        notes.append("待核对所指事项 · " + p["title"])
+                        continue
+                    labels = {"mine":"待我处理", "theirs":"等对方", "review":"待核对", "done":"检查完成状态",
+                              "revised":"检查变更", "cancelled":"检查取消", "link":"匹配资料"}
+                    notes.append(f"{labels[mode]} · {p['title']}（事项 #{tid}）")
+                    for file in p["files"]:
+                        if self.attach_source_file(db, tid, file):
+                            notes.append("关联" + file["kind"] + " · " + file["name"])
+                    if p["deadline"] and mode not in {"done", "cancelled", "link"} and self.propose_deadline(
+                            db, tid, rid, p["deadline"], p["basis"], p["quote"]):
+                        notes.append("截止待确认 · " + p["deadline"])
+                db.execute("UPDATE mail SET processed=1,retry_after=0 WHERE id=?", (rid,))
+                outcomes.append(dict(source=rid, text="\n".join(notes) or "已核对，无需新增或变更事项"))
+        return outcomes
 
     def complete(self, scopes, task_id):
         where, params = self.scope(scopes)

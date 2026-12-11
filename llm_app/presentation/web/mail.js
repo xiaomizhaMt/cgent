@@ -76,8 +76,21 @@ window.cgentMail = function ({
           " · 消息标识 " +
           e.remote_id,
       ),
-      highlight(e.text, quote),
     );
+    if (e.channel === "QQ") {
+      const jump = make("a", undefined, "qq-original"), hint = note("");
+      jump.href = "#qq-source-" + e.id;
+      jump.title = "在 QQ 中打开这条原文所属的会话";
+      jump.append(highlight(e.text, quote), make("span", "在 QQ 中打开会话 ↗", "source-link"));
+      jump.onclick = async (event) => {
+        event.preventDefault();
+        if (window.getSelection()?.toString()) return;
+        try { hint.textContent = await call("mail_open_qq", { id: e.id }); }
+        catch (error) { hint.textContent = error.message; }
+      };
+      hint.setAttribute("role", "status");
+      parent.append(jump, hint);
+    } else parent.append(highlight(e.text, quote));
   }
   function modal(title) {
     $("taskTitle").textContent = title;
@@ -134,6 +147,27 @@ window.cgentMail = function ({
   async function open(id) {
     detail(await call("task_detail", { id }));
   }
+  function deadline(parent, t) {
+    if (t.deadline_at) parent.append(note("已确认截止 · " + t.deadline_at.replace("T", " ")));
+    const p = t.deadline_proposal;
+    if (!p || t.status !== "open") return;
+    const box = make("section", undefined, "deadline-card"), input = make("input");
+    input.type = p.proposed.length === 10 ? "date" : "datetime-local";
+    input.value = p.proposed;
+    input.required = true;
+    const decide = async (decision) => {
+      if (decision === "accept" && !input.reportValidity()) return;
+      detail(await run("task_deadline", { id: t.id, proposal: p.id, decision, value: input.value }));
+    };
+    box.append(make("strong", "截止时间待确认"), note(p.basis),
+      btn("依据 · 原文 #" + p.mail_id, async () => source(modal("聊天原文 #" + p.mail_id),
+        await call("mail_source", { id: p.mail_id }), p.quote)));
+    const actions = make("div", undefined, "resource-actions");
+    actions.append(field("建议截止", input), btn("确认截止时间", () => decide("accept")),
+      btn("忽略建议", () => decide("dismiss")));
+    box.append(actions);
+    parent.append(box);
+  }
   function detail(t) {
     openId = t.id;
     const root = modal(t.title),
@@ -141,7 +175,9 @@ window.cgentMail = function ({
         "p",
         t.channel + " · " + (t.name || t.target) + " · 事项 #" + t.id,
       );
-    root.append(headline, make("h4", "来源与变更记录"));
+    root.append(headline);
+    deadline(root, t);
+    root.append(make("h4", "来源与变更记录"));
     if (t.follow_origin)
       root.append(
         note(
@@ -150,14 +186,36 @@ window.cgentMail = function ({
             .join(" · "),
         ),
       );
+    const events = new Map();
     for (const e of t.events) {
+      if (!events.has(e.id)) events.set(e.id, []);
+      events.get(e.id).push(e);
+    }
+    for (const group of events.values()) {
+      const e = group[0];
       const wrapper = make("section", undefined, "source-event");
-      wrapper.append(make("strong", e.action + " · 原文 #" + e.id));
-      if (e.due) wrapper.append(note("当时记录 · " + e.due));
+      wrapper.append(make("strong", group.map(x => x.action).join(" / ") + " · 原文 #" + e.id));
+      for (const time of new Set(group.map(x => x.due).filter(Boolean))) wrapper.append(note("当时记录 · " + time));
       source(wrapper, e, e.quote);
       root.append(wrapper);
     }
     root.append(make("h4", "关联资料"));
+    for (const f of t.files || []) {
+      const line = make("div", undefined, "linked-file");
+      line.append(make("strong", f.name), note(f.kind),
+        btn("原文 #" + f.mail_id, async () => source(modal("聊天原文 #" + f.mail_id),
+          await call("mail_source", { id: f.mail_id }), f.name)));
+      root.append(line);
+    }
+    if (t.status === "open") root.append(btn("让模型核对资料和期限", async () =>
+      detail(await run("task_check_materials", { id: t.id }))));
+    if (t.reviewNote) root.append(note(t.reviewNote));
+    if (t.fileChoices?.length) {
+      root.append(note("请选择这件事项使用的文件。"));
+      for (const f of t.fileChoices) root.append(btn(f.label, async () => detail(f.key
+        ? await run("task_link_hit", { id: t.id, key: f.key })
+        : await run("task_attach_named", { id: t.id, query: t.fileQuery, source: f.source }))));
+    }
     for (const suggestion of t.suggested || [])
       root.append(
         btn("关联会话中的资料 · " + suggestion.text, async () =>
@@ -182,7 +240,7 @@ window.cgentMail = function ({
         ),
       );
     }
-    const bar = make("div", undefined, "bar"),
+    const bar = make("div", undefined, "resource-actions"),
       url = make("input");
     url.placeholder = "粘贴参考网址";
     url.setAttribute("aria-label", "参考网址");
@@ -194,17 +252,21 @@ window.cgentMail = function ({
       btn("关联正在编辑的文件", async () =>
         detail(await run("task_opened", { id: t.id })),
       ),
-      url,
-      btn("关联网址", async () =>
-        detail(await run("task_url", { id: t.id, url: url.value })),
-      ),
     );
-    root.append(bar);
+    const manual = make("details", undefined, "resource-manual");
+    manual.append(make("summary", "手动关联资料"), bar);
+    root.append(manual);
+    const linkRow = make("div", undefined, "resource-input-row");
+    linkRow.append(url, btn("关联网址", async () =>
+      detail(await run("task_url", { id: t.id, url: url.value }))
+    ));
+    manual.append(linkRow);
     const find = make("input"),
       hits = make("div");
     find.placeholder = "例如 操作系统 或 实验模板";
     find.setAttribute("aria-label", "本机资料关键词");
-    root.append(
+    const searchRow = make("div", undefined, "resource-input-row");
+    searchRow.append(
       find,
       btn("查找可关联的本机资料", async () => {
         const found = await call("matched_resources", {
@@ -226,8 +288,8 @@ window.cgentMail = function ({
             ),
           );
       }),
-      hits,
     );
+    manual.append(searchRow, hits);
     if (t.status !== "open") {
       root.append(
         note(t.status === "done" ? "已标记完成。" : "已取消，保留原文。"),
@@ -305,7 +367,8 @@ window.cgentMail = function ({
             t.channel,
             t.name || t.target,
             t.follow || (t.ownership === "mine" ? "我的待办" : "待核对"),
-            t.due,
+            t.deadline_at ? "截止 " + t.deadline_at.replace("T", " ") : t.due ? "原文时间 " + t.due : "",
+            t.suggested_deadline ? "截止待确认 " + t.suggested_deadline.replace("T", " ") : "",
             t.remind ? "提醒 " + t.remind.replace("T", " ") : "",
             t.follow_note?.includes("待核对") ? "跟进待核对" : "",
           ]

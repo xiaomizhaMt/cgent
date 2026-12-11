@@ -148,6 +148,7 @@ class Integrations(IsolatedAsyncioTestCase):
             "message_search_decision",
             "inbox_tasks",
             "inbox_followup",
+            "inbox_review",
             "desktop_pick",
             "conversation_summary",
         ]:

@@ -535,6 +535,18 @@ class Controller:
             result = self.retry_qq()
             self.add("tool", result)
             return {"message": result}
+        named = re.fullmatch(r"(?:请帮我|帮我|请)?(?:把|将)?(.+?)(?:关联|绑定|添加|附加)(?:到|至|给)\s*(?:待办|事项|任务)\s*[#＃]?(\d+)[。！ ]*", text)
+        if not named:
+            reverse = re.fullmatch(r"(?:请帮我|帮我|请)?(?:给|为)?(?:待办|事项|任务)\s*[#＃]?(\d+)\s*(?:关联|绑定|添加|附加)\s*(.+?)[。！ ]*", text)
+            if reverse:
+                tid, query = int(reverse[1]), reverse[2]
+        else:
+            tid, query = int(named[2]), named[1]
+        if named or reverse:
+            result = await self.mail.attach_named(tid, query)
+            message = ("请核对同名文件的来源" if result["fileChoices"] else "已关联指定文件") + f" · 查看事项 #{tid} 原文"
+            self.add("tool", message, contextual=False)
+            return {"task": result, "message": message}
         attachment = self.delivery.parse(text)
         if attachment:
             query, who, channel = attachment
@@ -574,8 +586,9 @@ class Controller:
         if query:
             with step(
                 "查询本机收件记录", (query.channel or "QQ 和微信") + " · " + (query.period or "所有日期")
-            ):
+            ) as report:
                 result = await self.mail.lookup(query)
+                report("查询结果", result)
             self.add("tool", result, contextual=False)
             return {"message": result}
         context = await self.workspace.route(text)
@@ -599,8 +612,10 @@ class Controller:
             if not lookup.query:
                 self.add("tool", "请输入文件名或关键词，例如“帮我找桌面上的实验报告文件”。")
                 return {"work": {"kind": "prompt", "value": "帮我找 "}}
-            with step("查找本机文件", lookup.query):
+            with step("查找本机文件", lookup.query) as report_files:
                 found = await self.tools.find(lookup.query, lookup.scope)
+                report_files("文件匹配", f"匹配 {found['total']} 份" + ("（部分目录未查完）" if found["partial"] or found["unreadable"] else "")
+                             + "\n" + "\n".join(f["path"] for f in found["items"][:8]))
             files = found["items"]
             self.workspace.last_files, self.workspace.last_edit = found, lookup.edit
             self.workspace.last_summary = text if lookup.summarize else ""
@@ -846,6 +861,10 @@ class Controller:
             return self.mail.db.tasks(self.mail.scopes(), -1, active=False)
         if name == "mail_source":
             return self.mail.db.source(self.mail.scopes(), d["id"])
+        if name == "mail_open_qq":
+            from .adapters.qq_navigation import open_conversation
+            row = self.mail.db.source(self.mail.scopes(), d["id"])
+            return await asyncio.to_thread(open_conversation, row)
         if name == "mail_search":
             return self.mail.db.search_mail(self.mail.scopes(), d.get("query", ""), d.get("before", 0))
         if name in {"model_view", "model_folder", "model_read_ui"}:
@@ -891,7 +910,7 @@ class Controller:
                 self.live_run = trace
             start_id = self.history[-1]["id"] if self.history else 0
             status = "done"
-            if name in tool_names:
+            if name in tool_names and name != "review_tasks":
                 trace.event("step", dict(key="action", label=tool_names[name]))
             try:
                 if name == "start":
@@ -1137,6 +1156,14 @@ class Controller:
                     )
                     self.mail.refresh()
                     return self.mail.db.details(self.mail.scopes(), d["id"])
+                if name == "task_deadline":
+                    self.mail.db.decide_deadline(self.mail.scopes(), d["id"], d["proposal"], d["decision"], d.get("value", ""))
+                    self.mail.refresh()
+                    return self.mail.db.details(self.mail.scopes(), d["id"])
+                if name == "task_check_materials":
+                    return await self.mail.check_materials(d["id"])
+                if name == "task_attach_named":
+                    return await self.mail.attach_named(d["id"], d["query"], chosen=d.get("source"))
                 if name == "matched_resources":
                     obj = self.mail.db.details(self.mail.scopes(), d["id"])
                     return await self.tools.find(d.get("query") or obj["title"], "common")

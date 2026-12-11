@@ -116,7 +116,7 @@ class LocalLlamaServer:
             await finish_cleanup(self.close())
             raise
 
-    async def complete(self, prompt, settings):
+    async def complete(self, prompt, settings, *, json_schema=None):
         await self._start()
         parts = OutputParts(settings.thinking, cli_footer=False) if observer.get() else None
         # llama-completion 的 --file 会剥掉文件末尾的一个换行，两个入口应接收相同的 token 序列。
@@ -134,6 +134,8 @@ class LocalLlamaServer:
         }
         if settings.seed is not None:
             payload["seed"] = settings.seed
+        if json_schema:
+            payload["json_schema"] = json_schema
         chunks = []
         try:
             async with self.client.post(

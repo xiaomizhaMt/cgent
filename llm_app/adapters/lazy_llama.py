@@ -5,6 +5,7 @@ from ..contracts import ModelInfo
 
 
 class DeferredLlama:
+    supports_json_schema = True
     def __init__(self, settings):
         self.settings = settings
         self.instance = None
@@ -26,10 +27,10 @@ class DeferredLlama:
             "loaded": False,
         }
 
-    async def generate(self, messages, options=None):
+    async def generate(self, messages, options=None, *, json_schema=None):
         if self.instance is None:
             self.instance = LlamaCppBackend(self.settings)
-        return await self.instance.generate(messages, options)
+        return await self.instance.generate(messages, options, json_schema=json_schema)
 
     async def close(self):
         if self.instance:

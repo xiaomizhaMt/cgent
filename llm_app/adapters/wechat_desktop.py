@@ -85,8 +85,11 @@ def _inspect(window, target, send=None, *, history=False):
 
             def read_bubble(el, outer):
                 text = el.CurrentName or ""
-                if not text:
-                    text = " ".join((x.CurrentName or "") for x in items(el, u.UIA_TextControlTypeId))
+                if not text or text.strip().casefold() in {"文件", "[文件]", "file", "[file]"}:
+                    lines = [x.CurrentName.strip() for x in items(el, u.UIA_TextControlTypeId) if x.CurrentName]
+                    if text:
+                        lines = ["[文件]", *(v for v in lines if v.casefold() not in {"文件", "[文件]", "file", "[file]"})]
+                    text = "\n".join(lines)
                 if text.strip():
                     avatars = []
                     for tag in (u.UIA_ButtonControlTypeId, u.UIA_ImageControlTypeId):

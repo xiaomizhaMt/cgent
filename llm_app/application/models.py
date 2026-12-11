@@ -1,12 +1,14 @@
 """模型用例：控制系统提示、队列、暂停和取消，不负责 TCP 或 llama.cpp。"""
 
 import asyncio
+import json
 from dataclasses import asdict, replace
 from ..contracts import GenerationOptions, Message, ModelBackend, ModelError, validate_messages
 from .search_decision import MAX_DECISION_TOKENS, SEARCH_DECISION_SYSTEM_PROMPT
 from .conversation_memory import MAX_SUMMARY_TOKENS, SUMMARY_PROMPT
 from .mail_assistant import TODO_PROMPT
 from .followup import FOLLOWUP_PROMPT
+from .inbox_review import REVIEW_PROMPT, review_schema
 from ..activity import emit, metrics_only, step
 from .schedules import PLAN_PROMPT
 from .computer_steps import PLANNER_PROMPT
@@ -71,6 +73,10 @@ class ModelService:
             elif options.purpose in ("inbox_tasks","inbox_followup"):
                 system_prompt=TODO_PROMPT if options.purpose=="inbox_tasks" else FOLLOWUP_PROMPT
                 inference_options=replace(inference_options,thinking=False,temperature=0.,max_tokens=min(options.max_tokens or 650,800))
+            elif options.purpose == "inbox_review":
+                system_prompt = REVIEW_PROMPT
+                inference_options = replace(inference_options, thinking=False, temperature=0.0,
+                                            max_tokens=min(options.max_tokens or 1600, 1800))
             elif options.purpose == "memory_edit":
                 system_prompt = EDIT_PROMPT
                 inference_options = replace(inference_options, thinking=False, temperature=0.0, max_tokens=1000)
@@ -109,6 +115,13 @@ class ModelService:
                       "inbox_tasks":"提取待办","inbox_followup":"判断跟进","schedule_plan":"规划定时任务",
                       "outbound_draft":"本地拟写消息"}
             emit("model", name=backend.info.model)
+            if options.purpose == "inbox_review":
+                # 批次的输入与校验结果由收件工作台记录，无需为同一次推理再加一个空折叠项。
+                with metrics_only():
+                    if getattr(backend, "supports_json_schema", False) is True:
+                        schema = review_schema(json.loads(cleaned[-1]["content"]))
+                        return await backend.generate(cleaned, inference_options, json_schema=schema)
+                    return await backend.generate(cleaned, inference_options)
             if internal:
                 with step(labels.get(options.purpose, "执行模型辅助任务")), metrics_only():
                     return await backend.generate(cleaned, inference_options)

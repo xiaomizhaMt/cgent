@@ -1,16 +1,18 @@
 """以项目自带页面和真实 Controller 验证界面，不连接 QQ、微信或第三方模型。"""
 
 from datetime import datetime
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from playwright.async_api import async_playwright
 import config
 from llm_app.adapters.assistant_store import DesktopStore
 from llm_app.desktop_controller import Controller
+from llm_app.contracts import ModelReply
 from llm_app.presentation.desktop_host import html_page
 
 EDGE = (
@@ -115,6 +117,10 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                     )
                     await page.locator("#taskDialog mark").get_by_text("实验例会", exact=False).wait_for()
                     self.assertIn("请带上材料。", await page.locator("#taskContent pre").inner_text())
+                    with patch("llm_app.adapters.qq_navigation.open_conversation", return_value="已转交测试会话") as launch:
+                        await page.locator("#taskContent .qq-original").first.click()
+                        await page.get_by_text("已转交测试会话", exact=True).wait_for()
+                        self.assertEqual(launch.call_args.args[0]["target"], "42000")
                     await page.locator("#taskContent select").select_option("待我回复")
                     await page.get_by_role("button", name="保存跟进与时间", exact=True).click()
                     await page.locator("#toast").get_by_text("已保存", exact=True).wait_for()
@@ -162,6 +168,50 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(await page.locator("#workTray").is_hidden())
                     await page.locator("#approve").click()
                     await page.locator("#toast").get_by_text("仅预览，未发送附件。", exact=True).wait_for()
+                    body = "请在下周五前交讲稿，参考附件。[file 讲稿模板.docx]"
+                    mid = db.append("QQ", "12000", "private", "42000", "测试联系人", "42000", "new",
+                                    body, ts + 3, "incoming", True)
+                    c.session.service = AsyncMock()
+                    action = dict(source=mid, state="mine", title="提交讲稿", quote="下周五前交讲稿",
+                                  deadline="2026-12-18", basis="原文要求下周五前提交", files=[f"{mid}:0"])
+                    c.session.service.generate.return_value = ModelReply(json.dumps(
+                        {"seen": [mid], "actions": [action]}, ensure_ascii=False), "", 0)
+                    c.mail.refresh()
+                    await page.locator('[data-page="messages"]').click()
+                    await page.locator("#triageNow").click()
+                    await page.locator("#triageState").get_by_text("本轮已整理 1 条", exact=False).wait_for()
+                    await page.locator('[data-page="chat"]').click()
+                    step = page.locator("details.run-steps").filter(has=page.locator(":scope > summary", has_text="已整理收件"))
+                    self.assertFalse(await step.evaluate("d => d.open"))
+                    await step.locator(":scope > summary").click()
+                    batch = step.locator(".execution-record")
+                    self.assertFalse(await batch.evaluate("d => d.open"))
+                    await batch.locator("summary").click()
+                    self.assertIn("截止待确认 · 2026-12-18", await batch.locator("pre").inner_text())
+                    await page.screenshot(path=str(report / "收件整理-执行记录.png"))
+                    await batch.get_by_role("button", name=f"原文 #{mid}",exact=True).click()
+                    self.assertIn("讲稿模板.docx",await page.locator("#taskContent pre").inner_text())
+                    await page.locator("#closeTask").click()
+                    await page.locator('[data-page="messages"]').click()
+                    await page.locator("#taskFilter").select_option(label="全部未完成")
+                    await page.locator("#inboxTodos .mail-task",has_text="提交讲稿").get_by_text("查看原文与资料").click()
+                    await page.get_by_text("截止时间待确认", exact=True).wait_for()
+                    await page.locator(".linked-file").get_by_text("讲稿模板.docx", exact=True).wait_for()
+                    await page.screenshot(path=str(report / "待办-核对截止时间.png"))
+                    await page.get_by_label("建议截止").fill("2026-12-19")
+                    await page.get_by_role("button", name="确认截止时间").click()
+                    await page.get_by_text("已确认截止 · 2026-12-19").wait_for()
+                    await page.locator(".resource-manual summary").click()
+                    for width in (1110,430):
+                        await page.set_viewport_size({"width":width,"height":760})
+                        row = page.locator(".resource-input-row").last
+                        await row.locator("input").focus()
+                        field = await row.locator("input").bounding_box()
+                        button = await row.locator("button").bounding_box()
+                        self.assertTrue(field["x"]+field["width"]+4 <= button["x"]
+                                        or field["y"]+field["height"]+4 <= button["y"])
+                        self.assertTrue(await page.locator("#taskContent").evaluate("e=>e.scrollWidth<=e.clientWidth+1"))
+                        await page.screenshot(path=str(report / f"关联资料-{width}.png"))
                     self.assertFalse(errors, errors)
                 finally:
                     await browser.close()

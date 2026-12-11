@@ -1,11 +1,12 @@
 "use strict";
 // 展示记录只消费已有事件，任何展开、收起或预览操作都不会重新执行工具。
-window.cgentActivity = function ({ make, iconNode, timeline }) {
+window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
   const flags = {
     running: "运行中",
     done: "完成",
     cancelled: "已取消",
     failed: "失败",
+    retry: "已拆分重试",
   };
   const clock = (s) =>
     s < 60
@@ -84,6 +85,25 @@ window.cgentActivity = function ({ make, iconNode, timeline }) {
         body.push(make("p", "图片预览仅在本次打开期间保留。", "fold-note"));
       const block = make("div", undefined, "run-step");
       if (s.detail) block.append(make("code", s.detail));
+      if (s.omitted) block.append(make("small", "另有 " + s.omitted + " 项较早记录"));
+      for (const entry of s.records || []) {
+        const output = make("div", undefined, "execution-output");
+        output.append(make("pre", entry.output));
+        if (entry.sources?.length && openSource) {
+          const sources = make("div", undefined, "execution-sources");
+          for (const id of entry.sources) {
+            const jump = make("button", "原文 #" + id, "source-link");
+            jump.onclick = () => openSource(id);
+            sources.append(jump);
+          }
+          output.append(sources);
+        }
+        output.append(make("small", flags[entry.status] || ""));
+        block.append(row("record-" + entry.id, "execution-record", entry.title, glyph, [output]));
+      }
+      if (!s.records?.length && !s.detail && s.label !== "查看图片") {
+        block.append(make("small", s.status === "running" ? "等待工具返回结果…" : "这条记录仅保存了执行状态和耗时。"));
+      }
       block.append(
         make(
           "small",
@@ -194,7 +214,17 @@ window.cgentActivity = function ({ make, iconNode, timeline }) {
         if (prior.textContent !== label) prior.textContent = label;
         const after = node.querySelector(".fold-body"),
           before = prev.querySelector(".fold-body");
-        if (!before.isEqualNode(after)) before.replaceWith(after);
+        const records = new Map([...before.querySelectorAll(".execution-record")].map(d => [d.dataset.part, d]));
+        for (const d of after.querySelectorAll(".execution-record")) {
+          const prior = records.get(d.dataset.part);
+          if (prior) d.open = prior.open;
+        }
+        if (!before.isEqualNode(after)) {
+          const focusKey = document.activeElement?.closest(".execution-record")?.dataset.part;
+          before.replaceWith(after);
+          if (focusKey) [...after.querySelectorAll(".execution-record")]
+            .find(d => d.dataset.part === focusKey)?.firstElementChild.focus({ preventScroll: true });
+        }
         if (
           node.dataset.part === "thought" &&
           r.thoughtDone &&
