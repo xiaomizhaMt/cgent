@@ -188,20 +188,21 @@ class ConversationMemory:
         max_batches=2,
         pressure=None,
     ) -> int:
+        # 自适应计量已确定本次无需压缩，跳过旧轮次、字符数和保留边界的查询。
+        if pressure is False and not force:
+            return 0
         p = self.policy
         cp = self.journal.checkpoint()
         threshold = min(p.trigger_chars, max(512, history_budget - p.summary_chars - 180))
         turns, chars, entries, boundary = self.journal.pending(
             cp, before, 1 if force else p.keep_turns, threshold // 2
         )
-        if not force and (
-            pressure is False
-            or (
-                pressure is None
-                and turns < p.trigger_turns
-                and chars <= threshold
-                and entries <= p.trigger_turns * 4
-            )
+        if (
+            not force
+            and pressure is None
+            and turns < p.trigger_turns
+            and chars <= threshold
+            and entries <= p.trigger_turns * 4
         ):
             return 0
         count = 0
@@ -229,8 +230,8 @@ class ConversationMemory:
             count += 1
         return count
 
-    def recall(self, before: int, budget: int, *, enabled: bool, raw_bytes=None) -> Recall:
-        cp = self.journal.checkpoint()
+    def recall(self, before: int, budget: int, *, enabled: bool, raw_bytes=None, checkpoint=None) -> Recall:
+        cp = checkpoint or self.journal.checkpoint()
         if enabled and raw_bytes is not None:
             return Recall(
                 fit_notes(cp.notes, max(0, budget)),

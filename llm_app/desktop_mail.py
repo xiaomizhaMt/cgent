@@ -64,21 +64,27 @@ class MailDesk:
         self._review_scopes = ()
         self.refresh()
 
-    def refresh(self):
+    def refresh(self, *, inbox_only=False):
         scopes = self.scopes()
-        self.ensure_review_scope(scopes)
-        self.items = [{**r, "text": r["text"][:600]} for r in self.db.recent(scopes)]
-        self.todos = self.db.tasks(scopes, limit=-1)
-        self.agenda = self.db.agenda(scopes, active=self.todos)
-        self.candidates = self.db.candidates(scopes)
-        self.coverage = self.db.coverage(scopes)
-        self.remaining = self.db.unprocessed_count(scopes)
-        self.app.rev += 1
-
-    def ensure_review_scope(self, scopes):
         if tuple(scopes) != self._review_scopes:
             self.db.begin_review(scopes)
-            self._review_scopes = tuple(scopes)
+            inbox_only = False
+        # 新消息入库尚未改动待办。复用同一读事务，账号切换和整理完成才重读事项。
+        with self.db.db() as db:
+            db.execute("BEGIN")
+            items = self.db.recent(scopes, preview=True, connection=db)
+            coverage = self.db.coverage(scopes, connection=db)
+            remaining = self.db.unprocessed_count(scopes, connection=db)
+            if not inbox_only:
+                todos = self.db.tasks(scopes, limit=-1, connection=db)
+                candidates = self.db.candidates(scopes, connection=db)
+        if not inbox_only:
+            self.todos = todos
+            self.agenda = self.db.agenda(scopes, active=todos)
+            self.candidates = candidates
+        self.items, self.coverage, self.remaining = items, coverage, remaining
+        self._review_scopes = tuple(scopes)
+        self.app.rev += 1
 
     def reset_tasks(self, scopes):
         self.db.reset_tasks(scopes)
@@ -99,7 +105,7 @@ class MailDesk:
             channel, account, kind, target, name, sender, key, text, stamp, direction, addressed, **meta
         )
         if rid is not None:
-            self.refresh()
+            self.refresh(inbox_only=True)
             self._signal.set()
         return rid
 
@@ -312,7 +318,7 @@ class MailDesk:
                 item = "-".join(map(str, mids))
                 record(title, "正在核对待办、跟进、截止建议和相关文件", status="running", sources=mids, item=item)
                 self.status = f"本轮已整理 {progress['done']} 条 · 正在分析 {title}"
-                self.app.rev += 1
+                plans = []
                 try:
                     context = self.db.follow_context(group[0])
                     plans = await review_batch(self.model(), group, context, budget=self.app.cfg.NUM_PREDICT)
@@ -344,7 +350,7 @@ class MailDesk:
                     record(title, "\n".join(f"#{r['source']}　{r['text']}" for r in outcomes), sources=mids, item=item)
                 self.status = f"本轮已整理 {progress['done']} 条" + (
                     f" · 延后重试 {progress['deferred']} 条" if progress["deferred"] else "")
-                self.refresh()
+                self.refresh(inbox_only=not plans)
             return len(rows)
 
     def start(self):
@@ -385,7 +391,8 @@ class MailDesk:
                 self._signal.set()
 
     async def review(self, channel=None, *, follow=None):
-        self.ensure_review_scope(self.scopes())
+        if tuple(self.scopes()) != self._review_scopes:
+            self.refresh()
         recovery = getattr(self.app, "recovery", None)
         if recovery and channel != "微信":
             await recovery.catch_up()
@@ -613,7 +620,7 @@ class MailDesk:
                             reason = f"返回 {progress.received} 条，未通过会话、时间或正文核对"
                         note = f"QQ {reason}，本机可查 {len(rows)} 条"
                     if self.collect and fresh:
-                        self.refresh()
+                        self.refresh(inbox_only=True)
                         self._signal.set()
                 except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
                     status = "failed"
@@ -646,34 +653,28 @@ class MailDesk:
                 raise ValueError("QQ 账号已切换，请重新查询。")
             scopes = current
         selected = [s for s in scopes if qq == wx or s[0] == ("QQ" if qq else "微信")]
-        chats = {(c["channel"], c["kind"], c["target"]): c for c in self.db.conversations(selected)}
         runtime = self.app.session.qq
         connected = self.qq_connected() and ("QQ", dict(scopes)["QQ"]) in selected
         prior = self.previous_research(scopes) if not recent and same_conversation(question) else None
-        explicit = [
-            c
-            for c in chats.values()
-            if (len(normalize(c["name"])) >= 2 and normalize(c["name"]) in normalize(question))
-            or c["target"].isdigit()
-            and re.search(r"(?<!\d)" + re.escape(c["target"]) + r"(?!\d)", question)
-        ]
         if prior and (prior["chat"]["channel"], prior["chat"]["account"]) not in selected:
             prior = None
-        switch = re.search(r"(?:改查|换到|切换到|换个群|换群|群号\s*[:：]?\s*\d+)", question)
-        named = [
-            c
-            for c in explicit
-            if c["name"] and re.search(r"[「《“\"]" + re.escape(c["name"]) + r"[」》”\"]", question)
-        ]
-        if prior and (
-            switch
-            or any(
-                (c["channel"], c["kind"], c["target"])
-                != tuple(prior["chat"][k] for k in ("channel", "kind", "target"))
-                for c in named
-            )
-        ):
+        if prior and re.search(r"改查|换到|切换到|换个群|换群|群号\s*[:：]?\s*\d+", question):
             prior = None
+        # 续查同一会话时已有经原文核对的目标；只有明确点名其他会话时才需要比对列表。
+        chats = {}
+        explicit = False
+        if not prior or re.search(r'[「《“"]', question):
+            clue = normalize(question)
+            numbers = set(re.findall(r"\d+", question))
+            for chat in self.db.conversations(selected):
+                key = (chat["channel"], chat["kind"], chat["target"])
+                chats[key] = chat
+                name = normalize(chat["name"])
+                if (len(name) >= 2 and name in clue) or chat["target"] in numbers:
+                    explicit = True
+                    if prior and chat["name"] and re.search(r'[「《“"]' + re.escape(chat["name"]) + r'[」》”"]', question):
+                        if key != tuple(prior["chat"][k] for k in ("channel", "kind", "target")):
+                            prior = None
         if (
             not prior
             and not explicit

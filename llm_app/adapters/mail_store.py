@@ -1,6 +1,6 @@
 """来信及其待办的本地存储。账号、通道和目标均参与去重，避免跨账号串线。"""
 
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import closing, contextmanager
 from pathlib import Path
 import json
 import sqlite3
@@ -24,7 +24,10 @@ class MailStore(TaskLedger):
               CREATE INDEX IF NOT EXISTS by_profile ON mail(channel,account,id);
               CREATE INDEX IF NOT EXISTS by_profile_stamp ON mail(channel,account,stamp,id);
               CREATE INDEX IF NOT EXISTS by_conversation ON mail(channel,account,kind,target,stamp,id);
-              CREATE INDEX IF NOT EXISTS awaiting ON mail(processed,channel,account,id);
+              CREATE INDEX IF NOT EXISTS by_target_name ON mail(channel,account,kind,target,name);
+              CREATE INDEX IF NOT EXISTS incoming_by_stamp ON mail(channel,account,stamp,id) WHERE direction='incoming';
+              CREATE INDEX IF NOT EXISTS pending_by_stamp ON mail(channel,account,stamp,id,direction) WHERE processed=0;
+              DROP INDEX IF EXISTS awaiting;
               CREATE TABLE IF NOT EXISTS review_scope(channel TEXT NOT NULL,account TEXT NOT NULL,
                 since REAL NOT NULL,PRIMARY KEY(channel,account));
               CREATE TABLE IF NOT EXISTS todos(
@@ -34,7 +37,10 @@ class MailStore(TaskLedger):
             upgrade(db)
 
     @contextmanager
-    def db(self):
+    def db(self, connection=None):
+        if connection is not None:
+            yield connection
+            return
         with closing(sqlite3.connect(self.file, timeout=4)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
@@ -42,14 +48,14 @@ class MailStore(TaskLedger):
                 yield db
 
     @staticmethod
-    def scope(scopes):
-        clauses = []
-        params = []
-        for channel, account in scopes:
-            if account:
-                clauses.append("(channel=? AND account=?)")
-                params.extend((channel, str(account)))
-        return "(" + " OR ".join(clauses) + ")" if clauses else "(0)", params
+    def _accounts(scopes):
+        return sorted({(channel, str(account)) for channel, account in scopes if account})
+
+    @classmethod
+    def scope(cls, scopes):
+        accounts = cls._accounts(scopes)
+        clauses = " OR ".join(["(channel=? AND account=?)"] * len(accounts))
+        return "(" + (clauses or "0") + ")", [v for pair in accounts for v in pair]
 
     def append(
         self,
@@ -75,7 +81,7 @@ class MailStore(TaskLedger):
     ):
         if direction not in {"incoming", "outgoing", "unknown"} or not text.strip() or not account:
             return None
-        with (self.db() if connection is None else nullcontext(connection)) as db:
+        with self.db(connection) as db:
             boundary = db.execute("SELECT since FROM review_scope WHERE channel=? AND account=?",
                                   (channel, str(account))).fetchone()
             # 2 表示只归档、没有经过模型整理，不能当成已经核对的消息。
@@ -130,51 +136,70 @@ class MailStore(TaskLedger):
                 )
             ]
 
-    def recent(self, scopes):
-        accounts = {(channel, str(account)) for channel, account in scopes if account}
-        if not accounts:
+    @staticmethod
+    def _latest(db, accounts, columns, limit, filters="", args=()):
+        if not accounts or not limit:
             return []
-        # 先按账号索引各取最新 80 个编号，跨账号排序只涉及这一小批候选。
-        recent_ids = "id IN (SELECT id FROM mail WHERE channel=? AND account=? ORDER BY stamp DESC,id DESC LIMIT 80)"
+        # 各账号先沿时间索引取一页编号，只对候选页做跨账号排序和正文读取。
+        recent_ids = f"""id IN (SELECT id FROM mail WHERE channel=? AND account=? {filters}
+                             ORDER BY stamp DESC,id DESC LIMIT ?)"""
         where = " OR ".join([recent_ids] * len(accounts))
-        params = [value for pair in accounts for value in pair]
-        with self.db() as db:
-            return [
-                dict(r)
-                for r in db.execute(
-                    f"SELECT * FROM mail WHERE {where} ORDER BY stamp DESC,id DESC LIMIT 80", params
-                )
-            ][::-1]
+        params = [value for pair in accounts for value in (*pair, *args, limit)]
+        rows = db.execute(
+            f"SELECT {columns} FROM mail WHERE {where} ORDER BY stamp DESC,id DESC LIMIT ?",
+            (*params, limit),
+        )
+        return [dict(r) for r in rows]
+
+    def recent(self, scopes, *, preview=False, connection=None):
+        accounts = self._accounts(scopes)
+        columns = "id,channel,name,target,direction,substr(text,1,600) AS text" if preview else "*"
+        with self.db(connection) as db:
+            return self._latest(db, accounts, columns, 80)[::-1]
 
     def inbox_lookup(self, scopes, interval, *, tasks, incoming, mine, follow, limit=12):
         # 时间按来源消息而非入库编号。改期也可以由当日的原文找回同一待办。
-        where, params = self.scope(scopes)
+        accounts = self._accounts(scopes)
+        filters, args = "", []
         if interval:
-            where += " AND m.stamp>=? AND m.stamp<?"
-            params.extend(interval)
+            filters += " AND stamp>=? AND stamp<?"
+            args.extend(interval)
         if incoming:
-            where += " AND m.direction='incoming'"
+            filters += " AND direction='incoming'"
         with self.db() as db:
-            total, pending = db.execute(
-                f"SELECT count(*),coalesce(sum(m.processed=0),0) FROM mail m WHERE {where}", params
-            ).fetchone()
-            if tasks:
-                if follow:
-                    where += " AND t.follow=?"
-                    params.append(follow)
-                if mine:
-                    where += " AND t.follow!='等对方回复'"
-                sql = f"""WITH matches AS (
+            # 分开统计，让总量和积压量各用自己的索引，并与本页结果处于同一读事务。
+            db.execute("BEGIN")
+            total = pending = 0
+            count_sql = f"SELECT count(*) FROM mail WHERE channel=? AND account=? {filters}"
+            for pair in accounts:
+                params = (*pair, *args)
+                total += db.execute(count_sql, params).fetchone()[0]
+                pending += db.execute(count_sql + " AND processed=0", params).fetchone()[0]
+            if not limit or not total:
+                return total, pending, []
+            if not tasks:
+                columns = "id,name,target,author,channel,stamp,direction,substr(text,1,100) AS preview"
+                rows = self._latest(db, accounts, columns, limit, filters, args)
+                for row in rows:
+                    row["matches"] = total
+                return total, pending, rows
+
+            where, params = self.scope(accounts)
+            where += filters
+            params.extend(args)
+            if follow:
+                where += " AND t.follow=?"
+                params.append(follow)
+            if mine:
+                where += " AND t.follow!='等对方回复'"
+            # 从有待办的事件查原文，避免 SQLite 遍历所有无关聊天。
+            sql = f"""WITH matches AS (
                     SELECT t.id,coalesce(nullif(t.group_title,''),t.title) AS title,t.ownership,t.follow,t.due,t.deadline_at,t.scheduled_for,m.channel,m.name,m.target,m.stamp,
                     e.quote,m.id AS source_id,row_number() OVER(PARTITION BY t.id
                     ORDER BY m.stamp DESC,m.id DESC,e.id DESC) AS pos
-                    FROM grouped_task_events e JOIN todos t ON t.id=e.task_id JOIN mail m ON m.id=e.mail_id
+                    FROM grouped_task_events e JOIN todos t ON t.id=e.task_id CROSS JOIN mail m ON m.id=e.mail_id
                     WHERE t.status='open' AND {where})
                     SELECT *,count(*) OVER() AS matches FROM matches WHERE pos=1 ORDER BY stamp DESC,id DESC LIMIT ?"""
-            else:
-                sql = f"""SELECT m.id,m.name,m.target,m.author,m.channel,m.stamp,m.direction,
-                    substr(m.text,1,100) AS preview,count(*) OVER() AS matches
-                    FROM mail m WHERE {where} ORDER BY m.stamp DESC,m.id DESC LIMIT ?"""
             rows = [dict(r) for r in db.execute(sql, (*params, limit))]
         return total, pending, rows
 
@@ -243,9 +268,9 @@ class MailStore(TaskLedger):
                 )
             ]
 
-    def unprocessed_count(self, scopes):
+    def unprocessed_count(self, scopes, *, connection=None):
         where, params = self.scope(scopes)
-        with self.db() as db:
+        with self.db(connection) as db:
             return db.execute(f"SELECT count(*) FROM mail WHERE {where} AND processed=0", params).fetchone()[
                 0
             ]
@@ -282,9 +307,9 @@ class MailStore(TaskLedger):
                         self.apply_followups(db, r, followups)
             db.executemany("UPDATE mail SET processed=1 WHERE id=?", ((r["id"],) for r in rows))
 
-    def tasks(self, scopes, limit=80, active=True):
+    def tasks(self, scopes, limit=80, active=True, *, connection=None):
         where, params = self.scope(scopes)
-        with self.db() as db:
+        with self.db(connection) as db:
             return [
                 {**r,"title":r["group_title"] or r["title"]}
                 for r in db.execute(
@@ -413,12 +438,14 @@ class MailStore(TaskLedger):
             ]
 
     def conversations(self, scopes):
-        where, params = self.scope(scopes)
+        # 按账号单独分组，可直接遍历按会话和名称排列的覆盖索引。
+        sql = """SELECT channel,account,kind,target,max(name) AS name FROM (
+                     SELECT channel,account,kind,target,name FROM sync_state WHERE channel=? AND account=?
+                     UNION ALL SELECT channel,account,kind,target,max(name) AS name FROM mail
+                     WHERE channel=? AND account=? GROUP BY channel,account,kind,target)
+                 GROUP BY channel,account,kind,target ORDER BY kind,target"""
         with self.db() as db:
-            return [dict(r) for r in db.execute(f"""SELECT channel,account,kind,target,max(name) AS name FROM (
-                SELECT channel,account,kind,target,name FROM sync_state WHERE {where}
-                UNION ALL SELECT channel,account,kind,target,max(name) AS name FROM mail WHERE {where}
-                GROUP BY channel,account,kind,target) GROUP BY channel,account,kind,target""", (*params,*params))]
+            return [dict(r) for pair in self._accounts(scopes) for r in db.execute(sql, (*pair, *pair))]
 
     def evidence_rows(self, chat, limit=300, *, before=None):
         bounds = " AND (stamp,id)<(?,?)" if before else ""
@@ -488,9 +515,9 @@ class MailStore(TaskLedger):
                 (channel, str(account), kind, str(target), name, baseline, str(anchor), note, time.time()),
             )
 
-    def coverage(self, scopes):
+    def coverage(self, scopes, *, connection=None):
         where, params = self.scope(scopes)
-        with self.db() as db:
+        with self.db(connection) as db:
             return [
                 dict(r)
                 for r in db.execute(

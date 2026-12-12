@@ -177,37 +177,22 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       parent.append(message);
     }
     if (kind === "answer" || r.model || r.tokens != null || r.rate != null) {
-      const model = (r.model || "")
-        .replace(/\.gguf$/i, "")
-        .replace(/-\d{5}-of-\d{5}$/, "");
-      const meta = make(
-        "div",
-        [
-          model,
-          r.rate != null
-            ? r.rate + " tok/s"
-            : model
-              ? live
-                ? (r.decodeStarted ? "统计速度中" : "等待首个 token")
-                : "速度未提供"
-              : "",
-          r.tokens != null ? r.tokens + " tokens" : "",
-          (live ? "已用 " : "用时 ") + clock(r.seconds || 0),
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        "run-meta",
-      );
-      meta.title = [r.model, r.rate != null ? (r.rateSource === "backend" ? "模型后端报告的解码速度" : "从首个 token 估算的解码速度") : "",
-        "用时包含等待、读取资料和生成"].filter(Boolean).join(" · ");
+      const meta = make("div", undefined, "run-meta");
       meta.dataset.part = "meta";
+      updateMetrics(meta, r, live);
       parent.append(meta);
     }
-    if (!parent.children.length && live) {
-      const pending = make("div", r.label + "…", "fold-note");
-      pending.dataset.part = "pending";
-      parent.append(pending);
-    }
+  }
+  function updateMetrics(meta, r, live) {
+    const model = (r.model || "").replace(/\.gguf$/i, "").replace(/-\d{5}-of-\d{5}$/, "");
+    const waiting = r.decodeStarted ? "统计速度中" : "等待首个 token";
+    const speed = r.rate != null ? r.rate + " tok/s" : model && (live ? waiting : "速度未提供");
+    const label = [model, speed, r.tokens != null && r.tokens + " tokens",
+      (live ? "已用 " : "用时 ") + clock(r.seconds || 0)].filter(Boolean).join(" · ");
+    const source = r.rateSource === "backend" ? "模型后端报告的解码速度" : "从首个 token 估算的解码速度";
+    const title = [r.model, r.rate != null && source, "用时包含等待、读取资料和生成"].filter(Boolean).join(" · ");
+    if (meta.textContent !== label) meta.textContent = label;
+    if (meta.title !== title) meta.title = title;
   }
   function legacyTool(parent, text) {
     const [head] = text.split("\n");
@@ -217,21 +202,30 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       row("legacy", "run-steps", title, "terminal", [make("pre", text)]),
     );
   }
-  let last = "";
+  let lastFrame = null;
   function liveView(r) {
     const root = timeline(),
       old = document.getElementById("liveTurn");
     if (!r) {
       old?.remove();
-      last = "";
+      lastFrame = null;
       return;
     }
-    if (old?.dataset.runId === r.id && Number(old.dataset.version) > r.version)
-      return;
-    const sig = r.id + ":" + r.version + ":" + Math.floor(r.seconds || 0);
-    if (old && sig === last) return;
-    last = sig;
+    const prior = old && old.dataset.runId === r.id ? lastFrame : null;
+    if (prior && (prior.version > r.version ||
+        (prior.version === r.version && Math.floor(prior.seconds) === Math.floor(r.seconds)))) return;
+    lastFrame = r;
     const near = root.scrollHeight - root.scrollTop - root.clientHeight < 100;
+    // 流式增量复用未变化的步骤和图片。只有文字、速度或耗时有变化时，直接更新对应节点。
+    if (prior && prior.steps === r.steps && prior.images === r.images && prior.imageCount === r.imageCount &&
+        prior.thoughtDone === r.thoughtDone && !!prior.thought === !!r.thought && !!prior.text === !!r.text) {
+      if (r.text && r.text !== prior.text) old.querySelector(".utterance").textContent = r.text;
+      if (r.thought && r.thought !== prior.thought) old.querySelector(".run-thought pre").textContent = r.thought;
+      updateMetrics(old.querySelector(".run-meta"), r, true);
+      old.dataset.version = r.version;
+      if (near) root.scrollTop = root.scrollHeight;
+      return;
+    }
     const fresh = make("div", undefined, "turn-content");
     pieces(fresh, r, r.text, true, "answer");
     if (old && old.dataset.runId === r.id) {
@@ -250,6 +244,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
         if (node.tagName !== "DETAILS") {
           if (prev.textContent !== node.textContent)
             prev.textContent = node.textContent;
+          if (prev.title !== node.title) prev.title = node.title;
           continue;
         }
         const label = node.querySelector(".fold-label").textContent,

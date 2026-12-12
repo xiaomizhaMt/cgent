@@ -131,7 +131,7 @@ class MailRecovery:
                 if added:
                     a.mail._signal.set()
                 if time.monotonic() - last_refresh >= 1:
-                    a.mail.refresh()
+                    a.mail.refresh(inbox_only=True)
                     last_refresh = time.monotonic()
                 await asyncio.sleep(0.07)
             self.qq_note = f"已检查允许范围内 {len(targets)} 个 QQ 会话，补收 {count} 条。" + (
@@ -140,7 +140,7 @@ class MailRecovery:
             if alive() and not issues:
                 self.completed_epoch = identity
         finally:
-            a.mail.refresh()
+            a.mail.refresh(inbox_only=True)
 
     async def restore_wx(self, *, check_current=False):
         a = self.app
@@ -199,7 +199,7 @@ class MailRecovery:
                     )
         if unresolved:
             self.wx_note = f"{unresolved} 个已绑定微信会话未能读取。请在原账号打开独立窗口并重绑。"
-        a.mail.refresh()
+        a.mail.refresh(inbox_only=True)
 
     async def wx_history(self, reader=None):
         a = self.app
@@ -266,6 +266,6 @@ class MailRecovery:
             last = anchor
         end = prev["baseline"] if prev and anchor and not reached else time.time()
         a.mail.db.progress(*scope, wx.target, end, last, self.wx_note)
-        a.mail.refresh()
+        a.mail.refresh(inbox_only=True)
         if count:
             a.mail._signal.set()

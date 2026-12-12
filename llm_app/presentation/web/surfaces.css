@@ -1,179 +1,90 @@
-/* 桌面应用的表面层级。只在交互发生时改变 opacity/transform，不按帧改变布局尺寸。 */
-:root {
-  --paper: #fbfaf7;
-  --rail: #f1efe9;
-  --panel: #fffefa;
-  --field: #f0eee8;
-  --field-hover: #eae7df;
-  --field-ink: #35332f;
-  --quiet: #696661;
-  --focus: #956547;
-  --tone: #eee5da;
-}
-#shell {
-  border: 0;
-  border-radius: 8px;
-}
-#rail {
-  border-right: 0;
-  background: var(--rail);
-}
-#main > header {
-  border: 0;
-  background: var(--paper);
-  padding-left: clamp(14px, 3vw, 28px);
-}
-#shell {
-  position: relative;
-}
-#main > header {
-  position: relative;
-  z-index: 4;
-  isolation: isolate;
-  background: transparent;
-}
-#titleGroup {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
-}
-#main > header::before {
-  content: "";
-  position: absolute;
-  pointer-events: none;
-  z-index: -1;
-  left: 0;
-  top: 0;
-  width: 88px;
-  height: calc(100% + 14px);
-  background: radial-gradient(
-    ellipse 88px 94px at 0 0,
-    var(--rail) 10%,
-    transparent 100%
-  );
-  opacity: 0;
-}
-#shell[data-rail-open="true"] #main > header::before {
-  opacity: 1;
-}
-#shell #rail.rail-leaving {
-  position: absolute;
+/* 硬件状态与上下文 */
+.hardware-strip, .hardware-item {
   display: flex;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  z-index: 3;
-  pointer-events: none;
-}
-.rail-mast {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  min-height: 60px;
-  margin: 1px 0 7px;
-}
-.rail-mast .brand {
-  flex: 1;
-  min-width: 0;
-  padding: 8px 1px 8px 3px;
-}
-.toggle-slot {
-  display: inline-flex;
+  align-items: baseline;
   flex: none;
-  align-items: center;
-  justify-content: center;
+  font-size: 12px;
+  color: var(--quiet);
 }
-.toggle-slot:empty {
-  display: none;
+.hardware-strip {
+  gap: clamp(10px, 1.3vw, 18px);
 }
-#menu.icon {
-  width: 33px;
-  height: 33px;
-  min-height: 33px;
-  border: 0;
-  background: transparent;
-  color: #706d66;
-  border-radius: 9px;
-  box-shadow: none;
-}
-#menu.icon svg {
-  width: 17px;
-  height: 17px;
-  stroke-width: 1.5;
-}
-.source-chip,
-.chip-edit {
-  border: 0;
-  border-radius: 7px;
-  background: var(--field);
-}
-.source-chip {
-  max-width: min(70%, 400px);
-  padding: 2px 3px 2px 7px;
-}
-.source-name {
-  overflow: hidden;
+.hardware-item {
+  gap: 4px;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
-.chip-remove {
-  border: 0;
-  border-radius: 5px;
+.hardware-item b {
+  color: #4e4c47;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+#contextGauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
   background: transparent;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
+  color: var(--quiet);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
-.chip-remove:hover,
-.chip-edit:hover {
-  background: var(--field-hover);
+#contextGauge svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--rust);
+  stroke-width: 2;
 }
-#menu.icon:hover,
-#menu.icon:focus-visible {
-  background: #e6e2da;
-  color: #383934;
+#contextGauge .context-track {
+  stroke: #b5b1a9;
 }
-.footrail {
-  border-top: 0;
-  padding-top: 15px;
-}
-#nav::before {
-  margin-top: 12px;
-}
-.navbtn:not(.active):hover {
-  background: #eae7df;
-}
-header .stat {
-  border: 0;
-  border-radius: 999px;
-  background: #f1efe8;
-  color: #5c5c52;
-}
-header .model-tag {
-  background: transparent;
-}
-.hardware-strip { display: flex; align-items: baseline; gap: clamp(8px,1vw,16px); color: var(--quiet); font-size: 11px; }
-.hardware-item { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
-.hardware-item b { font: 500 11px var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); }
-.hardware-options { display: flex; gap: 8px 18px; flex-wrap: wrap; margin: 7px 0; }
-#contextGauge { display: inline-flex; align-items: center; gap: 4px; padding: 4px 6px; background: transparent; border: 0; color: var(--quiet); font-size: 11px; font-variant-numeric: tabular-nums; }
-#contextGauge svg { width: 17px; height: 17px; fill: none; stroke: var(--rust); stroke-width: 2.2; }
-#contextGauge .context-track { stroke: #d1cbbf; }
 #contextUsage { position: fixed; inset: auto; margin: 0; max-width: min(290px,calc(100vw - 12px)); padding: 12px 15px; border: 0; border-radius: 11px; color: #faf9f6; background: #302f2d; box-shadow: 0 5px 18px #2a201d28; font-size: 12px; pointer-events: auto; }
 #contextUsage p { margin: 4px 0; font-variant-numeric: tabular-nums; }
 #contextUsage small { display: block; color: #d6d1c8; }
-.hardware-strip[hidden],.hardware-item[hidden],.hardware-options[hidden] { display: none; }
-@media (min-width: 701px) and (max-width: 950px) {
-  header #topModel { max-width: 110px; margin-right: 0; padding-inline: 3px; }
-  .hardware-strip { gap: 7px; }
+
+@media (min-width: 701px) and (max-width: 1000px) {
+  header #topModel {
+    max-width: 110px;
+    margin-inline: 3px;
+  }
+  .hardware-strip {
+    gap: 8px;
+  }
+  .hardware-item {
+    font-size: 11px;
+  }
 }
-@media (max-width: 760px) {
-  #main > header:has(.hardware-strip:not([hidden])) { flex-wrap: wrap; height: auto; padding-bottom: 5px; align-content: center; }
-  #main > header .hardware-strip { order: 1; flex-basis: 100%; gap: 13px; justify-content: flex-end; padding-right: 5px; }
+@media (max-width: 917px) {
+  #main > header:has(.hardware-strip:not([hidden])) {
+    flex-wrap: wrap;
+    height: auto;
+    padding-block: 5px 7px;
+    row-gap: 0;
+    align-content: center;
+  }
+  #main > header .hardware-strip {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: flex-end;
+    padding-right: 8px;
+  }
+}
+@media (max-width: 700px) {
+  #main > header .hardware-strip {
+    justify-content: center;
+    padding-right: 0;
+    gap: clamp(6px, 2.4vw, 15px);
+  }
+  .hardware-item {
+    font-size: 11px;
+    gap: 3px;
+  }
+}
+@media (max-width: 389px) {
+  .hardware-item {
+    font-size: 10px;
+    gap: 2px;
+  }
 }
 .image-thumb,.chip .image-thumb { display: inline-flex; padding: 0; border: 0; background: none; box-shadow: none; cursor: zoom-in; }
 .image-thumb:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -185,50 +96,24 @@ header .model-tag {
 #imageCanvas { max-width: 94vw; min-width: min(300px,90vw); max-height: calc(90vh - 50px); overflow: auto; text-align: center; }
 #largeImage { display: block; max-width: 94vw; max-height: calc(90vh - 50px); width: auto; height: auto; margin: auto; }
 #imageViewer.actual-size #largeImage { max-width: none; max-height: none; }
-.toolpane {
-  scrollbar-width: thin;
-}
-.toolpane h2 {
-  margin-bottom: 20px;
-}
-.toolpane .setting-group {
-  border: 0;
-  padding: 0 0 13px;
-}
-.toolpane .setting-group + .setting-group {
-  margin-top: 17px;
-}
-.toolpane .setting-group > h3,
-.toolpane > h3 {
-  margin: 17px 0 7px;
-}
-.toolpane .setting-group:first-of-type > h3 {
-  margin-top: 3px;
-}
-.toolpane
-  :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea),
-.conversation-sheet :is(input, textarea, select),
-dialog :is(input:not([type="checkbox"]), select, textarea) {
+
+/* 输入、选项与按钮 */
+:is(.toolpane, .conversation-sheet, dialog) :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  min-height: 37px;
   border: 1px solid transparent;
   border-radius: 10px;
-  box-shadow: none;
   background-color: var(--field);
-  color: var(--field-ink);
-  padding: 8px 11px;
-  min-height: 36px;
-  max-width: 100%;
-  line-height: 1.45;
+  color: var(--ink);
+  padding: 7px 11px;
+  line-height: 1.5;
 }
-.toolpane textarea,
-.conversation-sheet textarea,
-dialog textarea {
-  padding: 10px 12px;
+:is(.toolpane, .conversation-sheet, dialog) textarea {
+  display: block;
   resize: vertical;
+  padding: 11px 13px;
 }
-.toolpane :is(input, textarea)::placeholder,
-.conversation-sheet :is(input, textarea)::placeholder {
-  color: #79766d;
-  opacity: 1;
+:is(.toolpane, .conversation-sheet, dialog) :is(input, textarea)::placeholder {
+  color: #79766f;
 }
 :is(.toolpane, .conversation-sheet, dialog) select:not([multiple]):not([size]) {
   appearance: none;
@@ -237,127 +122,323 @@ dialog textarea {
   background-repeat: no-repeat;
   background-position: right 10px center;
 }
-:is(.toolpane, .conversation-sheet, dialog)
-  :is(input:not([type="checkbox"]), select, textarea):hover:not(:focus):not(
-    :disabled
-  ) {
+
+:is(.toolpane, .conversation-sheet, dialog) :is(input:not([type="checkbox"]), select, textarea):hover:not(:focus, :disabled) {
   background-color: var(--field-hover);
 }
-:is(.toolpane, .conversation-sheet, dialog)
-  :is(input, select, textarea):focus-visible {
+:is(.toolpane, .conversation-sheet, dialog) :is(input:not([type="checkbox"]), select, textarea):focus-visible {
   background-color: var(--panel);
   outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
-:is(.toolpane, dialog) input[type="checkbox"] {
+label:has(> input[type="checkbox"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13.5px;
+}
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
   accent-color: var(--rust);
+  cursor: pointer;
+  flex: none;
 }
-.toolpane button:not(.primary),
-.conversation-sheet button:not(.primary):not(.icon):not(.work-choice),
-dialog button:not(.primary) {
+:is(#hardwareEnabled, #collectMail, #autoTriage, #qqReply, #wxReply) {
+  appearance: none;
+  width: 32px;
+  height: 19px;
+  padding: 3px;
   border: 0;
-  border-radius: 9px;
-  background: #efede7;
-  color: #504c46;
-  padding: 7px 11px;
-  min-height: 32px;
+  border-radius: 16px;
+  background-color: #c4c2bc;
 }
-:is(.toolpane, .conversation-sheet, dialog) button.primary {
-  border: 0;
-  border-radius: 9px;
-  padding: 8px 13px;
+:is(#hardwareEnabled, #collectMail, #autoTriage, #qqReply, #wxReply)::before {
+  content: "";
+  display: block;
+  width: 13px;
+  height: 13px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 3px #33281926;
 }
-:is(.toolpane, .conversation-sheet, dialog)
-  .bar
-  button:not(.primary):hover:not(:disabled) {
-  background: #e5e1d8;
+:is(#hardwareEnabled, #collectMail, #autoTriage, #qqReply, #wxReply):checked {
+  background-color: var(--rust);
 }
-.toolpane .bar .text-action,
-.toolpane #removePreset,
-.toolpane #forgetProvider,
-.toolpane #clearMail {
+:is(#hardwareEnabled, #collectMail, #autoTriage, #qqReply, #wxReply):checked::before {
+  transform: translateX(13px);
+}
+label:has(> input:disabled) {
+  cursor: default;
+  opacity: .62;
+}
+:is(.toolpane, dialog, .conversation-sheet) button:not(.icon, .work-choice) {
+  font-size: 13px;
+  min-height: 34px;
+}
+button.text-action, button.log-link, #removePreset, #forgetProvider, #clearMail, #clear {
+  color: var(--quiet);
   background: transparent;
-  color: var(--muted);
 }
-.prompt-library input,
-.prompt-library select {
-  max-width: min(100%, 380px);
-}
-.toolpane .bar .text-action:hover,
-.toolpane #removePreset:hover {
+button.text-action:hover, button.log-link:hover, #removePreset:hover, #forgetProvider:hover {
   color: var(--ink);
-  background: var(--field);
 }
-.toolpane :is(.list, .mail-task, .schedule-list, .memory-item),
-.toolpane .list button {
-  border: 0;
-}
-.toolpane .list button {
-  background: transparent;
-  text-align: left;
-  white-space: normal;
-}
-.toolpane .list button:hover {
-  background: var(--field);
-}
-.schedule-compose {
-  background: #f1eee7;
-  border: 0;
-  border-radius: 14px;
-  padding: 16px;
-}
-.schedule-compose textarea {
-  background-color: var(--panel);
-}
-.schedule-list .mail-task {
-  border: 0;
-  padding-block: 10px;
-}
-.toolpane details.panel-fold,
-.prompt-library {
-  border: 0;
-  margin: 7px 0;
-}
-.memory-item {
-  padding-block: 6px;
-}
-.conversation-sheet {
-  border: 0;
-  border-radius: 15px;
-  box-shadow: 0 2px 10px #4133220b;
-  background: #f6f4ef;
-}
-.sheet-head {
-  padding: 13px 15px 6px;
-}
-.sheet-body {
-  padding: 0 12px 12px;
-}
-.sheet-body .work-choice {
-  border: 0;
-  padding: 9px 6px;
-  border-radius: 9px;
-  background: transparent;
-}
-.sheet-body .work-choice:hover:not(:disabled),
-.sheet-body .work-choice:focus-visible {
-  background: #eae6de;
+#clearMail:hover, #clear:hover, #resetTasks:hover {
+  color: #a1432e;
+  background: #f9ede8;
 }
 .sheet-body :is(input, textarea, select) {
   background-color: var(--panel);
 }
-.composer {
-  border: 1px solid #dcd7ce;
+
+/* 设置 */
+.setting-group + .setting-group {
+  margin-top: 30px;
+}
+.setting-group > h3, .schedule-compose h3 {
+  margin: 0 0 10px;
+}
+.setting-group > .note {
+  margin-block: 5px 10px;
+}
+.setting-group > .note:empty, .bar .note:empty {
+  display: none;
+}
+.setting-group > label:has(select) {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+#modelsSelect {
+  min-width: 0;
+  flex: 1 1 270px;
+}
+.setting-group:first-child {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 11px 20px;
+}
+.setting-group:first-child > h3 {
+  width: 100%;
+  margin-bottom: 0;
+}
+.prompt-library input, .prompt-library select {
+  max-width: min(100%, 380px);
+}
+.hardware-options, .check-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 19px;
+}
+.hardware-options label {
+  padding: 3px 0;
+  color: #56544f;
+}
+.modelgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(144px, 100%), 1fr));
+  gap: 17px 15px;
+  margin-block: 20px;
+}
+.model-param, .provider-budgets > label {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  min-width: 0;
+}
+.model-param label {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+.modelgrid :is(input, select) {
+  width: 100%;
+}
+.param-help {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#providerMode {
+  max-width: 390px;
+}
+#memoryStatus {
+  margin-top: 10px;
+}
+
+/* 收件与定时任务 */
+.channels {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+.channels > section {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 10px;
+  padding: 16px 18px;
+  background: #f8f7f4;
+  border-radius: 16px;
+}
+.channels .account-head, .channels .bar, #messages .channels .panel-fold {
+  margin: 0;
+}
+.channels .account-head {
+  align-items: center;
+}
+.channels .account-head h3 {
+  margin: 0;
+}
+.channels .note {
+  overflow-wrap: anywhere;
+}
+.channels :is(button, input[type="text"], #wxProfileName, select) {
+  background-color: var(--panel);
+}
+.channels > section > label {
+  margin-top: auto;
+  align-self: start;
+}
+.task-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-block: 26px 12px;
+}
+.task-heading h3 {
+  margin: 0 auto 0 0;
+}
+.task-heading label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+#triageState {
+  margin-top: 10px;
+}
+#inboxTodos, .schedule-list {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px;
+}
+#inboxTodos .mail-task, #scheduleJobs .mail-task {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 22px;
+  padding: 13px 16px;
+  background: #f8f7f4;
+  border-radius: 14px;
+}
+.mail-task strong {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.mail-task p {
+  margin: 4px 0;
+}
+.mail-task blockquote {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 13.5px;
+  color: #54514c;
+}
+.mail-task .bar {
+  margin: 0;
+}
+#inboxTodos .mail-task button, #scheduleJobs .mail-task button {
   background: var(--panel);
-  box-shadow: 0 2px 7px #49331807;
+  box-shadow: 0 1px 2px #4434240a;
 }
-.samples button {
-  border: 0;
-  border-radius: 9px;
-  background: #f0ece5;
+:is(#inboxTodos, #scheduleJobs, .channels) button:not(:disabled):hover {
+  color: var(--rust);
+  background: var(--wash);
 }
-.samples button:hover {
-  background: #e8e3d9;
+#inbox button {
+  display: grid;
+  grid-template-columns: 38px minmax(85px, 22%) minmax(0,1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.mail-channel, .mail-preview {
+  color: var(--muted);
+}
+.mail-name, .mail-preview {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.schedule-compose {
+  padding: 17px 19px 13px;
+  margin-bottom: 12px;
+}
+#schedules #scheduleText {
+  background: transparent;
+  padding: 3px 0;
+  resize: vertical;
+  font-size: 15px;
+  outline: none;
+}
+.schedule-compose .bar {
+  justify-content: flex-end;
+  margin: 7px 0 0;
+}
+.schedule-compose + .note, .schedule-list > .note {
+  margin: 7px 2px;
+}
+.event-day {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+#scheduleEvents pre {
+  max-height: 260px;
+}
+@media (max-width: 940px) {
+  .channels {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  #inboxTodos .mail-task, #scheduleJobs .mail-task {
+    grid-template-columns: minmax(0,1fr);
+    row-gap: 12px;
+  }
+  .mail-task .bar {
+    gap: 7px;
+  }
+}
+@media (max-width: 520px) {
+  .setting-group + .setting-group {
+    margin-top: 24px;
+  }
+  .modelgrid {
+    gap: 15px 12px;
+    grid-template-columns: repeat(2, minmax(0,1fr));
+  }
+  .schedule-compose, .channels > section {
+    padding: 14px;
+  }
+  .task-heading h3 {
+    width: 100%;
+  }
+  #inbox button {
+    grid-template-columns: auto 1fr;
+    gap: 2px 8px;
+  }
+  .mail-preview {
+    grid-column: 1 / -1;
+  }
 }
 @keyframes cg-tool-appear {
   from {
@@ -377,8 +458,8 @@ dialog button:not(.primary) {
   details[open] > .fold-body {
     animation: cg-tool-appear 125ms ease-out;
   }
-  #main > header::before {
-    transition: opacity 145ms ease-out;
+  input[type="checkbox"]::before {
+    transition: transform 130ms ease-out;
   }
   :is(.icon, .navbtn, .samples button, .work-choice, .primary) {
     transition: transform 115ms ease-out;
@@ -387,69 +468,21 @@ dialog button:not(.primary) {
     transform: translateY(1px);
   }
 }
-@media (max-width: 700px) {
-  body.menu-open #headerToggleSlot:empty {
-    display: inline-flex;
-    width: 38px;
-  }
-  body.menu-open #rail {
-    top: 0;
-    bottom: 0;
-    width: min(205px, 68vw);
-    border: 0;
-    border-radius: 0 15px 15px 0;
-  }
-  #shell #rail.rail-leaving {
-    width: min(205px, 68vw);
-    border-radius: 0 15px 15px 0;
-  }
-  #main > header::before {
-    display: none;
-  }
-  #rail .rail-mast .brand {
-    display: flex;
-  }
-  .rail-mast {
-    min-height: 48px;
-    margin-bottom: 2px;
-  }
-  #main > header {
-    padding-left: 6px;
-  }
-  #menu.icon {
-    width: 38px;
-    height: 38px;
-  }
-  .toolpane .setting-group + .setting-group {
-    margin-top: 12px;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .fold-caret,
-  .icon,
-  .navbtn,
-  .primary,
-  .work-choice,
-  .conversation-sheet,
-  .toolpane.selected,
-  .rail-mast,
-  #rail nav,
-  details > .fold-body {
-    animation: none !important;
-    transition: none !important;
-  }
-}
+
 @media (forced-colors: active) {
-  :is(.toolpane, .conversation-sheet, dialog)
-    :is(input, select, textarea, button),
-  .composer,
-  .conversation-sheet {
+  :is(.toolpane, .conversation-sheet, dialog) :is(input, select, textarea, button),
+  .composer, .conversation-sheet, .schedule-compose {
     border: 1px solid ButtonText;
   }
-  :is(.toolpane, .conversation-sheet, dialog)
-    select:not([multiple]):not([size]) {
+  :is(.toolpane, .conversation-sheet, dialog) select:not([multiple]):not([size]) {
     appearance: auto;
     background-image: none;
+  }
+  input[type="checkbox"] {
+    appearance: auto !important;
+  }
+  input[type="checkbox"]::before {
+    display: none !important;
   }
 }
 .toolpane button.log-link, #logDialog .log-link {
@@ -470,10 +503,6 @@ dialog button:not(.primary) {
 .log-body pre { white-space: pre-wrap; font-size: .86em; }
 .log-case { padding-block: 7px; }
 .log-case time { font-size: .8em; color: var(--muted, #746e65); }
-.model-param, .provider-budgets > label { display: grid; align-content: start; gap: 4px; min-width: 0; }
-.modelgrid { row-gap: 13px; }
-.param-help { display: block; font-size: 11px; font-weight: 400; line-height: 1.45; color: var(--muted, #746e65); overflow-wrap: anywhere; }
-#statePill.local-ready { color: #356247; background: #e6efe6; }
 #turnQueue { margin: 0 3px 5px; padding: 0 4px 3px; border-radius: 13px; }
 .queue-head, .queued-turn { display: flex; align-items: center; gap: 8px; }
 .queue-head { color: var(--muted); font-size: 11px; justify-content: space-between; margin: 0 9px 3px; }

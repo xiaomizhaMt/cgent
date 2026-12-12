@@ -258,6 +258,7 @@ class Controller:
                 min(2500, room) if vision else room,
                 enabled=self.memory_enabled,
                 raw_bytes=raw if adaptive else None,
+                checkpoint=cp,
             )
             history, summary = recall.history, recall.summary
             if vision:

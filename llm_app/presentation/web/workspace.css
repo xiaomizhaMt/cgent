@@ -1,92 +1,18 @@
-/* 桌面工作区。工具在对话内按需展开，默认的视线落点是正文和输入框。 */
-:root {
-  --paper: #fbfaf7;
-  --rail: #f2f0eb;
-  --ink: #302e2b;
-  --muted: #696660;
-  --line: #e1ddd5;
-  --rust: #a25339;
-  --wash: #eae3da;
-}
-#rail {
-  width: 192px;
-  padding-inline: 12px;
-}
-.brand {
-  gap: 8px;
-  padding-inline: 5px;
-  letter-spacing: -0.04em;
-}
-.brand-text {
-  display: grid;
-  gap: 1px;
-  line-height: 1.15;
-  font:
-    600 22px/1.1 Georgia,
-    "Segoe UI",
-    serif;
-  letter-spacing: -0.045em;
-}
-.brand-text small {
-  font:
-    11px/1.45 "Segoe UI",
-    "Microsoft YaHei UI",
-    sans-serif;
-  letter-spacing: 0.045em;
-  color: var(--muted);
-}
-#nav::before {
-  content: "工作区";
-  display: block;
-  margin: 19px 10px 7px;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-}
-.navbtn {
-  font-size: 14px;
-  min-height: 37px;
-  padding: 8px 10px;
-  margin: 3px 0;
-}
-.navbtn[data-page="settings"] {
-  margin-top: 15px;
-}
-.navbtn.active {
-  background: #e7e2da;
-  color: #493e35;
-  font-weight: 550;
-}
-.navbtn.active svg {
-  color: var(--rust);
-}
-.footrail {
-  border-top: 1px solid #dedbd2;
-  padding: 13px 7px 1px;
-}
-header {
-  background: var(--paper);
-  border-color: #e8e4dc;
-}
-header #heading {
-  font-weight: 550;
-}
+/* 工作区的输入框和按需展开的工具使用同一内容宽度。 */
 #timeline .empty {
-  max-width: 650px;
-  margin: clamp(28px, 13vh, 138px) auto 8px;
+  max-width: var(--chat-width);
+  margin: 4vh auto 12px;
 }
 .welcome-mark {
-  width: 39px;
-  height: 39px;
   display: grid;
   place-items: center;
-  background: #f0e5db;
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
   color: var(--rust);
-  border-radius: 12px;
+  background: var(--wash);
 }
-.welcome-mark svg,
-.suggest-icon,
-.work-glyph {
+.welcome-mark svg, .suggest-icon, .work-glyph {
   width: 18px;
   height: 18px;
   stroke: currentColor;
@@ -96,79 +22,164 @@ header #heading {
   fill: none;
 }
 .welcome-mark svg {
-  width: 23px;
-  height: 23px;
+  width: 27px;
+  height: 27px;
 }
 #timeline .empty h1 {
-  font:
-    500 clamp(25px, 3.1vw, 37px) / 1.38 Georgia,
-    "Noto Serif CJK SC",
-    "Microsoft YaHei UI",
-    serif;
-  letter-spacing: -0.045em;
-  margin: 16px 0 7px;
+  font-size: clamp(24px, 3.05vw, 35px);
+  line-height: 1.32;
+  letter-spacing: -.035em;
+  font-weight: 550;
+  margin: 18px 0 9px;
 }
 .welcome-intro {
   color: var(--muted);
-  margin: 0 0 17px;
-  font-size: 14px;
+  margin: 0 0 20px;
 }
 .samples {
   display: flex;
-  gap: 7px;
+  gap: 9px;
+  flex-wrap: wrap;
 }
 .samples button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  border-radius: 9px;
-  border-color: #dedad2;
-  background: #fbfaf7;
-  padding: 6px 10px;
-  color: #534f48;
-}
-.samples .suggest-icon {
-  width: 15px;
-  height: 15px;
+  gap: 8px;
+  border-radius: 12px;
+  padding: 8px 13px;
+  color: #504f49;
+  font-size: 13px;
 }
 #composerWrap {
-  box-sizing: border-box;
   width: 100%;
-  max-width: 854px;
   align-self: center;
-  padding: 0 clamp(13px, 3.7vw, 42px) 10px;
+  max-width: calc(var(--chat-width) + var(--chat-gutter) * 2);
+  max-height: 48%;
+  overflow: auto;
+  padding: 12px max(18px, var(--chat-gutter) - 23px) 23px;
 }
-.composer {
-  background: #fffefa;
-  border-color: #d4cec4;
-  border-radius: 15px;
-  padding: 11px 12px 8px;
-  box-shadow: 0 2px 6px #49331809;
+.composer, .schedule-compose {
+  border: 1px solid #dedcd6;
+  background: var(--panel);
+  border-radius: 20px;
+  padding: 12px 14px 11px;
+  box-shadow: 0 2px 6px #36261206, 0 5px 18px #36261209;
+}
+.composer:focus-within, .schedule-compose:focus-within {
+  border-color: #c99882;
+  box-shadow: 0 0 0 3px #b9583010, 0 5px 18px #36261209;
 }
 #prompt {
-  font:
-    15px/1.6 "Segoe UI",
-    "Microsoft YaHei UI",
-    sans-serif;
+  display: block;
+  height: 54px;
+  padding: 3px 5px;
+  color: var(--ink);
+  border: 0;
+  background: transparent;
+  resize: none;
+  outline: none;
+  font-size: 15px;
+  line-height: 1.6;
+}
+#prompt::placeholder {
+  color: #898681;
+  font-size: 14px;
+}
+.composebar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.composebar .icon svg {
+  width: 22px;
+  height: 22px;
+}
+#sendBtn {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  width: 39px;
+  height: 35px;
+  border-radius: 11px;
+}
+#sendBtn:disabled {
+  opacity: .86;
+}
+#sendBtn svg {
+  width: 23px;
+  height: 23px;
+  stroke-width: 2;
+}
+#contextRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#contextRow:not(:empty) {
+  margin-bottom: 9px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--field);
+  border-radius: 9px;
+  padding: 3px 5px;
+  font-size: 12px;
+}
+.chip img {
+  max-height: 38px;
+  max-width: 56px;
+}
+.chip svg {
+  width: 16px;
+  height: 16px;
+}
+.source-chip {
+  max-width: min(75%, 430px);
+  padding-left: 8px;
+}
+.source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chip-remove {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) {
+  justify-content: center;
+}
+#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) #timeline {
+  flex: 0 1 auto;
+  padding: 10px var(--chat-gutter) 16px;
+}
+#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) .empty {
+  margin-block: 0;
+}
+#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) #composerWrap {
+  margin-bottom: clamp(15px, 8vh, 74px);
+}
+.conversation-sheet, .computer-progress {
+  align-self: center;
+  width: calc(100% - 2 * var(--chat-gutter));
+  max-width: var(--chat-width);
+  border-radius: 15px;
+  background: var(--field);
+  margin-bottom: 3px;
 }
 .conversation-sheet {
   display: flex;
   flex-direction: column;
-  flex: 0 1 auto;
   min-height: 0;
   max-height: min(47vh, 430px);
-  align-self: center;
-  width: calc(100% - clamp(26px, 7.4vw, 84px));
-  max-width: 770px;
-  margin: 0 0 8px;
-  background: #fffefa;
-  border: 1px solid #ddd7cc;
-  border-radius: 13px;
-  box-shadow: 0 4px 18px #44362209;
   overflow: hidden;
-}
-.conversation-sheet[hidden] {
-  display: none !important;
 }
 .sheet-head {
   display: flex;
@@ -197,8 +208,11 @@ header #heading {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.computer-progress {width:calc(100% - clamp(26px,7.4vw,84px));max-width:770px;align-self:center;
-  margin:0 0 8px;padding:10px 14px;max-height:40vh;overflow:auto;background:#f3f0e9;border-radius:12px;}
+.computer-progress {
+  padding: 10px 14px;
+  max-height: 40vh;
+  overflow: auto;
+}
 .computer-top {display:flex;align-items:baseline;gap:9px;justify-content:space-between;flex-wrap:wrap;}
 .computer-top small,.computer-progress summary {color:var(--muted);font-size:12px;}
 .computer-progress p {margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;}
@@ -207,20 +221,6 @@ header #heading {
 .computer-photo {position:relative;display:inline-block;max-width:100%;line-height:0;}
 .computer-photo img{max-width:100%;max-height:16vh;}.computer-photo svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;}
 .computer-photo circle{fill:#c9583250;stroke:#b64628;stroke-width:4;}
-#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) {
-  justify-content: center;
-}
-#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) #timeline {
-  flex: 0 1 auto;
-  padding: 12px clamp(13px, 3.7vw, 42px) 18px;
-}
-#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) .empty {
-  max-width: 770px;
-  margin: 0 auto;
-}
-#chat.fresh-chat:not(:has(.conversation-sheet:not([hidden]))) #composerWrap {
-  margin-bottom: clamp(20px, 8vh, 74px);
-}
 .sheet-head p {
   margin: 3px 0 0;
   overflow-wrap: anywhere;
@@ -240,14 +240,13 @@ header #heading {
   gap: 11px;
   width: 100%;
   border: 0;
-  border-top: 1px solid #ede9e2;
-  padding: 8px 3px;
+  padding: 9px 6px;
   background: transparent;
   text-align: left;
-  border-radius: 0;
+  border-radius: 9px;
 }
 .work-choice:hover:not(:disabled) {
-  background: #f4f1eb;
+  background: var(--field-hover);
 }
 .work-glyph {
   flex: none;
@@ -302,10 +301,6 @@ header #heading {
   max-height: 23vh;
   cursor: crosshair;
 }
-.work-actions button,
-.sheet-body > button {
-  border-radius: 7px;
-}
 #workMenu[aria-expanded="true"] {
   color: var(--rust);
   background: var(--wash);
@@ -318,17 +313,12 @@ header #heading {
 .account-head p {
   margin: 4px 0;
 }
-.prompt-library {
-  margin: 10px 0;
-  border: 0;
-}
 .memory-items {
   display: grid;
   gap: 4px;
 }
 .memory-item {
   padding: 7px 0;
-  border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
   gap: 9px;
@@ -339,14 +329,7 @@ header #heading {
   overflow-wrap: anywhere;
 }
 @media (max-width: 700px) {
-  #rail {
-    width: 165px;
-  }
-  #timeline .empty {
-    margin-top: clamp(12px, 7vh, 45px);
-  }
   .conversation-sheet {
-    width: calc(100% - 20px);
     max-height: 48vh;
   }
   .sheet-head {
@@ -356,13 +339,24 @@ header #heading {
     padding: 0 10px 8px;
   }
   #composerWrap {
-    padding: 0 10px 4px;
+    padding: 8px var(--chat-gutter) 12px;
+  }
+  .composer {
+    padding: 9px 10px;
+    border-radius: 16px;
+  }
+  .composebar, .samples {
+    gap: 5px;
   }
   .welcome-intro {
     font-size: 13px;
   }
-  .samples {
+  .samples button {
+    padding: 7px 9px;
     gap: 5px;
-    flex-wrap: wrap;
+  }
+  .samples .suggest-icon {
+    width: 16px;
+    height: 16px;
   }
 }

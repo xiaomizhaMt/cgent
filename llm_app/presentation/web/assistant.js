@@ -10,10 +10,12 @@
   };
   // 24px 原生矢量图标，中文名称与键盘操作独立保留。
   const icon = {
-    foldRail: '<path d="M5.5 5.5v13M16.7 7.2l-5 4.8 5 4.8"/>',
-    unfoldRail: '<path d="M5.5 5.5v13m6-11.3 5 4.8-5 4.8"/>',
+    foldRail: '<path d="M18.2 4.5v15m-7-13L6 12l5.2 5.5"/>',
+    unfoldRail: '<path d="M5.8 4.5v15m7-13L18 12l-5.2 5.5"/>',
+    power: '<path d="M12 2.8v9.1M7 5.2a8.8 8.8 0 1 0 10 0"/>',
+    rail: '<rect x="3" y="4.3" width="18" height="15.4" rx="3"/><path d="M9.3 4.5v15M13 8.5h4.5"/>',
     tools: '<path d="M12 5v14M5 12h14"/>',
-    chat: '<path d="M7.3 4.8h9.4a4.1 4.1 0 0 1 4.1 4.1v4.9a4.1 4.1 0 0 1-4.1 4.1H10l-4.3 2.7.6-3a4 4 0 0 1-3.1-3.9V8.9a4.1 4.1 0 0 1 4.1-4.1Z"/><path d="M8 10h8m-8 3h5"/>',
+    chat: '<path d="M4.5 16.4A8 8 0 0 1 2.8 11.5C2.8 6.7 7 3 12 3s9.2 3.7 9.2 8.5S17 20 12 20a10 10 0 0 1-3.8-.7L3 21z"/>',
     file: '<path d="M3.4 9V7.1a2.4 2.4 0 0 1 2.4-2.4h3.8c.8 0 1.2.3 1.7.9l1.2 1.3h5.8a2.3 2.3 0 0 1 2.3 2.3v1"/><path d="M4 9.6h15.5c.9 0 1.5.7 1.4 1.5l-1 6.2a2.4 2.4 0 0 1-2.4 2H6.1a2.4 2.4 0 0 1-2.4-2.1l-.9-6.1A1.3 1.3 0 0 1 4 9.6Z"/>',
     doc: '<path d="M7 3.5h6.3l4.8 4.8v10a2.3 2.3 0 0 1-2.3 2.3H7a2.3 2.3 0 0 1-2.3-2.3V5.8A2.3 2.3 0 0 1 7 3.5Z"/><path d="M13 3.8v3.3a1.4 1.4 0 0 0 1.4 1.4h3.3M8.5 12.3h5.9m-5.9 3.1h4"/>',
     desktop:
@@ -21,9 +23,9 @@
     messages:
       '<rect x="3.1" y="5.3" width="17.8" height="13.4" rx="3.1"/><path d="m4.8 7.3 5.8 4.8a2.3 2.3 0 0 0 2.8 0l5.8-4.8"/>',
     schedules:
-      '<circle cx="12" cy="12" r="8.4"/><path d="M12 7.2v4.2c0 .5.2.8.6 1.1l2.7 1.7"/>',
+      '<rect x="3" y="4.8" width="18" height="16" rx="3.4"/><path d="M7.5 2.5v4.7m9-4.7v4.7M3 10h18"/>',
     settings:
-      '<path d="M3.6 7.7h3m5.6 0h8.2m-16.8 8.6h8.1m5.7 0h3"/><circle cx="9.4" cy="7.7" r="2.6"/><circle cx="14.6" cy="16.3" r="2.6"/>',
+      '<path d="M10.7 2.8h2.6l.8 2.1 1.4.6 2-.9 1.9 1.9-.9 2 .6 1.4 2.1.8v2.6l-2.1.8-.6 1.4.9 2-1.9 1.9-2-.9-1.4.6-.8 2.1h-2.6l-.8-2.1-1.4-.6-2 .9-1.9-1.9.9-2-.6-1.4-2.1-.8v-2.6l2.1-.8.6-1.4-.9-2 1.9-1.9 2 .9 1.4-.6z"/><circle cx="12" cy="12" r="3.25"/>',
     image:
       '<rect x="3.3" y="4.4" width="17.4" height="15.2" rx="3.3"/><circle cx="8.4" cy="9.2" r="1.3"/><path d="m5 17 4.3-4.2 2.4 2 4.4-4.2 3.8 3.8"/>',
     paper:
@@ -32,10 +34,6 @@
     dock: '<rect x="3.6" y="4.6" width="16.8" height="14.8" rx="3"/><rect x="11.6" y="11.3" width="6.2" height="5.3" rx="1.2"/>',
     expand:
       '<path d="M5.2 10V6.4c0-.7.5-1.2 1.2-1.2H10m4 13.6h3.6c.7 0 1.2-.5 1.2-1.2V14M6 6l4.8 4.8m7.2 7.2-4.8-4.8"/>',
-    rail: '<rect x="3.1" y="4.8" width="17.8" height="14.4" rx="3"/><path d="M9.1 5.2v13.6m6.3-9.5L13 12l2.4 2.7"/>',
-    railOpen:
-      '<rect x="3.1" y="4.8" width="17.8" height="14.4" rx="3"/><path d="M9.1 5.2v13.6m4.1-9.5 2.4 2.7-2.4 2.7"/>',
-    menu: '<path d="M4.8 6.8h14.4M4.8 12h11.6m-11.6 5.2h14.4"/>',
     min: '<path d="M6.5 13h11"/>',
     close: '<path d="m7.2 7.2 9.6 9.6m0-9.6-9.6 9.6"/>',
     terminal:
@@ -55,15 +53,18 @@
       "</svg>"
     );
   }
+  const glyphs = new Map();
   function iconNode(k, cls = "") {
-    const t = make("template");
-    t.innerHTML = svg(k);
-    const el = t.content.firstElementChild;
+    if (!glyphs.has(k)) {
+      const template = make("template");
+      template.innerHTML = svg(k);
+      glyphs.set(k, template.content.firstElementChild);
+    }
+    const el = glyphs.get(k).cloneNode(true);
     if (cls) el.setAttribute("class", cls);
     return el;
   }
   for (const [id, key] of [
-    ["menu", "menu"],
     ["layoutBtn", "dock"],
     ["attachBtn", "image"],
     ["attachFile", "paper"],
@@ -72,6 +73,7 @@
     ["sendBtn", "up"],
   ])
     $(id).innerHTML = svg(key);
+  $("power").prepend(iconNode("power"));
   const names = {
     chat: "对话",
     messages: "消息",
@@ -82,7 +84,7 @@
     area = "chat",
     navRevision = 0,
     cacheHist = null,
-    cacheBox = "",
+    cacheBox = null,
     cacheAccounts = "",
     page = null,
     pics = [],
@@ -142,7 +144,6 @@
       button.dataset.glyph = glyph;
     }
     if (moved && focused) button.focus({ preventScroll: true });
-    $("shell").dataset.railOpen = String(open);
     lastRailOpen = open;
     if (animate) {
       const timing = {
@@ -241,7 +242,12 @@
       .forEach((p) => p.classList.toggle("selected", p.id === id));
     document
       .querySelectorAll(".navbtn")
-      .forEach((p) => p.classList.toggle("active", p.dataset.page === id));
+      .forEach((p) => {
+        const selected = p.dataset.page === id;
+        p.classList.toggle("active", selected);
+        if (selected) p.setAttribute("aria-current", "page");
+        else p.removeAttribute("aria-current");
+      });
     $("heading").textContent = names[id];
     document.body.classList.remove("menu-open");
     updateMenu();
@@ -493,6 +499,7 @@
       if (m.kind === "answer") {
         const bar = make("div", undefined, "toolsline");
         const save = make("button", "保存文档");
+        save.prepend(iconNode("doc"));
         save.onclick = () => run("pick_save", { text: m.text, edit: false }).catch(e => warn(e.message));
         bar.append(save);
         col.append(bar);
@@ -569,28 +576,19 @@
   });
   activity.decorate(document.querySelectorAll(".toolpane details, #memoryDialog details"));
   function inbox(items) {
-    const sig = JSON.stringify(items);
-    if (sig === cacheBox) return;
-    cacheBox = sig;
+    if (items === cacheBox) return;
+    cacheBox = items;
     const list = $("inbox");
     list.replaceChildren();
     if (!items.some((m) => m.id === chosenMail)) chosenMail = null;
     $("readSelectedMail").disabled = chosenMail == null;
     if (!items.length) list.append(make("p", "尚未收集到消息。", "note"));
-    [...items].reverse().forEach((m) => {
-      const b = make(
-        "button",
-        m.channel +
-          "  " +
-          (m.name || m.target) +
-          (m.direction === "unknown"
-            ? "（方向待核对）"
-            : m.direction === "outgoing"
-              ? "（已发）"
-              : "") +
-          " · " +
-          m.text,
-      );
+    for (const m of items.slice().reverse()) {
+      const b = make("button");
+      const status = m.direction === "unknown" ? "（方向待核对）" : m.direction === "outgoing" ? "（已发）" : "";
+      b.append(make("span", m.channel, "mail-channel"),
+        make("span", (m.name || m.target) + status, "mail-name"), make("span", m.text, "mail-preview"));
+      if (m.id === chosenMail) b.setAttribute("aria-current", "true");
       b.onclick = () => {
         chosenMail = m.id;
         $("readSelectedMail").disabled = false;
@@ -598,7 +596,7 @@
         b.setAttribute("aria-current", "true");
       };
       list.append(b);
-    });
+    }
   }
   function updateSendButton() {
     const offlineRequest = /修复|修好|自检|检查|诊断|排查|恢复|处理/.test($("prompt").value);
@@ -771,24 +769,21 @@
     if (!layoutPending) updateLayout(s.mode);
     $("lamp").className = s.started ? "on" : "";
     $("localState").textContent = s.started ? "本机在线" : "已停止";
-    $("modelSmall").textContent = s.started
-      ? s.model.replace(/^本次启动 |^复用 /, "")
-      : "本机模型";
+    const modelName = s.started ? s.model.replace(/^本次启动 |^复用 /, "") : "";
+    const shortName = modelName.replace(/-UD-.*|-Q[0-9]_.*|\.gguf$/i, "");
+    $("modelSmall").textContent = shortName || "本机模型";
+    $("topModel").textContent = shortName;
+    $("modelSmall").title = $("topModel").title = modelName;
     $("statePill").textContent = s.started
       ? s.provider?.active === "api"
         ? "● API 已选"
         : "● 本机就绪"
       : "○ 已停止";
     $("statePill").classList.toggle("local-ready", s.started && s.provider?.active !== "api");
-    $("power").textContent = $("power2").textContent = s.started
+    $("powerLabel").textContent = $("power2").textContent = s.started
       ? "停止服务"
       : "启动服务";
     updateSendButton();
-    $("topModel").textContent = s.started
-      ? s.model
-          .replace(/^本次启动 |^复用 /, "")
-          .replace(/-UD-.*|-Q[0-9]_.*|\.gguf$/i, "")
-      : "";
     $("qqState").textContent = [s.qq, s.qqReplyActivity].filter(Boolean).join("　");
     $("qqIndicatorText").textContent = !s.qqEnabled
       ? "QQ 未启用"
@@ -1365,6 +1360,7 @@
   clicks("wxRefresh", async () => {
     const v = await call("wx_windows");
     opts($("wxWindows"), v);
+    $("wxBind").disabled = !v.length;
     if (!v.length) warn("未发现已打开的微信独立聊天窗口。");
   });
   clicks("wxBind", () =>
@@ -1688,15 +1684,14 @@
     .addEventListener("click", () =>
       modelsRead().catch((e) => warn(e.message)),
     );
-  let scheduleSignature = "";
+  let lastSchedules = null;
   const timeLabel = (seconds) =>
     seconds
       ? new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false })
       : "—";
   function renderSchedules(data) {
-    const sig = JSON.stringify(data);
-    if (sig === scheduleSignature) return;
-    scheduleSignature = sig;
+    if (data === lastSchedules) return;
+    lastSchedules = data;
     const jobs = $("scheduleJobs"),
       events = $("scheduleEvents");
     jobs.replaceChildren();
@@ -1716,9 +1711,10 @@
     if (!data.jobs.length) jobs.append(make("p", "还没有定时任务。", "note"));
     for (const j of data.jobs) {
       const card = make("div", undefined, "mail-task");
-      card.append(make("strong", j.title));
-      if (j.instruction !== j.title) card.append(make("p", j.instruction, "note"));
-      card.append(
+      const info = make("div");
+      info.append(make("strong", j.title));
+      if (j.instruction !== j.title) info.append(make("p", j.instruction, "note"));
+      info.append(
         make(
           "p",
           (j.running ? labels.running : labels[j.status]) +
@@ -1749,7 +1745,7 @@
         };
         bar.append(b);
       }
-      card.append(bar);
+      card.append(info, bar);
       jobs.append(card);
     }
     if (!data.events.length)

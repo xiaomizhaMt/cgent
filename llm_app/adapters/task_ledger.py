@@ -421,14 +421,14 @@ class TaskLedger:
             row["suggested"] = self._related_work(db,row,{e["id"] for e in row["events"]})
             return row
 
-    def candidates(self, scopes):
+    def candidates(self, scopes, *, connection=None):
         where, params = self.scope(scopes)
-        with self.db() as db:
+        with self.db(connection) as db:
             return [
                 dict(r)
                 for r in db.execute(
                     f"""SELECT c.mail_id,c.task_id,c.state,m.text,m.channel,m.account,m.target,m.name,coalesce(nullif(t.group_title,''),t.title) AS title
-                   FROM task_candidates c JOIN mail m ON m.id=c.mail_id JOIN todos t ON t.id=c.task_id
+                   FROM task_candidates c CROSS JOIN mail m ON m.id=c.mail_id JOIN todos t ON t.id=c.task_id
                    WHERE {where} ORDER BY c.mail_id,c.task_id""",
                     params,
                 )

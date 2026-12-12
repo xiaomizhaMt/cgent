@@ -11,11 +11,7 @@ window.cgentMail = function ({
   openFile,
   openPage,
 }) {
-  let state = {},
-    signature = "",
-    archive = [],
-    openId = null,
-    alertSig = "";
+  let state = {}, archive = [], alertSig = "";
   const btn = (label, action) => {
     const b = make("button", label);
     b.onclick = async () => {
@@ -179,7 +175,6 @@ window.cgentMail = function ({
     parent.append(box);
   }
   function detail(t) {
-    openId = t.id;
     const root = modal(t.title),
       headline = make(
         "p",
@@ -380,7 +375,8 @@ window.cgentMail = function ({
     if (!items.length) root.append(note("当前筛选下没有已整理的事项。"));
     for (const t of items) {
       const box = make("div", undefined, "mail-task");
-      box.append(
+      const info = make("div");
+      info.append(
         make("strong", t.title),
         note(
           [
@@ -398,35 +394,36 @@ window.cgentMail = function ({
             .join(" · "),
         ),
         make("blockquote", t.scheduled_for && t.due ? t.due : t.quote),
-        btn("查看原文与资料", () => open(t.id)),
       );
+      const bar = make("div", undefined, "bar");
+      bar.append(btn("查看原文与资料", () => open(t.id)));
       if (t.status === "open")
-        box.append(btn("标记完成", () => run("complete_task", { id: t.id })));
+        bar.append(btn("标记完成", () => run("complete_task", { id: t.id })));
+      box.append(info, bar);
       root.append(box);
     }
   }
   $("taskFilter").onchange = async () => {
     try {
-      if ($("taskFilter").value === "已完成／已取消")
-        archive = await call("task_listing");
+      if ($("taskFilter").value === "已完成／已取消") {
+        const {account, wxProfile} = state;
+        const rows = await call("task_listing");
+        if (account !== state.account || wxProfile !== state.wxProfile) return;
+        archive = rows;
+      }
       listing();
     } catch (e) {
       warn(e.message);
     }
   };
   function alerts() {
-    const tasks = state.todos || [],
-      ids = new Map(tasks.map((t) => [t.id, t])),
-      now = Date.now();
+    const tasks = state.todos || [], now = Date.now();
     const due = tasks.filter(
       (t) => t.remind && new Date(t.remind).getTime() <= now,
     );
     const cs = state.agenda?.conflicts || [],
-      sig = JSON.stringify([
-        cs,
-        due.map((t) => t.id),
-        tasks.map((t) => t.title),
-      ]);
+      ids = cs.length ? new Map(tasks.map(t => [t.id, t.title])) : null,
+      sig = JSON.stringify([due.map(t => [t.id, t.title]), cs.map(([a,b]) => [a, ids.get(a), b, ids.get(b)])]);
     if (sig === alertSig) return;
     alertSig = sig;
     const root = $("agendaAlerts");
@@ -437,8 +434,8 @@ window.cgentMail = function ({
       const p = make("div", undefined, "bar");
       p.append(
         make("strong", "日程冲突"),
-        btn(ids.get(a)?.title || "#" + a, () => open(a)),
-        btn(ids.get(b)?.title || "#" + b, () => open(b)),
+        btn(ids.get(a) || "#" + a, () => open(a)),
+        btn(ids.get(b) || "#" + b, () => open(b)),
       );
       root.append(p);
     }
@@ -451,10 +448,9 @@ window.cgentMail = function ({
   }
   setInterval(alerts, 15000);
   function update(s) {
-    const oldAccount = state.account,
-      oldWx = state.wxProfile, priorBatches = state.reviewBatches;
+    const prior = state;
     state = s;
-    if (priorBatches !== s.reviewBatches) {
+    if (prior.reviewBatches !== s.reviewBatches) {
       const list = $("reviewBatches");
       const opened = new Set([...list.querySelectorAll("details[open]")].map(d => d.dataset.part));
       $("reviewDetails").hidden = !s.reviewBatches?.length;
@@ -464,36 +460,30 @@ window.cgentMail = function ({
         return view;
       }));
     }
-    if (
-      oldAccount !== undefined &&
-      (s.account !== oldAccount || s.wxProfile !== oldWx)
-    ) {
+    const switched = prior.account !== undefined &&
+      (s.account !== prior.account || s.wxProfile !== prior.wxProfile);
+    if (switched) {
       $("taskDialog").close();
-      openId = null;
+      $("taskContent").replaceChildren();
       archive = [];
-      chosenBatch = "";
       beforeMail = 0;
       searchVersion++;
       $("mailMatches").replaceChildren();
       $("olderMail").hidden = true;
-      $("deliverPeople").replaceChildren();
-      $("deliverFiles").replaceChildren();
+      $("mailArchive").open = false;
     }
-    const sig = JSON.stringify([
-      s.todos,
-      s.candidates,
-      s.coverage,
-      s.recoveryNotes,
-      s.agenda,
-    ]);
-    if (sig === signature) return;
-    signature = sig;
-    listing();
-    alerts();
-    $("recoveryNotes").textContent = (s.recoveryNotes || []).join("　");
+    // 增量更新会复用未变的字段。补收进度变化时保留待办列表和键盘焦点。
+    if (switched || prior.todos !== s.todos) listing();
+    if (switched || prior.todos !== s.todos || prior.agenda !== s.agenda) alerts();
+    if (prior.recoveryNotes !== s.recoveryNotes)
+      $("recoveryNotes").textContent = (s.recoveryNotes || []).join("　");
+    if (prior.coverage !== s.coverage) renderCoverage(s.coverage || []);
+    if (prior.candidates !== s.candidates) renderCandidates(s.candidates || []);
+  }
+  function renderCoverage(rows) {
     const coverage = $("syncCoverage");
     coverage.replaceChildren();
-    for (const c of s.coverage || [])
+    for (const c of rows)
       coverage.append(
         note(
           c.channel +
@@ -515,8 +505,10 @@ window.cgentMail = function ({
               : ""),
         ),
       );
+  }
+  function renderCandidates(rows) {
     const groups = new Map();
-    for (const c of s.candidates || []) {
+    for (const c of rows) {
       if (!groups.has(c.mail_id)) groups.set(c.mail_id, []);
       groups.get(c.mail_id).push(c);
     }

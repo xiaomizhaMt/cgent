@@ -1,47 +1,45 @@
 /* 对话、工作台和活动记录使用同一个展开控件。左侧轴线与图标中心对齐。 */
-:root {
-  --paper: #fcfbf8;
-  --rail: #f3f2ed;
-  --ink: #2a2b28;
-  --muted: #666963;
-  --line: #dddcd4;
-  --activity: #69716c;
-  --activity-line: #dedfd8;
-}
 #timeline {
-  padding: clamp(22px, 3.5vw, 42px) clamp(18px, 4.2vw, 54px);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px var(--chat-gutter) 0;
 }
 #timeline .turn {
-  display: block;
-  max-width: 760px;
-  margin: 0 auto 25px;
+  max-width: var(--chat-width);
+  margin: 0 auto 28px;
 }
 .turn-content {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+#timeline .turn.user {
+  margin-bottom: 18px;
+}
 #timeline .turn.user .turn-content {
   width: fit-content;
   max-width: 83%;
   margin-left: auto;
-  padding: 9px 15px;
-  background: #efede7;
-  border-radius: 15px 15px 5px 15px;
+  padding: 11px 18px;
+  background: #f0ebe5;
+  border-radius: 17px;
 }
 #timeline .utterance {
-  color: var(--ink);
-  line-height: 1.73;
-  padding: 0;
-  border: 0;
+  white-space: pre-wrap;
+  font-size: 16px;
+  line-height: 1.72;
 }
-#timeline .turn.user .utterance {
-  font-size: 15px;
+@media (width > 700px) {
+  #timeline .turn:not(.tool) .utterance {
+    font-size: 16.5px;
+    letter-spacing: .025em;
+  }
 }
 #timeline .turn.tool .utterance {
   font-size: 14px;
 }
 #timeline details + .utterance {
-  margin-top: 10px;
+  margin-top: 11px;
 }
 #timeline .utterance + button {
   margin-top: 8px;
@@ -63,33 +61,38 @@
 }
 .run-meta {
   display: inline-block;
-  margin: 7px 0 0;
+  margin: 10px 0 0;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
 }
 #timeline .toolsline {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 9px;
-  margin: 6px 0 0;
+  gap: 10px;
+  margin: 8px 0 0;
 }
-#timeline .run-meta + .toolsline:before {
-  content: "";
-  height: 10px;
-  border-left: 1px solid var(--line);
-  margin: 0 0 0 10px;
+#timeline .run-meta + .toolsline {
+  margin-left: 13px;
 }
 #timeline .toolsline button {
-  padding: 2px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px;
+  font-size: 13px;
   background: transparent;
-  border: 0;
   color: var(--muted);
+}
+.toolsline svg {
+  width: 16px;
+  height: 16px;
 }
 #timeline .toolsline button:hover {
   color: var(--ink);
-  text-decoration: underline;
+  background: var(--field);
 }
 .run-steps,
 .run-thought {
@@ -102,7 +105,7 @@ details > summary.fold-toggle,
 #scheduleEvents details > summary.fold-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   max-width: 100%;
   min-height: 25px;
   padding: 1px 0;
@@ -140,13 +143,13 @@ summary.fold-toggle:focus-visible {
   stroke-linecap: round;
 }
 .fold-icon {
-  width: 15px;
-  height: 15px;
+  width: 19px;
+  height: 19px;
   stroke-width: 1.55;
 }
 .fold-caret {
-  width: 11px;
-  height: 11px;
+  width: 13px;
+  height: 13px;
   stroke-width: 1.55;
   opacity: 0.77;
   transition: transform 0.14s ease;
@@ -155,7 +158,7 @@ details[open] > summary.fold-toggle > .fold-caret {
   transform: rotate(90deg);
 }
 .fold-body {
-  margin: 3px 0 7px 7px;
+  margin: 3px 0 7px 9px;
   padding: 2px 0 2px 15px;
   border-left: 1px solid var(--activity-line);
   min-width: 0;
@@ -231,21 +234,6 @@ details[open] > summary.fold-toggle > .fold-caret {
 .panel-fold .fold-body .bar {
   margin: 6px 0;
 }
-.setting-group {
-  border-top-color: var(--line);
-}
-header .model-tag {
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 0 2px;
-}
-.navbtn.active::after {
-  display: none;
-}
-.navbtn.active {
-  background: #eae4da;
-}
 #scheduleEvents .mail-task {
   border-bottom: 0;
   padding: 3px 0;
@@ -260,14 +248,20 @@ header .model-tag {
 }
 @media (max-width: 700px) {
   #timeline {
-    padding: 17px 15px;
+    padding-top: 15px;
   }
   #timeline .turn {
     margin-bottom: 20px;
   }
   #timeline .turn.user .turn-content {
     max-width: 90%;
-    padding: 7px 12px;
+    padding: 9px 13px;
+  }
+  #timeline .utterance {
+    font-size: 15px;
+  }
+  #timeline .run-meta + .toolsline {
+    margin-left: 0;
   }
   .fold-gallery img {
     width: 80px;

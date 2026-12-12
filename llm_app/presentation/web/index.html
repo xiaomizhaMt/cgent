@@ -3,12 +3,12 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-__NONCE__' 'unsafe-eval'; style-src 'nonce-__NONCE__'; img-src data: blob:; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>桌面助手</title>
 <style nonce="__NONCE__">__STYLE__</style></head><body>
-<div id="shell"><aside id="rail"><div class="rail-mast"><div class="brand pywebview-drag-region"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt=""><span class="brand-text">Cgent<small>桌面助手</small></span></div><span id="railToggleSlot" class="toggle-slot"></span></div>
+<div id="shell"><aside id="rail"><div class="rail-mast"><div class="brand pywebview-drag-region"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt=""><span class="brand-text">Cgent</span></div><span id="railToggleSlot" class="toggle-slot"></span></div>
 <nav id="nav" aria-label="工作区"></nav>
 <div class="footrail"><div class="local"><i id="lamp"></i><span id="localState">正在启动</span></div>
 <button id="qqIndicator" class="channel-state" type="button" title="查看所选 QQ 账号与补收进度"><span id="qqIndicatorText">QQ 状态</span></button>
-<div id="modelSmall" class="mono note">本机模型</div><button id="power" class="quiet">停止服务</button></div></aside>
-<section id="main"><header class="pywebview-drag-region"><span id="headerToggleSlot" class="toggle-slot"><button type="button" id="menu" class="icon" title="收起菜单栏" aria-label="收起菜单栏" aria-controls="rail" aria-expanded="true">☰</button></span><span id="titleGroup"><span class="compact-brand"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt="">桌面助手</span><strong id="heading">对话</strong></span>
+<div id="modelSmall">本机模型</div><button id="power"><span id="powerLabel">停止服务</span></button></div></aside>
+<section id="main"><header class="pywebview-drag-region"><span id="headerToggleSlot" class="toggle-slot"><button type="button" id="menu" class="icon" title="收起菜单栏" aria-label="收起菜单栏" aria-controls="rail" aria-expanded="true"></button></span><span id="titleGroup"><span class="compact-brand"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt="">桌面助手</span><strong id="heading" role="heading" aria-level="1">对话</strong></span>
 <span class="spacer"></span><div id="headerResources" class="hardware-strip" role="group" aria-label="本机硬件占用" hidden></div><span id="topModel" class="stat model-tag"></span><span id="statePill" class="stat">本机</span>
 <button type="button" id="layoutBtn" class="icon" title="吸附到最近的屏幕角落" aria-label="吸附到最近的屏幕角落">▣</button>
 <button id="minBtn" class="icon" title="最小化" aria-label="最小化">−</button>
@@ -25,30 +25,43 @@
 <div id="contextUsage" popover="manual" role="region" aria-label="上下文窗口"><strong>上下文窗口</strong><p id="contextLeft">正在读取…</p><p id="contextUsed"></p><p id="contextReserve"></p><small id="contextMethod"></small><small id="contextActual"></small></div>
 <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" multiple hidden></section>
 <dialog id="imageViewer" aria-labelledby="imageTitle"><div class="image-viewer-head"><strong id="imageTitle"></strong><button type="button" id="imageScale">实际大小</button><button type="button" id="imageClose" aria-label="关闭图片预览">关闭</button></div><div id="imageCanvas" tabindex="0" aria-label="图片查看区域"><img id="largeImage" alt=""></div></dialog>
-<section id="messages" class="pane toolpane"><h2>消息</h2><div class="account-head"><div><h3>QQ 连接</h3><p class="note">启动后自动识别本机已登录的账号。连接成功即可收件。</p></div><button id="qqRetry">重新检测</button></div>
-<div class="note" id="qqState" role="status"></div><details id="qqChoices"><summary>账号选择</summary><div class="bar"><select id="qqAccount" aria-label="QQ 账号模式"></select><button id="useQQ">应用选择</button></div></details>
-<label><input type="checkbox" id="qqReply"> 开启 QQ 自动回复（私聊及群内 @ 我）</label>
-<h3>微信 · 当前会话</h3><div class="bar"><input id="wxProfileName" maxlength="60" aria-label="微信账号的本地名称" placeholder="微信账号的本地名称"><button id="wxRefresh">查找微信会话</button><select id="wxWindows" aria-label="微信独立聊天窗口"></select><button id="wxBind">绑定</button></div><div class="note" id="wxState"></div>
-<label><input type="checkbox" id="wxReply"> 开启当前微信会话自动回复</label>
+<section id="messages" class="pane toolpane" aria-label="消息">
+<div class="channels">
+  <section>
+    <div class="account-head"><h3>QQ 连接</h3><button id="qqRetry">重新检测</button></div>
+    <div class="note" id="qqState" role="status"></div>
+    <details id="qqChoices"><summary>账号选择</summary><div class="bar"><select id="qqAccount" aria-label="QQ 账号模式"></select><button id="useQQ">应用选择</button></div></details>
+    <label><input type="checkbox" id="qqReply"> 开启 QQ 自动回复（私聊及群内 @ 我）</label>
+  </section>
+  <section>
+    <div class="account-head"><h3>微信 · 当前会话</h3><button id="wxRefresh">查找微信会话</button></div>
+    <div class="note" id="wxState"></div>
+    <div class="bar wx-binding"><input id="wxProfileName" maxlength="60" aria-label="微信账号的本地名称" placeholder="微信账号的本地名称"><select id="wxWindows" aria-label="微信独立聊天窗口"><option disabled selected value="">选择会话</option></select><button id="wxBind" disabled>绑定</button></div>
+    <label><input type="checkbox" id="wxReply"> 开启当前微信会话自动回复</label>
+  </section>
+</div>
 <h3><label for="messageReplyPreset">消息回复预设提示词</label></h3>
 <textarea id="messageReplyPreset" rows="3" maxlength="2000" placeholder="例如：你是我的工作助理，语气自然简洁，不代我承诺时间。"></textarea>
 <div class="bar"><button id="saveReplyPreset">保存提示词</button><span id="replyPresetState" class="note" role="status"></span></div>
-<h3>收件与待办</h3><label><input type="checkbox" id="collectMail"> 在本机保存来信</label>　<label><input type="checkbox" id="autoTriage"> 自动整理与跟进（本地模型）</label>
+<div class="task-heading"><h3>收件与待办</h3>
+  <label>显示 <select id="taskFilter"><option>全部未完成</option><option>待我回复</option><option>等对方回复</option><option>已完成／已取消</option></select></label>
+  <button id="triageNow" class="primary">现在整理</button>
+</div>
+<div class="check-row"><label><input type="checkbox" id="collectMail"> 在本机保存来信</label><label><input type="checkbox" id="autoTriage"> 自动整理与跟进（本地模型）</label></div>
+<div class="note" id="triageState" role="status"></div>
 <details id="syncInfo"><summary>关闭期间的消息 · 补收进度</summary><p id="recoveryNotes" class="note"></p><button id="retrySync">重新检查历史</button><div class="list" id="syncCoverage"></div></details>
 <div id="agendaAlerts" role="status"></div><div id="pendingChanges"></div>
-<div class="bar"><label>显示 <select id="taskFilter"><option>全部未完成</option><option>待我回复</option><option>等对方回复</option><option>已完成／已取消</option></select></label></div>
-<div class="bar"><button id="triageNow">现在整理</button><span class="note" id="triageState"></span></div>
 <details id="reviewDetails" hidden><summary>最近整理记录</summary><div id="reviewBatches"></div></details><div id="inboxTodos"></div>
 <details id="mailArchive"><summary>查找聊天原文</summary><div class="bar"><input id="mailQuery" aria-label="原文或会话关键词" placeholder="原文或会话关键词"><button id="searchMail">查找</button><button id="olderMail" hidden>更早记录</button></div><div id="mailMatches" class="list"></div></details>
 <h3>最近消息</h3><div class="list" id="inbox"></div><div class="bar"><button id="readSelectedMail" disabled>查看所选消息原文</button><button id="resetTasks" class="text-action">重置待办</button><button id="clearMail">清空本机收件和待办</button></div></section>
-<section id="schedules" class="pane toolpane"><h2>定时任务</h2>
-<p class="note">告诉本地模型要跟踪什么。助手打开或最小化时运行，重新打开后，错过的多轮只补查一次。</p>
+<section id="schedules" class="pane toolpane" aria-label="定时任务">
 <div class="schedule-compose"><h3><label for="scheduleText">安排新任务</label></h3>
 <textarea id="scheduleText" rows="2" placeholder="例如：每个工作日早上 9 点帮我查看 QQ 待办"></textarea>
-<div class="bar"><button id="scheduleCreate" class="primary">让模型安排</button><span id="scheduleStatus" class="note" role="status"></span></div></div>
+<div class="bar"><span id="scheduleStatus" class="note" role="status"></span><button id="scheduleCreate" class="primary">让模型安排</button></div></div>
+<p class="note">Cgent 打开或最小化时运行。重新打开后，错过的多次检查会合并补查一次。</p>
 <h3>我的任务</h3><div id="scheduleJobs" class="schedule-list"></div>
 <h3>最近活动</h3><div id="scheduleEvents" class="schedule-list"></div></section>
-<section id="settings" class="pane toolpane"><h2>设置</h2>
+<section id="settings" class="pane toolpane" aria-label="设置">
 <div class="setting-group"><h3>标题栏</h3><label><input id="hardwareEnabled" type="checkbox"> 显示硬件占用</label>
 <div id="hardwareOptions" class="hardware-options" role="group" aria-label="标题栏显示项目"></div></div>
 <div class="setting-group"><h3><label for="systemPrompt">普通对话预设提示词</label></h3>
@@ -75,7 +88,7 @@
 <button id="openMemory" aria-haspopup="dialog">查看记忆</button>
 <div class="note" id="memoryStatus" aria-live="polite"></div>
 </div>
-<h3>服务</h3><div id="serviceInfo" class="note"></div><div class="bar"><button id="power2">停止服务</button><button id="clear">清空连续对话</button><button id="openLogs" class="log-link" aria-haspopup="dialog">查看日志</button></div></section>
+<div class="setting-group"><h3>服务</h3><div id="serviceInfo" class="note path"></div><div class="bar"><button id="power2">停止服务</button><button id="clear">清空连续对话</button><button id="openLogs" class="log-link" aria-haspopup="dialog">查看日志</button></div></div></section>
 </div></section></div><div id="toast" role="status" hidden></div>
 <dialog id="dialog"><div class="dialoginside"><h3 id="dialogTitle"></h3><pre id="detail"></pre><div class="bar"><button id="dismiss">取消</button><button class="primary" id="approve">确认执行</button></div></div></dialog>
 <dialog id="taskDialog"><div class="dialoginside"><div class="bar"><h3 id="taskTitle">事项详情</h3><button id="closeTask">关闭</button></div><div id="taskContent"></div></div></dialog>

@@ -220,14 +220,12 @@ class ConversationJournal(LongMemory):
         return rows[::-1]
 
     def info(self):
-        cp = self.checkpoint()
         with self._db() as db:
-            count, covered = db.execute(
-                "SELECT COUNT(*),COUNT(CASE WHEN id<? THEN 1 END) FROM messages", (cp.next_id,)
+            count, covered, offset, batches, notes = db.execute(
+                """SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM messages WHERE id<next_id),
+                          offset,batches,notes FROM memory WHERE singleton=1"""
             ).fetchone()
-        return dict(
-            total=count, covered=covered, partial=bool(cp.offset), batches=cp.batches, summary=cp.notes
-        )
+        return dict(total=count, covered=covered, partial=bool(offset), batches=batches, summary=notes)
 
     def search(self, query="", before=None):
         if (
@@ -236,13 +234,14 @@ class ConversationJournal(LongMemory):
             or (before is not None and (type(before) is not int or before < 1))
         ):
             raise ValueError("无效的历史查询。")
+        boundary = "id<? AND " if before is not None else ""
+        params = (query, before, query) if before is not None else (query, query)
         with self._db() as db:
             rows = db.execute(
-                """
-                SELECT id,kind,time,substr(text,max(1,instr(lower(text),lower(?))-35),180) AS excerpt
-                FROM messages WHERE (? IS NULL OR id<?) AND instr(lower(text),lower(?))>0
-                ORDER BY id DESC LIMIT 21""",
-                (query, before, before, query),
+                f"""SELECT id,kind,time,substr(text,max(1,instr(lower(text),lower(?))-35),180) AS excerpt
+                    FROM messages WHERE {boundary}instr(lower(text),lower(?))>0
+                    ORDER BY id DESC LIMIT 21""",
+                params,
             ).fetchall()
             return {
                 "items": [dict(row) for row in rows[:20]],
