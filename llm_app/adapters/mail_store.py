@@ -507,8 +507,8 @@ class MailStore(TaskLedger):
             ).fetchone()
             return dict(row) if row else None
 
-    def progress(self, channel, account, kind, target, name, baseline, anchor, note):
-        with self.db() as db:
+    def progress(self, channel, account, kind, target, name, baseline, anchor, note, *, connection=None):
+        with self.db(connection) as db:
             db.execute(
                 """INSERT INTO sync_state VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(channel,account,kind,target)
                  DO UPDATE SET name=excluded.name,baseline=excluded.baseline,anchor=excluded.anchor,note=excluded.note,checked=excluded.checked""",

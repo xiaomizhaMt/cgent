@@ -16,21 +16,31 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
     finally { preference.disabled = false; }
   };
 
-  // 先显示原文。只排版已完成的回复，合并同一批恢复的历史记录。
-  const pending = new Map();
+  // 恢复长对话时先显示原文，接近可见区域的回复才排版，滚动回来复用现有节点。
+  const waiting = new WeakMap(), pending = new Map();
+  const visibleAnswers = new IntersectionObserver(entries => {
+    for (const {target, isIntersecting} of entries) {
+      const row = waiting.get(target);
+      if (!row || !isIntersecting) continue;
+      visibleAnswers.unobserve(target);
+      waiting.delete(target);
+      pending.set(target, row);
+    }
+    if (pending.size) flush();
+  }, {root: $("timeline"), rootMargin: "420px 0px"});
   let formatting = false;
   async function flush() {
     if (formatting) return;
     formatting = true;
     try {
       while (pending.size) {
-        const group = [...pending.values()].slice(0, 10);
-        for (const row of group) pending.delete(row.id);
-        const rows = group.map(({id, text}) => ({id, text}));
+        const group = [...pending].slice(0, 10);
+        for (const [node] of group) pending.delete(node);
+        const rows = group.map(([,row]) => row);
         const result = await call("format_answers", {rows});
         const list = $("timeline");
         const nearEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 75;
-        for (const {node, id} of group) {
+        for (const [node, {id}] of group) {
           if (!node.isConnected || !result?.[id]) continue;
           // 只有本地 Markdown 渲染器返回的受限标记可进入此模板。
           const parsed = make("template");
@@ -52,8 +62,13 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
   }
   function format(node, row) {
     if (!node || !row.id || !/(?:^|\n)\s*(?:>|#{1,6}\s|[-+*]\s|\d+[.)]\s|\|)|\*{1,2}|\x60|~~|\$[^$]+\$|\\[\[(]|\]\(|\n\s*\n/.test(row.text)) return;
-    pending.set(row.id, {node, id: row.id, text: row.text});
-    queueMicrotask(flush);
+    waiting.set(node, {id: row.id, text: row.text});
+    visibleAnswers.observe(node);
+  }
+  function unwatch(article) {
+    const node = article.querySelector(".utterance");
+    if (node && waiting.delete(node)) visibleAnswers.unobserve(node);
+    pending.delete(node);
   }
 
   function popoverAt(box, rect) {
@@ -254,5 +269,5 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
     $("queueState").textContent = q?.waiting ? "推理等待 " + q.waiting + " 项 · 后台 " + q.background + " 项" : "";
     plan(s.workPlan);
   }
-  return {format, preview, timing, update};
+  return {format, unwatch, preview, timing, update};
 };

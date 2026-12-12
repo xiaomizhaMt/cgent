@@ -6,18 +6,20 @@ import re
 from xml.etree import ElementTree as ET
 
 
+MATH_TAGS = {"math", "mrow", "mi", "mn", "mo", "ms", "mtext", "mfrac", "msup", "msub", "msubsup",
+             "msqrt", "mroot", "mstyle", "menclose", "munder", "mover", "munderover", "mspace",
+             "mtable", "mtr", "mtd", "mpadded", "mphantom", "mmultiscripts", "mprescripts", "none"}
+
+
 def _math(value, options):
-    from latex2mathml.converter import convert
     if len(value) > 1200 or value.count("{") > 80:
         return escape(value)
-    allowed = {"math", "mrow", "mi", "mn", "mo", "ms", "mtext", "mfrac", "msup", "msub", "msubsup",
-               "msqrt", "mroot", "mstyle", "menclose", "munder", "mover", "munderover", "mspace",
-               "mtable", "mtr", "mtd", "mpadded", "mphantom", "mmultiscripts", "mprescripts", "none"}
+    from latex2mathml.converter import convert
     try:
         root = ET.fromstring(convert(value, display="block" if options["display_mode"] else "inline"))
         for node in root.iter():
             node.tag = node.tag.rsplit("}", 1)[-1]
-            if node.tag not in allowed:
+            if node.tag not in MATH_TAGS:
                 return escape(value)
             node.attrib = {k: v for k, v in node.attrib.items() if k in
                            {"display", "displaystyle", "stretchy", "mathvariant", "accent", "linethickness", "columnalign"}}
@@ -26,18 +28,23 @@ def _math(value, options):
         return escape(value)
 
 
-def _code(text, name, attrs):
-    from pygments import highlight
+@lru_cache(maxsize=1)
+def _formatter():
     from pygments.formatters import HtmlFormatter
-    from pygments.lexers import get_lexer_by_name
-    from pygments.util import ClassNotFound
+    return HtmlFormatter(nowrap=True)
+
+
+def _code(text, name, attrs):
     if not name or len(text) > 40000 or not re.fullmatch(r"[\w+.-]{1,32}", name):
         return escape(text)
+    from pygments import highlight
+    from pygments.lexers import get_lexer_by_name
+    from pygments.util import ClassNotFound
     try:
         lexer = get_lexer_by_name(name, stripnl=False, ensurenl=False)
     except ClassNotFound:
         return escape(text)
-    return highlight(text, lexer, HtmlFormatter(nowrap=True))
+    return highlight(text, lexer, _formatter())
 
 
 def _bracket_math(state, silent):

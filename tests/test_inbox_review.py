@@ -3,11 +3,12 @@
 import asyncio
 from datetime import datetime
 import json
+import sqlite3
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 from llm_app.activity import RunActivity, observer
 from llm_app.adapters.assistant_store import DesktopStore
@@ -68,6 +69,32 @@ class InboxReviewTests(IsolatedAsyncioTestCase):
     @staticmethod
     def result(data, actions=()):
         return {"seen": [m["id"] for m in data["messages"]], "actions": list(actions)}
+
+    async def test_wechat_batch_rolls_back_before_reply_and_retries_once(self):
+        wx = SimpleNamespace(window=True, generation=1, target="测试会话", send=AsyncMock())
+        self.desk.app.tools = SimpleNamespace(wechat=wx)
+        self.desk.app.faults = Mock()
+        self.desk.app.log = Mock()
+        self.desk.app.cfg = SimpleNamespace(DRY_RUN=True, MIN_REPLY_INTERVAL=0, BOT_MAX_TOKENS=100)
+        self.desk.refresh()
+        await self.desk.set_wechat_auto(True)
+        self.model.generate.return_value = ModelReply("仅预览", "", 0)
+        batch = [("old", "旧原文", "incoming", False), ("in", "新来信", "incoming", True),
+                 ("out", "已发送", "outgoing", True), ("end", "未知方向", "unknown", True)]
+        key = ("微信", self.desk.wx_profile, "current", wx.target)
+        with patch.object(self.db, "progress", side_effect=sqlite3.OperationalError), self.assertRaises(sqlite3.OperationalError):
+            self.desk.receive_wx_batch(batch)
+        self.assertFalse(self.db.recent(self.scope))
+        self.assertIsNone(self.db.cursor(*key))
+        self.assertTrue(self.desk._replies.empty())
+        self.desk.receive_wx_batch(batch)
+        self.desk.receive_wx_batch(batch)
+        await asyncio.wait_for(self.desk._replies.join(), 2)
+        self.assertEqual(self.desk.remaining, 3)
+        self.assertEqual(self.db.cursor(*key)["anchor"], "end")
+        self.model.generate.assert_awaited_once()
+        self.assertIn("新来信", str(self.model.generate.await_args))
+        wx.send.assert_not_called()
 
     async def test_joint_batch_activity_attachment_deadline_and_restart(self):
         start = self.append("请在下周五前交报告。")

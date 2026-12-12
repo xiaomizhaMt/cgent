@@ -1,7 +1,74 @@
 """助手自己的浏览器会话；不接管日常浏览器配置，不注入任意脚本。"""
 
+import asyncio
 from urllib.parse import urlsplit
 from playwright.async_api import Error as BrowserError, async_playwright
+
+
+# 在浏览器内截断候选集。refs 只在本次调用的 JSHandle 中使用，不在页面上添加标记。
+_DESCRIBE = """(elements, {refs, role, limit}) => elements.slice(0, limit).map((e, index) => {
+    if (!e.isConnected || e.matches(':disabled')) return null;
+    const tag = e.localName, type = String(e.type || '').toLowerCase();
+    if (['password', 'file', 'hidden'].includes(type) ||
+        /password|one-time-code|cc-|otp/i.test(e.autocomplete || '')) return null;
+    const style = getComputedStyle(e);
+    const contents = style.display === 'contents';
+    if (!contents) {
+        const rect = e.getBoundingClientRect();
+        if (!rect.width || !rect.height || style.visibility !== 'visible' || e.checkVisibility?.() === false) return null;
+    }
+    const check = contents || !e.checkVisibility || !!e.closest('[aria-disabled]') || !!e.getRootNode().host;
+    const aria = e.getAttribute('aria-label');
+    refs[index] = e;
+    if (role) {
+        const name = aria || e.innerText || e.placeholder || e.title || role;
+        return {check, name: name.trim().slice(0, 120)};
+    }
+    const explicit = e.getAttribute('role') || '';
+    const label = aria || [...(e.labels || [])].map(l => l.innerText).join(' ') ||
+        (e.getAttribute('aria-labelledby') || '').split(' ')
+            .map(k => document.getElementById(k)?.innerText || '').join(' ').trim() ||
+        (tag === 'input' && ['button','submit'].includes(type) ? e.value : '') ||
+        e.innerText || e.placeholder || e.title || e.name || explicit || tag;
+    let kind = 'button';
+    if (tag === 'select') kind = 'select';
+    else if (type === 'checkbox' || explicit === 'checkbox') kind = 'checkbox';
+    else if (type === 'radio') kind = 'radio';
+    else if (tag === 'a' || explicit === 'link') kind = 'link';
+    else if (tag === 'textarea' || e.isContentEditable || ['textbox','searchbox'].includes(explicit) ||
+             (tag === 'input' && !['button','submit','reset','image'].includes(type))) kind = 'edit';
+    const data = {name:label.trim().slice(0,130), kind, check,
+        form_submit: !!e.form && ['submit','image','reset'].includes(type),
+        href: tag === 'a' ? e.href : '', new_tab: e.target === '_blank'};
+    if (kind === 'select') data.options = [...e.options].filter(o => !o.disabled).slice(0,32).map(o => o.label);
+    return data;
+})"""
+
+
+async def release_controls(handles):
+    # 切换或关闭页面时浏览器也会销毁句柄，允许对已释放的旧引用做清理。
+    await asyncio.gather(*(el.dispose() for el in handles), return_exceptions=True)
+
+
+async def read_controls(page, locator, limit, role=""):
+    batch = await page.evaluate_handle("() => []")
+    try:
+        descriptions = await locator.evaluate_all(_DESCRIBE, {"refs": batch, "role": role, "limit": limit})
+        elements = await batch.get_properties() if descriptions else {}
+    finally:
+        await batch.dispose()
+    result = []
+    discarded = []
+    for index, data in enumerate(descriptions):
+        if data is None:
+            continue
+        element = elements[str(index)]
+        if data.pop("check") and (not await element.is_visible() or not await element.is_enabled()):
+            discarded.append(element)
+            continue
+        result.append((element, data))
+    await release_controls(discarded)
+    return result
 
 
 class AssistantBrowser:
@@ -53,12 +120,15 @@ class AssistantBrowser:
             raise ValueError("请输入完整的 HTTP 或 HTTPS 网页地址。")
         return raw
 
-    async def open(self, address):
+    async def navigate(self, address):
         url = self.safe_url(address)
         await self.ensure_connected()
+        await self._clear_controls()
         self.page = await self.context.new_page()
-        self.refs = []
         await self.page.goto(url, wait_until="domcontentloaded", timeout=25000)
+
+    async def open(self, address):
+        await self.navigate(address)
         return await self.state()
 
     async def switch(self, idx):
@@ -66,46 +136,46 @@ class AssistantBrowser:
         if type(idx) is not int or not 0 <= idx < len(pages):
             raise ValueError("标签页已关闭。")
         self.page = pages[idx]
-        self.refs = []
         await self.page.bring_to_front()
         return await self.state()
 
+    async def _clear_controls(self):
+        previous = self.refs
+        self.refs = []
+        await release_controls(el for el, *_ in previous)
+
     async def state(self):
-        if not self.context or not self.browser.is_connected():
-            return dict(tabs=[], controls=[], text="", title="", active=-1)
-        pages = self.context.pages
+        pages = self.context.pages if self.context and self.browser.is_connected() else []
+        await self._clear_controls()
         if not pages:
             return dict(tabs=[], controls=[], text="", title="", active=-1)
         if self.page not in pages:
             self.page = pages[-1]
         p = self.page
-        text = await p.locator("body").inner_text(timeout=5000)
-        self.refs = []
+        text, titles = await asyncio.gather(
+            p.locator("body").evaluate("el => el.innerText.slice(0, 24002)", timeout=5000),
+            asyncio.gather(*(tab.title() for tab in pages)),
+        )
+        refs = []
         for role in ("link", "button", "textbox", "searchbox"):
-            loc = p.get_by_role(role)
-            for i in range(min(await loc.count(), 60)):
-                if len(self.refs) >= 90:
-                    break
-                el = await loc.nth(i).element_handle()
-                if not el or not await el.is_visible() or not await el.is_enabled():
-                    continue
-                if (await el.get_attribute("type") or "").lower() in ("password", "file"):
-                    continue
-                name = (
-                    await el.get_attribute("aria-label")
-                    or await el.inner_text()
-                    or await el.get_attribute("placeholder")
-                    or await el.get_attribute("title")
-                    or role
-                )
-                self.refs.append((el, role, name.strip()[:120], p))
+            remaining = 90 - len(refs)
+            if not remaining:
+                break
+            controls = await read_controls(p, p.get_by_role(role), 60, role)
+            refs.extend((el, role, item["name"], p) for el, item in controls[:remaining])
+            await release_controls(el for el, _ in controls[remaining:])
+        if self.page is not p or p.is_closed():
+            await release_controls(el for el, *_ in refs)
+            raise ValueError("标签页已变化，请重新读取。")
+        self.refs = refs
+        index = pages.index(p)
         return dict(
-            tabs=[await tab.title() for tab in pages],
-            active=pages.index(p),
-            title=await p.title(),
+            tabs=titles,
+            active=index,
+            title=titles[index],
             text=text[:12000],
             truncated=len(text) > 12000,
-            controls=[f"{r} · {n}" for _, r, n, _ in self.refs],
+            controls=[f"{r} · {n}" for _, r, n, _ in refs],
         )
 
     async def act(self, idx, value=None):
@@ -122,7 +192,6 @@ class AssistantBrowser:
             await el.fill(value)
         else:
             await el.click()
-        self.refs = []
         return await self.state()
 
     async def close(self):

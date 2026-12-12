@@ -1,6 +1,7 @@
 """按文件名进行有界的本机查找。不预建索引，不读取未被选择文件的内容。"""
 
 import asyncio
+from bisect import insort
 import ctypes
 from dataclasses import dataclass
 import os
@@ -105,6 +106,40 @@ class Hit:
     location: str
     score: tuple
 
+    def resolve(self, *, readable=True):
+        bound = self.path.resolve(strict=True)
+        if (
+            bound != self.path
+            or not bound.is_relative_to(self.root)
+            or _linkish(self.path.lstat())
+            or not bound.is_file()
+        ):
+            raise ValueError("文件位置已变化，请重新查找。")
+        if readable and not can_read(bound):
+            raise ValueError("已找到该文件，但当前无法读取这种格式。")
+        return bound
+
+
+@dataclass
+class ScanResult:
+    groups: list[list[Hit]]
+    totals: list[int]
+    locations: list[str]
+    partial: bool
+    unreadable: int
+
+
+def _rank(name, stem, needle, parts):
+    if name == needle:
+        return 0
+    if stem == needle:
+        return 1
+    if needle in name:
+        return 2
+    if len(parts) > 1 and all(part in name for part in parts):
+        return 3
+    return None
+
 
 class FileFinder:
     def __init__(self, roots, *, max_entries=70000, timeout=5.0, limit=25):
@@ -150,15 +185,19 @@ class FileFinder:
             raise ValueError("该位置没有可读的本地目录。")
         return dirs
 
-    def _scan(self, query, roots, stop):
-        needle = norm(query)
-        parts = needle.split()
-        if not needle or len(needle) > 180 or any(ch in query for ch in "\0\r\n"):
-            raise ValueError("请输入 1～180 个字符的文件名或关键词。")
+    def _scan(self, queries, roots, stop):
+        # 每个词保留独立的排名和命中总数，多个关键词共享一次遍历和取消信号。
+        needles = []
+        for query in queries:
+            needle = norm(query)
+            if not needle or len(needle) > 180 or any(ch in query for ch in "\0\r\n"):
+                raise ValueError("请输入 1～180 个字符的文件名或关键词。")
+            needles.append((needle, needle.split()))
         queue = deque((r, r, label) for label, r in roots)
         visited = set()
         seen_files = set()
-        hits = []
+        hits = [[] for _ in queries]
+        totals = [0] * len(queries)
         examined = unreadable = 0
         partial = False
         deadline = time.monotonic() + self.timeout
@@ -185,53 +224,55 @@ class FileFinder:
                             entry_stat = e.stat(follow_symlinks=False)
                             if _linkish(entry_stat):
                                 continue
-                            path = Path(e.path)
                             if stat.S_ISDIR(entry_stat.st_mode):
                                 if e.name.casefold() not in SKIP_DIRS:
-                                    queue.append((path, root, label))
+                                    queue.append((Path(e.path), root, label))
                                 continue
-                            if not stat.S_ISREG(entry_stat.st_mode) or path in seen_files:
+                            if not stat.S_ISREG(entry_stat.st_mode):
                                 continue
                             name = norm(e.name)
-                            stem = norm(path.stem)
-                            rank = (
-                                0
-                                if name == needle
-                                else 1
-                                if stem == needle
-                                else 2
-                                if needle in name
-                                else 3
-                                if all(p in name for p in parts)
-                                else None
-                            )
-                            if rank is None:
-                                continue
-                            seen_files.add(path)
-                            hits.append(
-                                Hit(path, root, e.name, label, (rank, len(name), str(path).casefold()))
-                            )
+                            stem = norm(os.path.splitext(e.name)[0])
+                            path = None
+                            for i, (needle, parts) in enumerate(needles):
+                                rank = _rank(name, stem, needle, parts)
+                                if rank is None:
+                                    continue
+                                if path is None:
+                                    path = Path(e.path)
+                                    if path in seen_files:
+                                        break
+                                    seen_files.add(path)
+                                totals[i] += 1
+                                score = (rank, len(name), e.path.casefold())
+                                best = hits[i]
+                                if len(best) == self.limit and (not best or score >= best[-1].score):
+                                    continue
+                                insort(best, Hit(path, root, e.name, label, score), key=lambda hit: hit.score)
+                                if len(best) > self.limit:
+                                    best.pop()
                         except (OSError, ValueError):
                             unreadable += 1
                 if partial:
                     break
             except (OSError, ValueError):
                 unreadable += 1
-        hits.sort(key=lambda hit: hit.score)
-        return hits[: self.limit], len(hits), partial, unreadable
+        return ScanResult(hits, totals, [label for label, _ in roots], partial, unreadable)
+
+    async def scan(self, queries, scope="common", selected=None):
+        roots = self._roots(scope, selected)
+        stop = Event()
+        try:
+            return await asyncio.to_thread(self._scan, queries, roots, stop)
+        finally:
+            stop.set()
 
     async def search(self, query, scope="common", selected=None):
         if not isinstance(query, str) or not isinstance(scope, str):
             raise ValueError("查找参数无效。")
         self.hits.clear()
-        roots = self._roots(scope, selected)
-        stop = Event()
-        try:
-            rows, total, partial, denied = await asyncio.to_thread(self._scan, query, roots, stop)
-        finally:
-            stop.set()
+        result = await self.scan([query], scope, selected)
         items = []
-        for row in rows:
+        for row in result.groups[0]:
             key = secrets.token_hex(10)
             self.hits[key] = row
             items.append(
@@ -246,28 +287,18 @@ class FileFinder:
         return dict(
             query=query,
             scope=scope,
-            locations=[n for n, _ in roots],
+            locations=result.locations,
             items=items,
-            total=total,
-            partial=partial,
-            unreadable=denied,
+            total=result.totals[0],
+            partial=result.partial,
+            unreadable=result.unreadable,
         )
 
     def resolve_hit(self, key, *, readable=True):
         hit = self.hits.get(key)
         if not hit:
             raise ValueError("搜索结果已过期，请重新查找。")
-        bound = hit.path.resolve(strict=True)
-        if (
-            bound != hit.path
-            or not bound.is_relative_to(hit.root)
-            or _linkish(hit.path.lstat())
-            or not bound.is_file()
-        ):
-            raise ValueError("文件位置已变化，请重新查找。")
-        if readable and not can_read(bound):
-            raise ValueError("已找到该文件，但当前无法读取这种格式。")
-        return bound
+        return hit.resolve(readable=readable)
 
     @staticmethod
     def _explicit_local(raw):

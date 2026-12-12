@@ -398,8 +398,22 @@ class Controller:
             self.closing = False
             self.rev += 1
 
+    def _memory_view(self):
+        return {
+            **self.memory_status,
+            "enabled": self.memory_enabled,
+            "warning": self.memory_issue,
+            "strategy": self.context_strategy,
+            "usage": self.context_meter,
+            "notes": self.saved_notes,
+            "longEnabled": self.prefs.get("use_long_memory", True),
+            "autoNotes": self.prefs.get("auto_notes", True),
+            "references": self.recalled,
+        }
+
     def snapshot(self, *, include_live=True):
         model, qq, url = self.session.snapshot()
+        same_inbox = tuple(self.mail.scopes()) == self.mail.batch_scopes
         data = dict(
             started=self.session.started,
             chatQueue=self.chat_queue.view(), activeAction=self.active_action,
@@ -421,8 +435,8 @@ class Controller:
             inbox=self.mail.items,
             todos=self.mail.todos,
             pendingMail=self.mail.remaining,
-            reviewBatches=self.mail.last_batches if tuple(self.mail.scopes()) == self.mail.batch_scopes else [],
-            triageStatus=self.mail.status if not self.mail.batch_scopes or tuple(self.mail.scopes()) == self.mail.batch_scopes else "",
+            reviewBatches=self.mail.last_batches if same_inbox else [],
+            triageStatus=self.mail.status if not self.mail.batch_scopes or same_inbox else "",
             autoTriage=self.mail.auto_tasks,
             collectMail=self.mail.collect,
             coverage=self.mail.coverage,
@@ -459,17 +473,7 @@ class Controller:
             busy=self.busy,
             wx=self.tools.wechat.target,
             vision=self.tools.vision.ready(),
-            memory={
-                **self.memory_status,
-                "enabled": self.memory_enabled,
-                "warning": self.memory_issue,
-                "strategy": self.context_strategy,
-                "usage": self.context_meter,
-                "notes": self.saved_notes,
-                "longEnabled": self.prefs.get("use_long_memory", True),
-                "autoNotes": self.prefs.get("auto_notes", True),
-                "references": self.recalled,
-            },
+            memory=self._memory_view(),
             rev=self.rev,
         )
         if include_live:
@@ -848,24 +852,7 @@ class Controller:
         try:
             while self.session.started and self.tools.wechat.window is not None:
                 await asyncio.sleep(2.5)
-                for key, text, direction, fresh in await self.tools.wechat.poll_rows():
-                    self.mail.receive_wx(
-                        key, text, direction, fresh=fresh, origin="live" if fresh else "history"
-                    )
-                    if fresh and self.mail.collect:
-                        import time
-
-                        wx = self.tools.wechat
-                        self.mail.db.progress(
-                            "微信",
-                            self.mail.wx_profile,
-                            "current",
-                            wx.target,
-                            wx.target,
-                            time.time(),
-                            key,
-                            "已读取至本次可见消息",
-                        )
+                self.mail.receive_wx_batch(await self.tools.wechat.poll_rows())
         except (ValueError, OSError, RuntimeError) as exc:
             self.log("微信同步已停止 · " + str(exc))
             await self.mail.set_wechat_auto(False)
@@ -901,8 +888,10 @@ class Controller:
                 wx_binding=binding,
                 wx_history_bindings=[*remembered, binding],
             )
-        await self.recovery.wx_history()
-        self.mail.refresh()
+        if self.mail.collect:
+            await self.recovery.wx_history()
+        else:
+            self.mail.refresh()
         self.watcher = asyncio.create_task(self._wechat_watch())
 
     async def execute(self, name, d):
@@ -927,7 +916,7 @@ class Controller:
             from .presentation.formatting import render_answers
             return await asyncio.to_thread(render_answers, d.get("rows"))
         if name == "computer_frame":
-            return await self.computer.frame(d.get("id"))
+            return await self.computer.frame(d.get("id"), d.get("previous"))
         if name == "work_control":
             return await self.work_plan.control(d.get("op"), d.get("id"))
         if name == "theme":
@@ -982,7 +971,7 @@ class Controller:
             if type(collapsed) is not bool:
                 raise ValueError("侧栏开关需要布尔值。")
             self.settings(sidebar_collapsed=collapsed)
-            return self.snapshot()
+            return None if d.get("ackOnly") is True else self.snapshot()
         if name == "hardware_sample":
             async with self.hardware_lock:
                 fields = [k for k in METRICS if self.header_resources[k]]
@@ -1002,7 +991,7 @@ class Controller:
             return self.header_resources
         if name == "stop":
             await self.stop()
-            return self.snapshot()
+            return None if d.get("ackOnly") is True else self.snapshot()
         if name == "cancel_job":
             if self.active:
                 self.active.cancel()
@@ -1101,7 +1090,7 @@ class Controller:
             try:
                 if name == "start":
                     await self.start()
-                    return self.snapshot()
+                    return None if d.get("ackOnly") is True else self.snapshot()
                 if name == "work_resume":
                     if not self.session.started:
                         raise ValueError("请先启动助手。")
@@ -1134,7 +1123,8 @@ class Controller:
                         return await self.workspace.targets("multi",goal)
                     if mode not in {"chrome","msedge","current_browser"}:raise ValueError("请选择操作目标。")
                     b=self.tools.browser if mode=="current_browser" else self.tools.use_browser(mode)
-                    if d.get("url"):await b.open(d["url"])
+                    if d.get("url"):
+                        await b.navigate(d["url"])
                     if not b.page:raise ValueError("请先指定网页地址或打开目标网页。")
                     self.workspace.mode="browser"
                     return await self.computer.start(goal, PageSurface(b), confirm_each=each, restore=d.get("restore"))
@@ -1250,7 +1240,7 @@ class Controller:
                 if name == "memory_toggle":
                     self.memory_enabled = d.get("enabled") is True
                     self.settings(memory_enabled=self.memory_enabled)
-                    return self.snapshot()["memory"]
+                    return self._memory_view()
                 if name == "clear":
                     self.work_plan.clear()
                     if self.computer.job:
@@ -1293,7 +1283,7 @@ class Controller:
                         raise ValueError("请先开启对话记忆。")
                     before = self.history[-1]["id"] + 1 if self.history else 1
                     await self._recall(before, "", force=True)
-                    return self.snapshot()["memory"]
+                    return self._memory_view()
                 if name == "cancel_plan":
                     t.plans.clear()
                     return None

@@ -146,13 +146,14 @@ class WorkPlan:
         if source and not SECRET.search(source.text):
             context.append(dict(file=source.title, text=source.text[:3200]))
         self.job = dict(id=secrets.token_hex(12), goal=goal, scope=self.scope(), status="running",
-                        note="", steps=["plan"], done=[], sources=context, notes=self.app.mail.preferences())
+                        note="", steps=["plan"], done=[], sources=context)
         return await self.run(self.job["id"])
 
     async def messages(self):
         app, job = self.app, self.job
         mail = app.mail
         keys = supporting_terms(job["goal"], job["keywords"])
+        keywords = " ".join(job["keywords"])
         scopes = mail.scopes()
         exclude = set(re.findall(r"(?:别|不(?:要|用|需)?)(?:查|看|读|搜索|查看|读取)(?:我的)?(微信|QQ)", job["goal"].upper()))
         only = re.search(r"(?:仅|只)(?:查|看|用|参考|查看)(?:我的)?(微信|QQ)", job["goal"].upper())
@@ -164,16 +165,20 @@ class WorkPlan:
             if not account:
                 continue
             available = [c for c in chats if c["channel"] == channel]
-            chat = select_target(available, job["goal"], " ".join(job["keywords"]))
+            chat = select_target(available, job["goal"], keywords)
             connected = channel == "QQ" and mail.qq_connected() and mail.collect
             if connected and not chat and not app.session.demo:
                 targets, _ = await app.recovery.reader.targets(runtime.gateway, runtime.chat.policy)
-                options = [dict(channel=channel, account=account, kind=t.kind, name=n, target=str(t.number))
-                           for t, n in targets if n]
-                available.extend(c for c in options if c not in available)
+                known = {(c["kind"], c["target"], c["name"]) for c in available}
+                for target, name in targets:
+                    key = (target.kind, str(target.number), name)
+                    if name and key not in known:
+                        known.add(key)
+                        available.append(dict(channel=channel, account=account, kind=target.kind, name=name,
+                                              target=str(target.number)))
             if not chat and keys:
                 candidates = [c for c in available if keys.intersection(terms(c["name"]))]
-                chat = await choose_target(mail.model(), candidates, job["goal"], " ".join(job["keywords"]))
+                chat = await choose_target(mail.model(), candidates, job["goal"], keywords)
             self.check(job["id"])
             if not chat:
                 continue
@@ -181,7 +186,7 @@ class WorkPlan:
                 connected = runtime.chat.policy.allows(ChatTarget(chat["kind"], chat["target"]))
             rows, note = await mail._chat_rows(chat, scopes, runtime if connected else None)
             self.check(job["id"])
-            matches = relevant_rows(rows, job["goal"], " ".join(job["keywords"]), limit=8)
+            matches = relevant_rows(rows, job["goal"], keywords, limit=8)
             for r in matches:
                 if SECRET.search(r["text"]):
                     continue
@@ -193,17 +198,21 @@ class WorkPlan:
                                      text=r["text"][:420]))
             if not rows:
                 evidence.append(dict(channel=channel, status=note))
+        task_count = 0
         for task in mail.todos:
+            if not keys:
+                break
             if (task["channel"], str(task["account"])) not in selected:
                 continue
             if keys.intersection(terms(task["title"] + " " + task["name"] + " " + task["quote"])) and not SECRET.search(task["quote"]):
                 evidence.append(dict(task=task["id"], chat=task["name"], title=task["title"],
                                      deadline=task["deadline_at"], scheduled=task["scheduled_for"],
                                      proposed=task["suggested_deadline"], quote=task["quote"][:260]))
-                if sum("task" in e for e in evidence) >= 5:
+                task_count += 1
+                if task_count == 5:
                     break
         job["sources"].extend(evidence)
-        return f"已核对 {sum('message' in e for e in evidence)} 条消息、{sum('task' in e for e in evidence)} 项待办"
+        return f"已核对 {sum('message' in e for e in evidence)} 条消息、{task_count} 项待办"
 
     async def run(self, key, change=""):
         self.check(key)

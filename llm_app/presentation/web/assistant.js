@@ -407,6 +407,7 @@
     const root = $("timeline");
     const near = root.scrollHeight - root.clientHeight - root.scrollTop < 90;
     if (!items.length) {
+      for (const {node} of renderedRows.values()) conversation.unwatch(node);
       renderedRows.clear();
       if (root.firstElementChild?.classList.contains("empty")) return;
       root.replaceChildren();
@@ -444,6 +445,7 @@
     const keep = new Set(items.map(m => m.id ?? "draft"));
     for (const [id, old] of renderedRows) {
       if (!keep.has(id)) {
+        conversation.unwatch(old.node);
         old.node.remove();
         renderedRows.delete(id);
       }
@@ -461,6 +463,7 @@
       }
       const opened = new Set(old ? [...old.node.querySelectorAll("details[open]")].map(d => d.dataset.part) : []);
       if (old) {
+        conversation.unwatch(old.node);
         if (next === old.node) next = next.nextElementSibling;
         old.node.remove();
       }
@@ -1099,7 +1102,7 @@
     sidebarCollapsed = !was;
     updateMenu();
     try {
-      render(await call("sidebar", { collapsed: sidebarCollapsed }));
+      await run("sidebar", { collapsed: sidebarCollapsed, ackOnly: true });
     } catch (error) {
       sidebarCollapsed = was;
       updateMenu();
@@ -1177,12 +1180,12 @@
   clicks("closeBtn", () => call("quit"));
   async function power() {
     if (state?.started) {
-      await run("stop");
+      await run("stop", {ackOnly: true});
       pics = [];
       work.reset();
       chips();
     } else {
-      await run("start");
+      await run("start", {ackOnly: true});
     }
   }
   clicks("power", power);
@@ -1903,7 +1906,7 @@
     if (connected || !window.pywebview?.api) return;
     connected = true;
     try {
-      await run("start");
+      await run("start", {ackOnly: true});
     } catch (e) {
       warn(e.message);
       await sync();

@@ -1,6 +1,7 @@
 """本机消息工作台。收集、事项整理和发送有独立开关，原始来信不会进入桌面指令处理。"""
 
 import asyncio
+from contextlib import nullcontext
 import time
 import re
 from datetime import datetime
@@ -134,44 +135,45 @@ class MailDesk:
         if self.collect and row is None:
             return False
 
-    def receive_wx(self, key, text, direction, *, fresh, origin="live"):
-        wx = self.app.tools.wechat
-        row = dict(
-            channel="微信",
-            account=self.wx_profile,
-            kind="current",
-            target=wx.target,
-            name=wx.target,
-            sender="",
-            remote_id=key,
-            text=text,
-            stamp=time.time(),
-            direction=direction,
-            addressed=False,
-        )
-        rid = self.record(
-            "微信",
-            self.wx_profile,
-            "current",
-            wx.target,
-            wx.target,
-            "",
-            key,
-            text,
-            row["stamp"],
-            direction,
-            False,
-            origin=origin,
-            reviewable=fresh,
-        )
-        # 初始化时读到的可见旧消息和方向不明的气泡可供人工整理，不触发自动回复。
-        if not (fresh and self.wx_auto and direction == "incoming" and (not self.collect or rid is not None)):
-            return rid
-        if self._replies.full():
-            self.app.log("微信回复队列已满，本条不补发。")
+    def receive_wx_batch(self, rows):
+        """同一轮可见消息和最新检查位置一起提交。只有提交成功的实时来信才排队。"""
+        if not rows:
             return
-        self._replies.put_nowait((self._wx_epoch, wx.generation, wx.target, time.monotonic(), row))
-        if self._respond is None or self._respond.done():
+        wx = self.app.tools.wechat
+        target = wx.target
+        replies = []
+        changed = False
+        anchor = None
+        with self.db.db() if self.collect else nullcontext() as connection:
+            for key, text, direction, fresh in rows:
+                stamp = time.time()
+                if self.collect:
+                    rid = self.db.append(
+                        "微信", self.wx_profile, "current", target, target, "", key, text,
+                        stamp, direction, False, origin="live" if fresh else "history",
+                        reviewable=fresh, connection=connection,
+                    )
+                    if fresh:
+                        anchor = key
+                    if rid is None:
+                        continue
+                    changed = True
+                if fresh and self.wx_auto and direction == "incoming":
+                    replies.append(dict(stamp=stamp, text=text, direction=direction))
+            if anchor is not None:
+                self.db.progress("微信", self.wx_profile, "current", target, target, time.time(),
+                                 anchor, "已读取至本次可见消息", connection=connection)
+
+        if changed or anchor is not None:
+            self.refresh(inbox_only=True)
+        if changed:
+            self._signal.set()
+        for row in replies:
+            if self._replies.full():
+                self.app.log("微信回复队列已满，剩余来信不补发。")
+                break
+            self._replies.put_nowait((self._wx_epoch, wx.generation, target, time.monotonic(), row))
+        if replies and (self._respond is None or self._respond.done()):
             self._respond = asyncio.create_task(self._wx_replies())
             self.app.faults.watch(self._respond, "微信回复任务")
 

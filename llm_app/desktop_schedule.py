@@ -17,23 +17,29 @@ class ScheduleDesk:
         self.wake = asyncio.Event()
         self.loop = self.active = None
         self.running = ""
+        self._view = None
 
     def save(self):
+        self._view = None
         self.app.store.save("schedules", self.data)
         self.app.rev += 1
         self.wake.set()
 
     def view(self):
+        if self._view is not None:
+            return self._view
         keys = ("id", "title", "instruction", "kind", "repeat", "minutes", "status", "next")
-        return {
+        self._view = {
             "jobs": [
-                {**{k: j[k] for k in keys}, "times": j.get("times", []), "running": self.running == j["id"]} for j in self.data["jobs"]
+                {**{k: j[k] for k in keys}, "times": list(j.get("times", [])), "running": self.running == j["id"]}
+                for j in self.data["jobs"]
             ],
             "events": [
                 {**e, "result": e["result"][:260], "more": len(e["result"]) > 260}
                 for e in self.data["events"][:60]
             ],
         }
+        return self._view
 
     def event_result(self, job_id, stamp):
         event = next((e for e in self.data["events"] if e["id"] == job_id and e["time"] == stamp), None)
@@ -95,11 +101,11 @@ class ScheduleDesk:
         try:
             while self.app.session.started and not self.app.closing:
                 self.wake.clear()
-                due = sorted(
-                    (j for j in self.data["jobs"] if j["status"] == "active"), key=lambda j: j["next"]
+                due = min(
+                    (j for j in self.data["jobs"] if j["status"] == "active"), key=lambda j: j["next"], default=None
                 )
-                if due and due[0]["next"] <= time.time() and not self.app.gate.locked():
-                    self.active = asyncio.create_task(self.run_job(due[0]))
+                if due and due["next"] <= time.time() and not self.app.gate.locked():
+                    self.active = asyncio.create_task(self.run_job(due))
                     try:
                         await asyncio.shield(self.active)
                     except asyncio.CancelledError:
@@ -108,7 +114,7 @@ class ScheduleDesk:
                     finally:
                         self.active = None
                     continue
-                delay = max(0.5, min(30, due[0]["next"] - time.time())) if due else 30
+                delay = max(0.5, min(30, due["next"] - time.time())) if due else 30
                 try:
                     await asyncio.wait_for(self.wake.wait(), delay)
                 except TimeoutError:
@@ -118,6 +124,7 @@ class ScheduleDesk:
 
     async def run_job(self, job):
         self.running = job["id"]
+        self._view = None
         self.app.rev += 1
         try:
             try:
@@ -160,4 +167,5 @@ class ScheduleDesk:
                 self.app.add("tool", "定时任务 · " + job["title"] + "\n" + result[:3500])
         finally:
             self.running = ""
+            self._view = None
             self.app.rev += 1

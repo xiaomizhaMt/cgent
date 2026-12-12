@@ -234,7 +234,6 @@ class WeChatDesktop:
         self._recent = deque(maxlen=1024)
         self._sent = deque(maxlen=64)
         self.generation = 0
-        self.initial_rows = []
         self._tail = None
         self._serial = asyncio.Lock()
 
@@ -254,8 +253,7 @@ class WeChatDesktop:
             self._sent.clear()
             self._recent.extend(self.key(r) for r in snapshot)
             self.seen = set(self._recent)
-            self.initial_rows = [(self.key(r), r.text, r.direction) for r in snapshot]
-            self._tail = self.key(snapshot[-1]) if snapshot else ""
+            self._tail = self._recent[-1] if self._recent else ""
             return [r.text for r in snapshot[-8:]]
 
     def key(self, row):
@@ -268,8 +266,14 @@ class WeChatDesktop:
                 return []
             snapshot = await asyncio.to_thread(_inspect, self.window, self.target, history=True,since=since,anchor=anchor)
             rows = [r if isinstance(r, Bubble) else Bubble(*r) for r in snapshot]
-            self.history_times = {self.key(r):r.sent_stamp for r in rows if r.sent_stamp is not None}
-            return [(self.key(r), r.text, r.direction) for r in rows]
+            self.history_times = {}
+            result = []
+            for row in rows:
+                key = self.key(row)
+                if row.sent_stamp is not None:
+                    self.history_times[key] = row.sent_stamp
+                result.append((key, row.text, row.direction))
+            return result
 
     async def poll_rows(self):
         async with self._serial:
@@ -277,12 +281,14 @@ class WeChatDesktop:
                 return []
             snapshot = await asyncio.to_thread(_inspect, self.window, self.target)
             rows = [r if isinstance(r, Bubble) else Bubble(*r) for r in snapshot]
-            keys = [self.key(r) for r in rows]
-            previous = self._tail
-            pivot = keys.index(previous) if previous in keys else -1 if previous == "" else len(keys)
+            after_tail = self._tail == ""
+            last = self._tail
             result = []
-            for idx, row in enumerate(rows):
-                key = self.key(row)
+            for row in rows:
+                last = key = self.key(row)
+                fresh = after_tail
+                if key == self._tail:
+                    after_tail = True
                 if key in self.seen:
                     continue
                 self.seen.add(key)
@@ -291,10 +297,10 @@ class WeChatDesktop:
                 if row.text in self._sent:
                     direction = "outgoing"
                     self._sent.remove(row.text)
-                result.append((key, row.text, direction, idx > pivot))
-            if keys:
-                self._tail = keys[-1]
-            self.seen = set(self._recent)
+                result.append((key, row.text, direction, fresh))
+            self._tail = last
+            if result:
+                self.seen = set(self._recent)
             return result
 
     async def new_rows(self):

@@ -274,7 +274,7 @@ async def review_batch(model, rows, context, *, budget=1600, focus=None):
             payload["指定任务"] = f"只为已有事项 #{focus} 核对相关文件和建议截止时间，for 填 {focus}。"
         payload["本批应核对的编号"] = [r["id"] for r in subset]
         reply = await model.generate(
-            [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+            [{"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))}],
             GenerationOptions(False, min(1800, budget), "inbox_review", 0.0),
         )
         try:

@@ -4,6 +4,7 @@ import base64
 import hashlib
 from io import BytesIO
 from urllib.parse import urlsplit
+from .assistant_browser import read_controls, release_controls
 from .vision import AttachedImage
 
 
@@ -19,48 +20,60 @@ def origin(url):
 
 
 class PageSurface:
-    def __init__(self,browser):
-        self.browser,self.page=browser,browser.page
-        self.initial=origin(self.page.url)
-        self.allowed={self.initial}
-        self.label=("Chrome" if browser.channel=="chrome" else "Edge")+" · "+public_url(self.page.url)
-        self.refs=[];self.spot=None
+    controls = ('a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],'
+                '[role="searchbox"],[role="checkbox"],[contenteditable="true"]')
+
+    def __init__(self, browser):
+        self.browser, self.page = browser, browser.page
+        self.allowed = {origin(self.page.url)}
+        self.label = ("Chrome" if browser.channel == "chrome" else "Edge") + " · " + public_url(self.page.url)
+        self.refs = []
+        self.previous = []
+        self._preview = None, ""
+
+    async def release(self):
+        self._preview = None, ""
+        obsolete = self.previous + self.refs
+        self.previous, self.refs = [], []
+        await release_controls(obsolete)
 
     async def observe(self):
-        p=self.page
-        if self.browser.page is not p or p.is_closed():raise ValueError("目标标签页已关闭或切换。")
-        url=public_url(p.url)
-        if origin(url) not in self.allowed:raise ValueError("页面已转到未经确认的新站点，已暂停。")
-        # 只读取 DOM 的可见内容与语义，不读取密码或一般输入框的原值。
-        els=await p.locator('a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="searchbox"],[role="checkbox"],[contenteditable="true"]').element_handles()
-        refs=[];rows=[]
-        for el in els[:180]:
-            try:
-                if not await el.is_visible() or not await el.is_enabled():continue
-                d=await el.evaluate("""e=>{const tag=e.localName, t=(e.type||'').toLowerCase(),r=e.getAttribute('role')||'';
-                   const label=e.getAttribute('aria-label')||[...(e.labels||[])].map(l=>l.innerText).join(' ')||
-                     (e.getAttribute('aria-labelledby')||'').split(' ').map(k=>document.getElementById(k)?.innerText||'').join(' ').trim()||
-                     (tag==='input'&&['button','submit'].includes(t)?e.value:'')||e.innerText||e.placeholder||e.title||e.name||r||tag;
-                   const secret=t==='password'||['file','hidden'].includes(t)||/password|one-time-code|cc-|otp/i.test(e.autocomplete||'');
-                   const kind=tag==='select'?'select':t==='checkbox'||r==='checkbox'?'checkbox':t==='radio'?'radio':
-                     tag==='a'||r==='link'?'link':tag==='textarea'||e.isContentEditable||['textbox','searchbox'].includes(r)||
-                     tag==='input'&&!['button','submit','reset','image'].includes(t)?'edit':'button';
-                   return {name:label.trim().slice(0,130),kind,secret,form_submit:!!e.form&&['submit','image','reset'].includes(t),
-                     href:tag==='a'?e.href:'',new_tab:e.target==='_blank',
-                     ...(kind==='select'?{options:[...e.options].filter(o=>!o.disabled).map(o=>o.label).slice(0,32)}:{})};}""")
-            except Exception:continue
-            if d.pop("secret"):continue
-            href=d.pop("href")
+        page = self.page
+        if self.browser.page is not page or page.is_closed():
+            raise ValueError("目标标签页已关闭或切换。")
+        url = public_url(page.url)
+        current = origin(url)
+        if current not in self.allowed:
+            raise ValueError("页面已转到未经确认的新站点，已暂停。")
+        # 模型规划后还要比较前后两份控件，只有再早的引用可以释放。
+        controls, view, _ = await asyncio.gather(
+            read_controls(page, page.locator(self.controls), 180),
+            page.locator("body").evaluate("""el => ({
+                text: el.innerText.slice(0,10400), title: document.title.slice(0,320),
+                scroll: Math.round(window.scrollY)
+            })""", timeout=4000),
+            release_controls(self.previous),
+        )
+        self.previous, self.refs = self.refs, []
+        if self.browser.page is not page or page.is_closed() or public_url(page.url) != url:
+            await release_controls(el for el, _ in controls)
+            raise ValueError("页面已变化，请重新观察。")
+        rows = []
+        for i, (element, data) in enumerate(controls):
+            href = data.pop("href")
             if href:
                 try:
-                    d["cross_origin"]=origin(href)!=origin(url);d["destination"]=public_url(href)
-                except (ValueError,TypeError):continue
-            rows.append(d);refs.append(el)
-            if len(rows)>=75:break
-        self.refs=refs
-        position=await p.evaluate("()=>Math.round(window.scrollY)")
-        text=(await p.locator("body").inner_text(timeout=4000))[:5200]
-        return dict(title=(await p.title())[:160],url=url,controls=rows,text=text,scroll=position)
+                    data["cross_origin"] = origin(href) != current
+                    data["destination"] = public_url(href)
+                except (ValueError, TypeError):
+                    self.previous.append(element)
+                    continue
+            rows.append(data)
+            self.refs.append(element)
+            if len(rows) == 75:
+                self.previous.extend(el for el, _ in controls[i + 1:])
+                break
+        return dict(title=view["title"][:160], url=url, controls=rows, text=view["text"][:5200], scroll=view["scroll"])
 
     async def perform(self,step,item):
         p=self.page
@@ -104,7 +117,12 @@ class PageSurface:
         data = await page.screenshot(type="jpeg", quality=54, timeout=1800, mask=[mask])
         if self.page is not page or self.browser.page is not page or origin(page.url) not in self.allowed:
             return ""
-        return await asyncio.to_thread(thumbnail, Image.open(BytesIO(data)))
+        # 静止页面只比较浏览器返回的 JPEG，跳过重复解码、缩放及编码。
+        digest = hashlib.blake2s(data, digest_size=12).digest()
+        if self._preview[0] != digest:
+            image = await asyncio.to_thread(thumbnail, Image.open(BytesIO(data)))
+            self._preview = digest, image
+        return self._preview[1]
 
     async def point(self,x,y):
         size=await self.page.evaluate("()=>[window.innerWidth,window.innerHeight]")

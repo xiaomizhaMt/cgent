@@ -90,9 +90,23 @@ def _verify_schema(payload):
     }
 
 
+def _prepare(task):
+    """同一批的初选、回查和重试复用分句与检索特征，原文只在本批存活。"""
+    words, dates, senders = set(), set(), set()
+    for src in task["sources"]:
+        body = src["quote"]
+        for mention in src["dates"]:
+            body = body.replace(mention["text"], " ")
+            dates.add(mention["date"])
+        words.update(terms(body))
+        senders.add(src["sender"])
+    return dict(task, words=words, dates=dates, senders=senders, segments=_segments(task))
+
+
 async def _verify(model, item, candidates, hint, previous_context, preferences):
-    prior = {f"P{i}": s for i, s in enumerate((s for t in candidates for s in _segments(t)), 1)}
-    new = {f"N{i}": s for i, s in enumerate(_segments(item), 1)}
+    fragments = (part for task in candidates for part in task["segments"])
+    prior = {f"P{i}": part for i, part in enumerate(fragments, 1)}
+    new = {f"N{i}": part for i, part in enumerate(item["segments"], 1)}
     if not prior or not new:
         return None
     args = dict(
@@ -106,7 +120,7 @@ async def _verify(model, item, candidates, hint, previous_context, preferences):
     )
     for attempt in range(2):
         reply = await model.generate(
-            [dict(role="user", content=json.dumps(args, ensure_ascii=False))],
+            [dict(role="user", content=json.dumps(args, ensure_ascii=False, separators=(",", ":")))],
             GenerationOptions(False, 600, "inbox_group_verify", 0.0),
         )
         try:
@@ -216,15 +230,15 @@ def group_schema(payload):
     return _verify_schema(payload) if isinstance(payload, dict) else _choices(payload)
 
 
-async def _decisions(model, payload, ids, purpose):
+async def _decisions(model, payload):
     reply = await model.generate(
-        [dict(role="user", content=json.dumps(payload, ensure_ascii=False))],
-        GenerationOptions(False, 1750, purpose, 0.0),
+        [dict(role="user", content=json.dumps(payload, ensure_ascii=False, separators=(",", ":")))],
+        GenerationOptions(False, 1750, "inbox_group", 0.0),
     )
     raw = json.loads(re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", reply.text.strip(), flags=re.I))[
         "assignments"
     ]
-    if not isinstance(raw, dict) or set(raw) != {str(tid) for tid in ids}:
+    if not isinstance(raw, dict) or set(raw) != {str(t["id"]) for t in payload}:
         raise ValueError("事项编号未完整返回")
     return raw
 
@@ -306,25 +320,24 @@ async def group_tasks(model, items, *, current=None, preferences=()):
                     if mid in owners
                 ]
         try:
-            first = await _decisions(model, payload, [t["id"] for t in batch], "inbox_group")
-            focus = {k: v for k, v in first.items() if v is not None}
-            for item in payload:
-                if item["status"] != "open" and any(
-                    p["status"] == "open" for p in payload[: payload.index(item)]
-                ):
-                    focus.setdefault(str(item["id"]), "归档通知，仅核对是否改动此前未完成的安排")
-            if not focus:
-                continue
-            # 把初选发现变更以后的上下文也交给核对模型，尽可能覆盖连续发出的更正。
-            # 是否关联、关联哪一个旧事项仍由逐条核对的结果决定。
-            changed = False
+            first = await _decisions(model, payload)
+            focus = {}
+            changed = has_open = False
             for task in payload:
                 key = str(task["id"])
                 changed = changed or first[key] == "reschedule"
-                if changed and key not in focus:
+                if first[key] is not None:
+                    focus[key] = first[key]
+                elif has_open and task["status"] != "open":
+                    focus[key] = "归档通知，仅核对是否改动此前未完成的安排"
+                elif changed:
                     focus[key] = "待独立核对"
+                has_open = has_open or task["status"] == "open"
+            if not focus:
+                continue
             if current and not current():
                 return None
+            payload = [_prepare(task) for task in payload]
             # 从最后发布的通知往前核实。已被后文明确指向的主项不再被折叠到更早的笼统通知中。
             groups = {}
             unresolved = False
@@ -341,24 +354,11 @@ async def group_tasks(model, items, *, current=None, preferences=()):
                 cited_tasks = [t for t in prior_tasks if t["id"] in cited]
 
                 # 引用只收窄这次核实的候选，模型仍可选择没有关系。
-                def signal(t):
-                    parts = set()
-                    for src in t["sources"]:
-                        body = src["quote"]
-                        for mention in src["dates"]:
-                            body = body.replace(mention["text"], " ")
-                        parts.update(terms(body))
-                    return parts
-
-                topic = signal(item)
-                dates = {m["date"] for s in item["sources"] for m in s["dates"]}
-                senders = {s["sender"] for s in item["sources"]}
-
                 def rank(t):
                     return (
-                        sum(len(v) for v in topic & signal(t)),
-                        any(m["date"] in dates for s in t["sources"] for m in s["dates"]),
-                        any(s["sender"] in senders for s in t["sources"]),
+                        sum(map(len, item["words"] & t["words"])),
+                        not item["dates"].isdisjoint(t["dates"]),
+                        not item["senders"].isdisjoint(t["senders"]),
                         t["sources"][0]["stamp"],
                     )
 

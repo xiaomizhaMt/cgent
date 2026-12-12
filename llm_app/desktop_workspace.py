@@ -165,7 +165,8 @@ class ChatWorkspace:
             if self.app.computer.active:raise ValueError("已有电脑任务，可以先停止再开始新的目标。")
             if spec["owned"]:
                 b=self.app.tools.use_browser(spec["browser"]) if spec["url"] else self.app.tools.browser
-                if spec["url"]:await b.open(spec["url"])
+                if spec["url"]:
+                    await b.navigate(spec["url"])
                 if not b.page:raise ValueError("请提供要操作的 HTTP 或 HTTPS 网页地址。")
                 self.mode="browser"
                 return await self.app.computer.start(s,PageSurface(b))

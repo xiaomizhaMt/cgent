@@ -1,5 +1,6 @@
 """一次只运行一个由桌面主人发起的任务。每次执行前后重新观察，待确认的动作不可重放。"""
 import asyncio
+import hashlib
 import json
 import math
 import re
@@ -13,7 +14,8 @@ from .memory_text import SECRET
 class ComputerDesk:
     def __init__(self,app):
         self.app=app;self.job=None;self.worker=None;self.surface=None;self.pending=None
-        self.visual="";self.visual_at="";self.first_text="";self.seen={};self.ops=[];self.receipts=[]
+        self.visual = self.visual_at = ""
+        self.seen, self.ops, self.receipts = {}, [], []
         restored = app.store.load("computer-progress", {})
         if restored and all(k in restored for k in ("id","target","goal","steps","mode")):
             self.job = restored
@@ -36,7 +38,7 @@ class ComputerDesk:
     def update(self,**changes):
         self.job.update(changes);self.app.rev+=1
 
-    async def frame(self, job_id):
+    async def frame(self, job_id, previous=None):
         if not self.active or self.job["id"] != job_id or self.job["status"] != "running":
             return ""
         try:
@@ -44,7 +46,13 @@ class ComputerDesk:
                 image = await self.surface.preview()
         except Exception:
             return ""
-        return image if self.active and self.job["id"] == job_id and self.job["status"] == "running" else ""
+        if not image or not self.active or self.job["id"] != job_id or self.job["status"] != "running":
+            return ""
+        if previous is None:
+            return image
+        # 只比较当前预览的内容，不缓存截图，也不影响操作前的独立核验。
+        version = hashlib.blake2s(image.encode("ascii"), digest_size=12).hexdigest()
+        return {"version": version, "image": image if previous != version else None}
 
     async def start(self,goal,surface,*,confirm_each=False,restore=None):
         if self.active:raise ValueError("已有多步任务，请先完成或停止。")
@@ -60,7 +68,9 @@ class ComputerDesk:
                 raise ValueError("上次的任务已变更。")
             previous = self.job["steps"]
             confirm_each = True
-        self.surface=surface;self.pending=None;self.visual=self.visual_at=self.first_text=""
+        self.surface = surface
+        self.pending = None
+        self.visual = self.visual_at = ""
         self.seen={};self.ops=[];self.receipts=[]
         if restore:
             self.receipts = ["上次执行过：" + r["action"] for r in previous]
@@ -89,9 +99,11 @@ class ComputerDesk:
             if self.worker and not self.worker.done():
                 self.worker.cancel();await asyncio.gather(self.worker,return_exceptions=True)
             # 已经发起的操作不能被“取消”撤回；继续时始终重新观察。
-            self.pending=None
+            pending, self.pending = self.pending, None
             if op=="stop":self.finish("cancelled","已停止；已经执行的步骤保留，不重试。")
             else:self.update(status="paused",stage="已暂停",result="继续时将重新观察当前界面。")
+            if pending and isinstance(self.surface, PageSurface):
+                await self.surface.release()
         elif op=="resume" and self.job["status"]=="paused":
             if change:
                 if not isinstance(change, str) or len(change)>900 or SECRET.search(change):
@@ -140,7 +152,6 @@ class ComputerDesk:
                 self.update(stage="观察当前界面")
                 view=await self.surface.observe();sig=fingerprint(view)
                 if self.visual_at==sig:view["visual"]=self.visual
-                if not self.receipts and not self.first_text:self.first_text=view["text"]
                 if approved:
                     original=approved;approved=None;action=original["action"]
                     if sig!=original["sig"] or (action.index>=0 and not await self.same_ref(original["ref"],action.index)):
@@ -181,7 +192,8 @@ class ComputerDesk:
                         preview=dict(token=secrets.token_urlsafe(18),action=action.op,target=item.get("name") or action.value,
                                      value=action.value if action.op in {"fill","select"} else "",destination=item.get("destination",""))
                         if xy:preview.update(x=xy[0],y=xy[1],image=pic["preview"])
-                        self.pending=dict(preview=preview,sig=sig,action=action,ref=old,xy=xy,image_hash=pic["hash"] if pic else None)
+                        ref = self.surface.refs[action.index] if action.index >= 0 else None
+                        self.pending=dict(preview=preview,sig=sig,action=action,ref=ref,xy=xy,image_hash=pic["hash"] if pic else None)
                         self.update(status="confirm",stage="等待确认",result="下一步需要你核对，尚未执行。");return
                 key=(sig,action.op,action.index,action.value)
                 if self.seen.get(key,0)>= (2 if action.op=="wait" else 1):
@@ -207,4 +219,7 @@ class ComputerDesk:
             # 不把供应商响应、控件树、凭据或截图作为错误日志。
             reason=str(e).splitlines()[0][:230] if isinstance(e,(ValueError,RuntimeError,OSError)) and str(e) else type(e).__name__
             self.finish("failed","任务未完成 · "+reason)
-        finally:observer.reset(tok)
+        finally:
+            observer.reset(tok)
+            if isinstance(self.surface, PageSurface) and not self.pending:
+                await self.surface.release()

@@ -420,7 +420,7 @@ window.cgentWork = function ({
     },true);
     body.append(target,url,goal,actions(lbl,start));goal.focus();
   }
-  let computerSig="";
+  let lastComputerTask = null;
   let frameTimer = 0, previewId = "", streamVersion = 0;
   function stream(job) {
     const id = job?.status === "running" ? job.id : "";
@@ -434,21 +434,27 @@ window.cgentWork = function ({
     frame.removeAttribute("src");
     if (!id) return;
     $("frameStatus").textContent = "正在读取目标画面…";
+    let previous = "";
     async function refresh() {
       if (!document.hidden && $("chat").classList.contains("selected")) {
-        const url = await call("computer_frame", {id}).catch(() => "");
+        const result = await call("computer_frame", {id, previous}).catch(() => null);
         if (version !== streamVersion) return;
-        frame.hidden = !url;
-        if (url) frame.src = url;
-        $("frameStatus").textContent = url ? "实时预览" : "暂时无法预览目标画面";
+        if (!result || result.version !== previous) {
+          previous = result?.version || "";
+          const url = typeof result === "string" ? result : result?.image;
+          frame.hidden = !url;
+          if (url) frame.src = url;
+          $("frameStatus").textContent = url ? "实时预览" : "暂时无法预览目标画面";
+        }
       }
       if (version === streamVersion) frameTimer = setTimeout(refresh, 1200);
     }
     refresh();
   }
   function computer(job) {
+    if (job === lastComputerTask) return;
+    lastComputerTask = job;
     stream(job);
-    const sig=JSON.stringify(job);if(sig===computerSig)return;computerSig=sig;
     const box=$("computerProgress");box.hidden=!job;if(!job)return;
     $("computerStage").textContent=job.stage||({done:"任务完成",failed:"任务未完成",cancelled:"任务已停止"}[job.status]||job.status);
     $("computerTarget").textContent=job.target;$("computerGoal").textContent=job.goal;
