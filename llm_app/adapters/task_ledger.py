@@ -508,7 +508,7 @@ class TaskLedger:
             ).fetchone()
             db.execute("UPDATE mail SET processed=0 WHERE id=?", (last[0] if last else t["mail_id"],))
 
-    def conversation_files(self, r, *, name=None, before=None):
+    def conversation_files(self, r, *, name=None, before=None, connection=None):
         key = tuple(r[k] for k in ("channel", "account", "kind", "target"))
         where = ["(channel,account,kind,target)=(?,?,?,?)"]
         args = list(key)
@@ -519,7 +519,7 @@ class TaskLedger:
         if name:
             where.append("instr(lower(text),lower(?))>0")
             args.append(name)
-        with self.db() as db:
+        with self.db(connection) as db:
             query = "SELECT id,text,file_names FROM mail WHERE " + " AND ".join(where) + " ORDER BY stamp DESC,id DESC"
             if not name:
                 # 走会话时间索引。即使这个会话从未发过附件，每批也只检查最近一小页原文。
@@ -546,9 +546,22 @@ class TaskLedger:
                     changed += self.propose_deadline(db, tid, p["source"], p["deadline"], p["basis"], p["quote"])
         return changed
 
-    def follow_context(self, r):
+    def follow_context(self, r, *, connection=None, focus=None):
         key = tuple(r[k] for k in ("channel", "account", "kind", "target"))
-        with self.db() as db:
+        with self.db(connection) as db:
+            messages = [
+                dict(x)
+                for x in db.execute(
+                    """SELECT id,direction,substr(text,1,500) AS text,file_names,author,sender,remote_id,stamp,sent_stamp
+                       FROM mail WHERE (channel,account,kind,target)=(?,?,?,?) AND processed<>2
+                       AND (stamp,id)<(?,?) ORDER BY stamp DESC,id DESC LIMIT 6""",
+                    (*key, r["stamp"], r["id"]),
+                )
+            ][::-1]
+            if focus is not None:
+                # 手动核对只需要指定事项与此会话的附件，包含通知之后补发的文件。
+                task = {k: focus[k] for k in ("id", "title", "quote", "follow", "deadline_at")}
+                return {"tasks": [task], "messages": messages, "file_sources": self.conversation_files(r, connection=db)}
             tasks = [
                 dict(x)
                 for x in db.execute(
@@ -558,14 +571,6 @@ class TaskLedger:
                     (*key, r["stamp"]),
                 )
             ]
-            messages = [
-                dict(x)
-                for x in db.execute(
-                    """SELECT id,direction,substr(text,1,500) AS text,file_names,author,sender,remote_id,stamp,sent_stamp FROM mail WHERE
-                (channel,account,kind,target)=(?,?,?,?) AND processed<>2 AND (stamp<? OR stamp=? AND id<?) ORDER BY stamp DESC,id DESC LIMIT 6""",
-                    (*key, r["stamp"], r["stamp"], r["id"]),
-                )
-            ][::-1]
             for task in tasks:
                 task["sources"] = [source_info(task,task["mail_id"],task["quote"])]
                 for k in ("text","sent_stamp","sender","author","remote_id","channel","stamp"):
@@ -580,8 +585,8 @@ class TaskLedger:
                     sources=linked[e["task_id"]]
                     if len(sources)<3 and not any(s["id"]==e["mail_id"] for s in sources):
                         sources.append(source_info(e,e["mail_id"],e["quote"]))
-        return {"tasks": tasks, "messages": messages,
-                "file_sources": self.conversation_files(r, before=(r["stamp"], r["id"]))}
+            return {"tasks": tasks, "messages": messages,
+                    "file_sources": self.conversation_files(r, before=(r["stamp"], r["id"]), connection=db)}
 
     def apply_followups(self, db, r, plans):
         for p in plans:

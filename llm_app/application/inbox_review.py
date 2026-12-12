@@ -7,8 +7,7 @@ import re
 from ..agenda import appointment, calendar_mentions, deadline_value
 from ..mail_materials import file_candidates, source_fields
 from ..contracts import GenerationOptions, ModelError
-from .followup import _when
-from .mail_assistant import chunks
+from .followup import reminder_time
 from .notice_change import notice_schema, notice_title, verified_change
 
 
@@ -233,18 +232,19 @@ def _actions(raw, rows, context, files, now):
             plan["change"]["title"] = notice_title(title, row["text"], quote, plan["change"]["at"])
         if due and (plan["remind_at"] == due or len(due) == 10 and plan["remind_at"][:10] == due):
             plan["remind_at"] = ""
-        plan["remind_at"] = _when(plan, row, now) if plan["remind_at"] else ""
+        plan["remind_at"] = reminder_time(plan, row, now) if plan["remind_at"] else ""
         yield plan
 
 
 async def review_batch(model, rows, context, *, budget=1600, focus=None):
     now = datetime.now().replace(second=0, microsecond=0)
     history_files = file_candidates([*context.get("file_sources", []), *context["messages"]])
-    parts = (
-        ([{**rows[0], "text": part}] for part in chunks(rows[0]["text"], TEXT_BUDGET))
-        if len(rows) == 1
-        else [rows]
-    )
+    parts = [rows]
+    if len(rows) == 1 and len(rows[0]["text"]) > TEXT_BUDGET:
+        # 长原文分片间重叠 160 字，避免切断紧邻分界的引文。
+        text = rows[0]["text"]
+        parts = ([{**rows[0], "text": text[i:i+TEXT_BUDGET]}]
+                 for i in range(0, len(text)-160, TEXT_BUDGET-160))
     plans = {}
     for subset in parts:
         files = dict(list(history_files.items())[:48])

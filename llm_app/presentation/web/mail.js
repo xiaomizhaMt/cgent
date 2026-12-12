@@ -174,11 +174,12 @@ window.cgentMail = function ({
     box.append(actions);
     parent.append(box);
   }
+  const closedLabel = { done: "已完成", cancelled: "已取消" };
   function detail(t) {
     const root = modal(t.title),
       headline = make(
         "p",
-        t.channel + " · " + (t.name || t.target) + " · 事项 #" + t.id,
+        [t.channel, t.name || t.target, "事项 #" + t.id, closedLabel[t.status]].filter(Boolean).join(" · "),
       );
     root.append(headline);
     if (t.scheduled_for) root.append(make("strong","通知安排 · " + t.scheduled_for.replace("T"," ")));
@@ -375,6 +376,7 @@ window.cgentMail = function ({
     if (!items.length) root.append(note("当前筛选下没有已整理的事项。"));
     for (const t of items) {
       const box = make("div", undefined, "mail-task");
+      const active = t.status === "open";
       const info = make("div");
       info.append(
         make("strong", t.title),
@@ -384,11 +386,11 @@ window.cgentMail = function ({
             t.name || t.target,
             t.source_count > 1 ? t.source_count + " 条原文" : "",
             t.scheduled_for ? "安排 " + t.scheduled_for.replace("T"," ") : "",
-            t.follow || (t.ownership === "mine" ? "我的待办" : "待核对"),
+            closedLabel[t.status] || t.follow || (t.ownership === "mine" ? "我的待办" : "待核对"),
             t.deadline_at ? "截止 " + t.deadline_at.replace("T", " ") : t.due && !t.scheduled_for ? "原文时间 " + t.due : "",
-            t.suggested_deadline ? "截止待确认 " + t.suggested_deadline.replace("T", " ") : "",
-            t.remind ? "提醒 " + t.remind.replace("T", " ") : "",
-            t.follow_note?.includes("待核对") ? "跟进待核对" : "",
+            active && t.suggested_deadline ? "截止待确认 " + t.suggested_deadline.replace("T", " ") : "",
+            active && t.remind ? "提醒 " + t.remind.replace("T", " ") : "",
+            active && t.follow_note?.includes("待核对") ? "跟进待核对" : "",
           ]
             .filter(Boolean)
             .join(" · "),
@@ -397,13 +399,15 @@ window.cgentMail = function ({
       );
       const bar = make("div", undefined, "bar");
       bar.append(btn("查看原文与资料", () => open(t.id)));
-      if (t.status === "open") {
-        const done = btn("标记完成", async () => {
-          done.disabled = true;
-          try { await run("complete_task", { id: t.id }); }
-          catch (e) { done.disabled = false; throw e; }
-        });
-        bar.append(done);
+      if (active) {
+        const close = async action => {
+          done.disabled = cancel.disabled = true;
+          try { await run(action, { id: t.id }); }
+          catch (e) { done.disabled = cancel.disabled = false; throw e; }
+        };
+        const done = btn("标记完成", () => close("complete_task"));
+        const cancel = btn("标记取消", () => close("cancel_task"));
+        bar.append(done, cancel);
       }
       box.append(info, bar);
       root.append(box);
@@ -453,6 +457,18 @@ window.cgentMail = function ({
     };
   }
   setInterval(alerts, 15000);
+  function clearHistory() {
+    $("taskDialog").close();
+    $("taskContent").replaceChildren();
+    $("taskFilter").selectedIndex = 0;
+    $("mailQuery").value = "";
+    archive = [];
+    beforeMail = 0;
+    searchVersion++;
+    $("mailMatches").replaceChildren();
+    $("olderMail").hidden = true;
+    $("mailArchive").open = false;
+  }
   function update(s) {
     const prior = state;
     state = s;
@@ -468,16 +484,7 @@ window.cgentMail = function ({
     }
     const switched = prior.account !== undefined &&
       (s.account !== prior.account || s.wxProfile !== prior.wxProfile);
-    if (switched) {
-      $("taskDialog").close();
-      $("taskContent").replaceChildren();
-      archive = [];
-      beforeMail = 0;
-      searchVersion++;
-      $("mailMatches").replaceChildren();
-      $("olderMail").hidden = true;
-      $("mailArchive").open = false;
-    }
+    if (switched) clearHistory();
     // 增量更新会复用未变的字段。补收进度变化时保留待办列表和键盘焦点。
     if (switched || prior.todos !== s.todos) listing();
     if (switched || prior.todos !== s.todos || prior.agenda !== s.agenda) alerts();
@@ -546,6 +553,7 @@ window.cgentMail = function ({
   clicks("retrySync", async () => warn(await run("retry_sync")));
   return {
     update,
+    clearHistory,
     detail,
     async original(id) {
       source(modal("聊天原文 #" + id), await call("mail_source", { id }), "");

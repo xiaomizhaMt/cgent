@@ -6,11 +6,14 @@ from collections import deque
 from datetime import datetime
 from dataclasses import replace
 import re
+import secrets
 import sqlite3
 import sys
+import time
 from pathlib import Path
 from .agenda import calendar_file
 from .desktop_recovery import MailRecovery
+from .desktop_reset import reset_saved_data
 from .desktop_schedule import ScheduleDesk
 from .application.schedules import schedule_request
 from .desktop_delivery import Delivery
@@ -105,6 +108,8 @@ class Controller:
         self.active_action = ""
         self.watcher = None
         self.closing = False
+        self._reset_ticket = None
+        self._resetting = None
         self.faults = FaultMonitor(self)
         self.busy = ""
         self.mail = MailDesk(self)
@@ -370,6 +375,8 @@ class Controller:
         self.rev += 1
 
     async def stop(self):
+        if self._resetting and self._resetting is not asyncio.current_task():
+            await asyncio.gather(self._resetting, return_exceptions=True)
         self.closing = True
         if self.chat_queue.items:
             self.chat_queue.paused = True
@@ -400,6 +407,63 @@ class Controller:
             self.closing = False
             self.rev += 1
 
+    def _clear_conversation_state(self):
+        self.memory_status = self.journal.info()
+        self.memory_issue = ""
+        self.context_meter = {}
+        self.recalled = []
+        self.saved_notes = self.journal.notes()
+        self.history = []
+        self.mail.last_research = None
+        self.updates = DesktopUpdates()
+        self.api_history = []
+        self.latest_draft = ""
+        self.tools.source = None
+        self.tools.images.clear()
+        self.tools.plans.clear()
+        self.schedules.pending_reminder = None
+        self.rev += 1
+
+    async def _reset_software(self, data):
+        # 独立于模型工具和通用确认入口。确认凭证限本次窗口使用，取消、超时或执行后失效。
+        op = data.get("op")
+        if op == "prepare":
+            self._reset_ticket = (secrets.token_urlsafe(24), time.monotonic() + 120)
+            return self._reset_ticket[0]
+        ticket, self._reset_ticket = self._reset_ticket, None
+        if not ticket or data.get("token") != ticket[0] or time.monotonic() > ticket[1]:
+            raise ValueError("重置确认已失效，请重新打开重置窗口。")
+        if op == "cancel":
+            return None
+        if op != "confirm":
+            raise ValueError("请确认重置范围。")
+        started, since, scopes = self.session.started, time.time(), self.mail.scopes()
+        self._resetting = asyncio.current_task()
+        try:
+            # 先停掉所有可能写入对话、收件或进度的前后台任务，避免旧结果回填。
+            await self.stop()
+            async with self.gate:
+                await asyncio.to_thread(reset_saved_data, self.store, scopes, since=since)
+                self.chat_queue = TurnQueue(self)
+                self.workspace = ChatWorkspace(self)
+                self.delivery = Delivery(self)
+                self.computer = ComputerDesk(self)
+                self.work_plan = WorkPlan(self)
+                self.mail = MailDesk(self)
+                self.mail.refresh()
+                self.recovery = MailRecovery(self)
+                self.schedules = ScheduleDesk(self)
+                self.logs.clear()
+                self._clear_conversation_state()
+                if started:
+                    try:
+                        await self.start()
+                    except (OSError, RuntimeError, ValueError):
+                        return "本机数据已重置。服务未能恢复，请在设置中重新启动。"
+            return "已重置本机数据。保留了定时任务和设置，从现在开始收件。"
+        finally:
+            self._resetting = None
+
     def _memory_view(self):
         return {
             **self.memory_status,
@@ -413,7 +477,7 @@ class Controller:
             "references": self.recalled,
         }
 
-    def snapshot(self, *, include_live=True):
+    def snapshot(self, *, include_live=True, include_coverage=True):
         model, qq, url = self.session.snapshot()
         same_inbox = tuple(self.mail.scopes()) == self.mail.batch_scopes
         data = dict(
@@ -441,7 +505,7 @@ class Controller:
             triageStatus=self.mail.status if not self.mail.batch_scopes or same_inbox else "",
             autoTriage=self.mail.auto_tasks,
             collectMail=self.mail.collect,
-            coverage=self.mail.coverage,
+            coverage=self.mail.coverage if include_coverage else [],
             recoveryNotes=[self.recovery.qq_note, self.recovery.wx_note],
             agenda=self.mail.agenda,
             candidates=self.mail.candidates,
@@ -921,6 +985,12 @@ class Controller:
         return result
 
     async def _execute(self, name, d, *, queued_entry=None):
+        if self._resetting:
+            if name == "state" and "since" in d:
+                return None
+            raise ValueError("正在重置本机数据，请稍候。")
+        if name == "reset_software" and not self.closing:
+            return await self._reset_software(d)
         if name == "format_answers":
             from .presentation.formatting import render_answers
             return await asyncio.to_thread(render_answers, d.get("rows"))
@@ -971,7 +1041,8 @@ class Controller:
             return self.schedules.event_result(d.get("id"), d.get("time"))
         if name == "state":
             if "since" in d:
-                return self.updates.poll(self.snapshot(include_live=False), self.live_run, d)
+                snapshot = self.snapshot(include_live=False, include_coverage=d.get("coverage") is not False)
+                return self.updates.poll(snapshot, self.live_run, d)
             return self.snapshot()
         if name == "context_preview":
             return await asyncio.to_thread(self.context_preview,d.get("vision") is True)
@@ -1020,9 +1091,10 @@ class Controller:
                 raise ValueError("提示词最多 2000 个字符。")
             self.settings(message_reply_preset=value.strip())
             return True
-        if name == "complete_task":
-            self.mail.db.complete(self.mail.scopes(), d["id"])
-            self.mail.refresh()
+        if name in {"complete_task", "cancel_task"}:
+            close = self.mail.db.complete if name == "complete_task" else self.mail.db.cancel
+            close(self.mail.scopes(), d["id"])
+            self.mail.refresh(inbox=False)
             return None
         if name == "auto_reply":
             enable = d.get("enabled")
@@ -1273,21 +1345,7 @@ class Controller:
                         op = "stop" if self.computer.active else "dismiss"
                         await self.computer.command(op, self.computer.job["id"])
                     self.journal.clear()
-                    self.schedules.pending_reminder = None
-                    self.memory_status = self.journal.info()
-                    self.memory_issue = ""
-                    self.context_meter = {}
-                    self.recalled = []
-                    self.saved_notes = self.journal.notes()
-                    self.history = []
-                    self.mail.last_research = None
-                    self.updates = DesktopUpdates()
-                    self.api_history = []
-                    self.latest_draft = ""
-                    t.source = None
-                    t.images.clear()
-                    t.plans.clear()
-                    self.rev += 1
+                    self._clear_conversation_state()
                     return None
                 if name == "turn" and not self.session.started and maintenance_request(d.get("text", "")):
                     return await self.turn(d["text"], entry=queued_entry)
@@ -1371,7 +1429,7 @@ class Controller:
                     return "已请求补收，逐会话进度见消息页。"
                 if name == "resolve_change":
                     self.mail.db.resolve_change(self.mail.scopes(), d["mail"], d.get("task"))
-                    self.mail.refresh()
+                    self.mail.refresh(inbox=False)
                     return None
                 if name == "task_edit":
                     self.mail.db.edit_task(
@@ -1379,11 +1437,11 @@ class Controller:
                         d["id"],
                         **{k: d.get(k, "") for k in ("follow", "starts", "ends", "remind")},
                     )
-                    self.mail.refresh()
+                    self.mail.refresh(inbox=False)
                     return self.mail.db.details(self.mail.scopes(), d["id"])
                 if name == "task_deadline":
                     self.mail.db.decide_deadline(self.mail.scopes(), d["id"], d["proposal"], d["decision"], d.get("value", ""))
-                    self.mail.refresh()
+                    self.mail.refresh(inbox=False)
                     return self.mail.db.details(self.mail.scopes(), d["id"])
                 if name == "task_check_materials":
                     return await self.mail.check_materials(d["id"])
@@ -1397,7 +1455,7 @@ class Controller:
                     return self.mail.db.details(self.mail.scopes(), d["id"])
                 if name == "task_auto":
                     self.mail.db.resume_planning(self.mail.scopes(), d["id"])
-                    self.mail.refresh()
+                    self.mail.refresh(inbox=False)
                     self.mail._signal.set()
                     return self.mail.db.details(self.mail.scopes(), d["id"])
                 if name in ("task_file", "task_url", "task_opened", "task_link_hit"):

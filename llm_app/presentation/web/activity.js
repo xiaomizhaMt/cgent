@@ -318,5 +318,5 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource, stream 
     }
   }
   return { disclosure, pieces, liveView, legacyTool, decorate, recordView, imageButton, rememberImage,
-    forgetImage: key => originals.delete(key) };
+    clearImages: () => originals.clear(), forgetImage: key => originals.delete(key) };
 };

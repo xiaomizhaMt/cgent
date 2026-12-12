@@ -8,6 +8,16 @@ import time
 from .task_ledger import TaskLedger, upgrade
 
 FIRST_REVIEW_SECONDS = 24 * 60 * 60
+REVIEW_LABELS = {
+    "mine": "待我处理", "theirs": "等对方", "review": "待核对", "done": "检查完成状态",
+    "revised": "检查变更", "cancelled": "检查取消", "link": "匹配资料", "supplement": "补充同一事项",
+}
+
+
+def _rows(cursor):
+    # 宽表按位置读取，避免 sqlite3.Row 为每个字段反复查找列名。
+    columns = tuple(column[0] for column in cursor.description)
+    return [dict(zip(columns, row)) for row in cursor]
 
 
 class MailStore(TaskLedger):
@@ -30,11 +40,13 @@ class MailStore(TaskLedger):
               DROP INDEX IF EXISTS awaiting;
               CREATE TABLE IF NOT EXISTS review_scope(channel TEXT NOT NULL,account TEXT NOT NULL,
                 since REAL NOT NULL,PRIMARY KEY(channel,account));
+              CREATE TABLE IF NOT EXISTS inbox_reset(singleton INTEGER PRIMARY KEY CHECK(singleton=1), since REAL NOT NULL);
               CREATE TABLE IF NOT EXISTS todos(
                 id INTEGER PRIMARY KEY, mail_id INTEGER NOT NULL REFERENCES mail(id) ON DELETE CASCADE,
                 title TEXT NOT NULL, quote TEXT NOT NULL, due TEXT NOT NULL, ownership TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'open', UNIQUE(mail_id,title,quote));""")
             upgrade(db)
+            self.reset_at = db.execute("SELECT coalesce(max(since),0) FROM inbox_reset").fetchone()[0]
 
     @contextmanager
     def db(self, connection=None):
@@ -81,11 +93,15 @@ class MailStore(TaskLedger):
     ):
         if direction not in {"incoming", "outgoing", "unknown"} or not text.strip() or not account:
             return None
+        effective = sent_stamp if sent_stamp is not None else stamp
+        # 重置前的补收和重放事件连归档也不保留。微信须能核对发送时间或确认在新锚点之后。
+        if self.reset_at and (effective < self.reset_at or
+                (channel == "微信" and origin == "history" and sent_stamp is None and not reviewable)):
+            return None
         with self.db(connection) as db:
             boundary = db.execute("SELECT since FROM review_scope WHERE channel=? AND account=?",
                                   (channel, str(account))).fetchone()
             # 2 表示只归档、没有经过模型整理，不能当成已经核对的消息。
-            effective = sent_stamp if sent_stamp is not None else stamp
             processed = 2 if not reviewable or boundary and effective < boundary[0] else 0
             c = db.execute(
                 """INSERT OR IGNORE INTO mail(channel,account,kind,target,name,sender,remote_id,text,
@@ -125,16 +141,13 @@ class MailStore(TaskLedger):
                     return promoted[0]
             return None
 
-    def _list(self, scopes, tail, order, limit, *extra):
+    def _list(self, scopes, tail, limit, *extra):
         where, params = self.scope(scopes)
         with self.db() as db:
-            return [
-                dict(r)
-                for r in db.execute(
-                    f"SELECT * FROM mail WHERE {where} {tail} ORDER BY id {order} LIMIT ?",
-                    (*params, *extra, limit),
-                )
-            ]
+            return _rows(db.execute(
+                f"SELECT * FROM mail WHERE {where} {tail} ORDER BY id DESC LIMIT ?",
+                (*params, *extra, limit),
+            ))
 
     @staticmethod
     def _latest(db, accounts, columns, limit, filters="", args=()):
@@ -149,7 +162,7 @@ class MailStore(TaskLedger):
             f"SELECT {columns} FROM mail WHERE {where} ORDER BY stamp DESC,id DESC LIMIT ?",
             (*params, limit),
         )
-        return [dict(r) for r in rows]
+        return _rows(rows)
 
     def recent(self, scopes, *, preview=False, connection=None):
         accounts = self._accounts(scopes)
@@ -200,12 +213,12 @@ class MailStore(TaskLedger):
                     FROM grouped_task_events e JOIN todos t ON t.id=e.task_id CROSS JOIN mail m ON m.id=e.mail_id
                     WHERE t.status='open' AND {where})
                     SELECT *,count(*) OVER() AS matches FROM matches WHERE pos=1 ORDER BY stamp DESC,id DESC LIMIT ?"""
-            rows = [dict(r) for r in db.execute(sql, (*params, limit))]
+            rows = _rows(db.execute(sql, (*params, limit)))
         return total, pending, rows
 
     def begin_review(self, scopes, *, now=None):
         """每个账号只建一次起点；重开、补收和失败重试均使用相同的起点。"""
-        initial = (time.time() if now is None else now) - FIRST_REVIEW_SECONDS
+        initial = max(self.reset_at, (time.time() if now is None else now) - FIRST_REVIEW_SECONDS)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             for channel, account in scopes:
@@ -227,14 +240,14 @@ class MailStore(TaskLedger):
                     db.execute("""UPDATE mail SET processed=2 WHERE channel=? AND account=? AND processed=0
                                   AND origin='history' AND (sent_stamp IS NULL OR sent_stamp<?)""", (*key,since))
 
-    def review_floor(self, channel, account):
-        with self.db() as db:
+    def review_floor(self, channel, account, *, connection=None):
+        with self.db(connection) as db:
             row = db.execute("SELECT since FROM review_scope WHERE channel=? AND account=?", (channel,str(account))).fetchone()
-        return row[0] if row else None
+        return row[0] if row else self.reset_at or None
 
     def reset_tasks(self, scopes, *, now=None):
         """只清理所选账号的派生待办，保留原文、实时收件去重标记和递增的事项编号。"""
-        cutoff=(time.time() if now is None else now)-FIRST_REVIEW_SECONDS
+        cutoff = max(self.reset_at, (time.time() if now is None else now) - FIRST_REVIEW_SECONDS)
         where,params=self.scope(scopes)
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -254,19 +267,16 @@ class MailStore(TaskLedger):
         with self.db() as db:
             return [r[0] for r in db.execute(f"SELECT id FROM mail WHERE {where} AND processed=0 ORDER BY stamp,id", params)]
 
-    def pending(self, scopes, size=4, *, ids=None):
+    def pending(self, scopes, size=4, *, ids=None, connection=None):
         where, params = self.scope(scopes)
         if ids is not None:
             where += " AND id IN (" + ",".join("?" for _ in ids) + ")"
             params.extend(ids)
-        with self.db() as db:
-            return [
-                dict(r)
-                for r in db.execute(
-                    f"SELECT * FROM mail WHERE {where} AND processed=0 AND retry_after<=? ORDER BY stamp,id LIMIT ?",
-                    (*params, time.time(), size),
-                )
-            ]
+        with self.db(connection) as db:
+            return _rows(db.execute(
+                f"SELECT * FROM mail WHERE {where} AND processed=0 AND retry_after<=? ORDER BY stamp,id LIMIT ?",
+                (*params, time.time(), size),
+            ))
 
     def unprocessed_count(self, scopes, *, connection=None):
         where, params = self.scope(scopes)
@@ -275,11 +285,11 @@ class MailStore(TaskLedger):
                 0
             ]
 
-    def defer(self, entry_id):
-        with self.db() as db:
-            db.execute(
-                "UPDATE mail SET retry_after=? WHERE id=? AND processed=0", (time.time() + 90, entry_id)
-            )
+    def defer(self, *entry_ids, connection=None):
+        retry = time.time() + 90
+        with self.db(connection) as db:
+            db.executemany("UPDATE mail SET retry_after=? WHERE id=? AND processed=0",
+                           ((retry, rid) for rid in entry_ids))
 
     def retry_pending(self, scopes):
         where, params = self.scope(scopes)
@@ -309,32 +319,37 @@ class MailStore(TaskLedger):
 
     def tasks(self, scopes, limit=80, active=True, *, connection=None):
         where, params = self.scope(scopes)
+        # 主事项编号已在外层读取，只有归并成员需要再次查表。
+        members = "SELECT t.id UNION ALL SELECT id FROM todos WHERE merged_into=t.id"
         with self.db(connection) as db:
-            return [
-                {**r,"title":r["group_title"] or r["title"]}
-                for r in db.execute(
-                    f"""SELECT t.*,m.channel,m.account,m.kind,m.target,m.name,m.sender,m.stamp,m.remote_id,
-                (SELECT proposed FROM deadline_proposals WHERE task_id IN
-                    (SELECT id FROM todos WHERE id=t.id OR merged_into=t.id) AND status='pending') AS suggested_deadline,
-                (SELECT count(DISTINCT e.mail_id) FROM task_events e WHERE e.task_id IN
-                    (SELECT id FROM todos WHERE id=t.id OR merged_into=t.id) AND e.action!='关联资料') AS source_count
+            rows = _rows(db.execute(
+                f"""SELECT t.*,m.channel,m.account,m.kind,m.target,m.name,m.sender,m.stamp,m.remote_id,
+                (SELECT proposed FROM deadline_proposals WHERE task_id IN ({members}) AND status='pending') AS suggested_deadline,
+                (SELECT count(DISTINCT e.mail_id) FROM task_events e WHERE e.task_id IN ({members})
+                    AND e.action!='关联资料') AS source_count
                 FROM todos t JOIN mail m ON t.mail_id=m.id WHERE {where} AND t.merged_into IS NULL AND {("t.status='open'" if active else "1")}
                 ORDER BY t.id DESC LIMIT ?""",
-                    (*params, limit),
-                )
-            ]
+                (*params, limit),
+            ))
+        for row in rows:
+            row["title"] = row["group_title"] or row["title"]
+        return rows
 
-    def commit_review(self, rows, plans):
+    def commit_review(self, rows, plans, *, connection=None):
         """按原文顺序原子提交一批结果，后面的变更可引用本批刚建的事项。"""
         outcomes = []
-        with self.db() as db:
+        by_source = {}
+        for plan in plans:
+            by_source.setdefault(plan["source"], []).append(plan)
+        with self.db(connection) as db:
             db.execute("BEGIN IMMEDIATE")
             for r in rows:
                 rid = r["id"]
-                if not db.execute("SELECT 1 FROM mail WHERE id=? AND processed=0", (rid,)).fetchone():
+                actions = by_source.get(rid, ())
+                if actions and not db.execute("SELECT 1 FROM mail WHERE id=? AND processed=0", (rid,)).fetchone():
                     continue
                 notes = []
-                for plan in (p for p in plans if p["source"] == rid):
+                for plan in actions:
                     p = dict(plan)
                     tid = p["for"]
                     if p["previous"]:
@@ -376,35 +391,36 @@ class MailStore(TaskLedger):
                                       (tid,rid,p["quote"])).fetchone():
                         db.execute("INSERT OR IGNORE INTO task_events(task_id,mail_id,action,quote) VALUES(?,?,?,?)",
                                    (tid,rid,"关联资料" if mode=="link" else "关联来信",p["quote"]))
-                    labels = {"mine":"待我处理", "theirs":"等对方", "review":"待核对", "done":"检查完成状态",
-                              "revised":"检查变更", "cancelled":"检查取消", "link":"匹配资料", "supplement":"补充同一事项"}
-                    notes.append(f"{labels[mode]} · {p['title']}（事项 #{tid}）")
+                    notes.append(f"{REVIEW_LABELS[mode]} · {p['title']}（事项 #{tid}）")
                     for file in p["files"]:
                         if self.attach_source_file(db, tid, file):
                             notes.append("关联" + file["kind"] + " · " + file["name"])
                     if p["deadline"] and not p.get("change") and mode not in {"done", "cancelled", "link"} and self.propose_deadline(
                             db, tid, rid, p["deadline"], p["basis"], p["quote"]):
                         notes.append("截止待确认 · " + p["deadline"])
-                db.execute("UPDATE mail SET processed=1,retry_after=0 WHERE id=?", (rid,))
-                outcomes.append(dict(source=rid, text="\n".join(notes) or "已核对，无需新增或变更事项"))
+                if db.execute("UPDATE mail SET processed=1,retry_after=0 WHERE id=? AND processed=0", (rid,)).rowcount:
+                    outcomes.append(dict(source=rid, text="\n".join(notes) or "已核对，无需新增或变更事项"))
         return outcomes
 
     def complete(self, scopes, task_id):
-        where, params = self.scope(scopes)
+        self._close_task(scopes, task_id, "done")
+
+    def cancel(self, scopes, task_id):
+        self._close_task(scopes, task_id, "cancelled")
+
+    def _close_task(self, scopes, task_id, status):
         with self.db() as db:
-            task_id = self._task(db,scopes,task_id)["id"]
-            if (
-                db.execute(
-                    f"""UPDATE todos SET status='done' WHERE status='open' AND id=? AND
-                      mail_id IN (SELECT id FROM mail WHERE {where})""",
-                    (task_id, *params),
-                ).rowcount
-                != 1
-            ):
-                raise ValueError("这项待办不存在或已完成。")
+            db.execute("BEGIN IMMEDIATE")
+            # 在同一事务内按当前账号解析归并后的主事项，只允许未结束的待办变更。
+            task_id = self._task(db, scopes, task_id)["id"]
+            changed = db.execute(
+                "UPDATE todos SET status=?,remind='' WHERE status='open' AND id=?", (status, task_id)
+            )
+            if not changed.rowcount:
+                raise ValueError("这项待办已完成或已取消。")
 
     def source(self, scopes, entry_id):
-        rows = self._list(scopes, "AND id=?", "DESC", 1, entry_id)
+        rows = self._list(scopes, "AND id=?", 1, entry_id)
         if not rows:
             raise ValueError("当前账号没有这条来信。")
         return rows[0]
@@ -413,7 +429,6 @@ class MailStore(TaskLedger):
         return self._list(
             scopes,
             "AND channel=? AND kind=? AND target=? AND direction!='outgoing'",
-            "DESC",
             5,
             channel,
             kind,
@@ -421,7 +436,7 @@ class MailStore(TaskLedger):
         )[::-1]
 
     def session_tail(self, channel, account, kind, target, limit=240):
-        return self._list([(channel, account)], "AND kind=? AND target=?", "DESC", limit, kind, str(target))[
+        return self._list([(channel, account)], "AND kind=? AND target=?", limit, kind, str(target))[
             ::-1
         ]
 
@@ -464,6 +479,21 @@ class MailStore(TaskLedger):
             db.execute(f"DELETE FROM review_scope WHERE {where}", params)
             db.execute(f"DELETE FROM task_group_checks WHERE {where}", params)
 
+    def reset_all(self, scopes, since):
+        """重置所有账号的本机副本，保留单调递增的编号，避免旧链接指向新消息。"""
+        with self.db() as db:
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("DELETE FROM mail")  # 级联清除待办、来源、附件关联和截止建议。
+            db.execute("DELETE FROM sync_state")
+            db.execute("DELETE FROM scan_pages")
+            db.execute("DELETE FROM task_group_checks")
+            db.execute("DELETE FROM review_scope")
+            db.execute("INSERT OR REPLACE INTO inbox_reset VALUES(1,?)", (since,))
+            db.executemany("INSERT INTO review_scope VALUES(?,?,?)",
+                           [(channel, account, since) for channel, account in self._accounts(scopes)])
+        self.reset_at = since
+
     def search_mail(self, scopes, query="", before=0, limit=40):
         where, params = self.scope(scopes)
         if not isinstance(query, str) or len(query) > 200 or type(before) is not int or before < 0:
@@ -479,19 +509,16 @@ class MailStore(TaskLedger):
                 )
             ]
 
-    def scan_page(self, key):
-        with self.db() as db:
+    def scan_page(self, key, *, connection=None):
+        with self.db(connection) as db:
             row = db.execute(
                 "SELECT * FROM scan_pages WHERE channel=? AND account=? AND kind=? AND target=?", key
             ).fetchone()
             return dict(row) if row else None
 
-    def finish_scan(self, key, name, baseline, anchor, note, page):
-        with self.db() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO sync_state VALUES(?,?,?,?,?,?,?,?,?)",
-                (*key, name, baseline, str(anchor), note, time.time()),
-            )
+    def finish_scan(self, key, name, baseline, anchor, note, page, *, connection=None):
+        with self.db(connection) as db:
+            self.progress(*key, name, baseline, anchor, note, connection=db)
             if page:
                 db.execute("INSERT OR REPLACE INTO scan_pages VALUES(?,?,?,?,?,?,?)", (*key, *page))
             else:
@@ -499,8 +526,8 @@ class MailStore(TaskLedger):
                     "DELETE FROM scan_pages WHERE channel=? AND account=? AND kind=? AND target=?", key
                 )
 
-    def cursor(self, channel, account, kind, target):
-        with self.db() as db:
+    def cursor(self, channel, account, kind, target, *, connection=None):
+        with self.db(connection) as db:
             row = db.execute(
                 "SELECT * FROM sync_state WHERE channel=? AND account=? AND kind=? AND target=?",
                 (channel, str(account), kind, str(target)),
@@ -515,18 +542,15 @@ class MailStore(TaskLedger):
                 (channel, str(account), kind, str(target), name, baseline, str(anchor), note, time.time()),
             )
 
-    def coverage(self, scopes, *, connection=None):
+    def coverage(self, scopes):
         where, params = self.scope(scopes)
-        with self.db(connection) as db:
-            return [
-                dict(r)
-                for r in db.execute(
-                    f"""SELECT s.*,(SELECT remote_id FROM mail m WHERE
-                 (m.channel,m.account,m.kind,m.target)=(s.channel,s.account,s.kind,s.target) ORDER BY m.stamp DESC,m.id DESC LIMIT 1) AS latest
-                 FROM sync_state s WHERE {where} ORDER BY checked DESC,target""",
-                    params,
-                )
-            ]
+        with self.db() as db:
+            return _rows(db.execute(
+                f"""SELECT s.*,(SELECT remote_id FROM mail m WHERE
+                (m.channel,m.account,m.kind,m.target)=(s.channel,s.account,s.kind,s.target) ORDER BY m.stamp DESC,m.id DESC LIMIT 1) AS latest
+                FROM sync_state s WHERE {where} ORDER BY checked DESC,target""",
+                params,
+            ))
 
     def match_contacts(self, scopes, who):
         where, params = self.scope(scopes)

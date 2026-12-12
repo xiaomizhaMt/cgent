@@ -20,6 +20,7 @@ from llm_app.application.models import ModelService
 from llm_app.application.schedules import advance, validate_plan, schedule_request
 from llm_app.contracts import ModelReply, GenerationOptions, ModelInfo
 from llm_app.desktop_controller import Controller
+from llm_app.desktop_reset import reset_saved_data
 
 
 class Changes(unittest.IsolatedAsyncioTestCase):
@@ -53,6 +54,86 @@ class Changes(unittest.IsolatedAsyncioTestCase):
                 [dict(source=key, title=title, quote=title, due="", ownership="mine")],
             )
         return key
+
+    async def test_reset_removes_all_profiles_and_history_but_keeps_daily_job_and_settings(self):
+        c = self.c
+        c.settings(auto_reply=True, message_reply_preset="回复简洁")
+        stamp = time.time()
+        self.message("待办原文", stamp-120)
+        self.message("其他账号原文", stamp-100, acct="99999")
+        self.message("微信原文", stamp-80, channel="微信", acct="本机微信")
+        rid = c.add("user", "过时信息")
+        c.record_run(rid, {"quotes": ["旧引用"]})
+        c.note_change("save", "旧记忆", "过时信息")
+        folder = self.store.root / "backups"
+        folder.mkdir()
+        backup = folder / "messages-before-task-reset-20261210-080000-123456.sqlite3"
+        backup.write_bytes(b"old")
+        other = folder / "my.sqlite3"
+        other.write_bytes(b"other")
+        job = await c.schedules.create("每天早上10点帮我查看QQ待办")
+        job["last"] = "先前的检查"
+        c.schedules.data["events"] = [{"result":"旧摘要"}]
+        c.schedules.save()
+        self.assertEqual(reset_saved_data(self.store, c.mail.scopes(), since=stamp), 1)
+        self.assertFalse(backup.exists())
+        self.assertEqual(other.read_bytes(), b"other")
+        again = self.controller()
+        self.addAsyncCleanup(again.stop)
+        self.assertEqual(again.history, [])
+        self.assertEqual(again.saved_notes, [])
+        self.assertEqual(again.journal.search("过时")["items"], [])
+        if again.journal.fts:
+            with again.journal._db() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM recall_index_idx").fetchone()[0], 0)
+        self.assertEqual(again.schedules.data, {"jobs": [{**job, "last": ""}], "events": []})
+        self.assertTrue(again.auto_reply)
+        self.assertEqual(again.store.reply_persona(), "回复简洁")
+        db = again.mail.db
+        with db.db() as conn:
+            for table in ("mail", "todos", "task_events", "sync_state", "task_candidates"):
+                self.assertEqual(conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0)
+        self.assertEqual(db.review_floor("QQ", "23000"), stamp)
+        self.assertIsNone(db.append("QQ", "23000", "private", "12345", "", "", "old", "重放",
+                                    stamp-1, "incoming", True, live_event=True))
+        self.assertIsNone(db.append("微信", "本机微信", "current", "测试", "", "", "wx", "无日期记录",
+                                    stamp+1, "incoming", False, origin="history", reviewable=False))
+        self.assertTrue(db.append("QQ", "23000", "private", "12345", "", "", "new", "新消息",
+                                  stamp+1, "incoming", True))
+        self.assertEqual(db.unprocessed_count(again.mail.scopes()), 1)
+
+    async def test_software_reset_requires_fresh_confirmation_and_stops_inflight_work(self):
+        c = self.c
+        ready = asyncio.Event()
+
+        async def answering(*args, **kwargs):
+            ready.set()
+            await asyncio.Future()
+
+        async def reset(op, token=None):
+            return await c.execute("reset_software", {"op": op, "token": token})
+
+        c.session.answerer.answer.side_effect = answering
+        await c.execute("queue_submit", {"id":"a", "text":"进行中"})
+        running = asyncio.create_task(c.execute("turn", {"queued":"a"}))
+        await asyncio.wait_for(ready.wait(), 3)
+        await c.execute("queue_submit", {"id":"b", "text":"未发送的内容"})
+        ticket = await reset("prepare")
+        await reset("cancel", ticket)
+        with self.assertRaises(ValueError):
+            await reset("confirm", ticket)
+        self.assertFalse(running.done())
+        ticket = await reset("prepare")
+        with patch.object(c, "start", AsyncMock()) as restart:
+            await asyncio.wait_for(reset("confirm", ticket), 5)
+            restart.assert_awaited_once()
+        self.assertTrue((await running)["cancelled"])
+        self.assertFalse(c.chat_queue.items)
+        self.assertFalse(c.history)
+        self.assertFalse(c.journal.latest())
+        self.assertIsNone(c.live_run)
+        with self.assertRaises(ValueError):
+            await reset("confirm", ticket)
 
     async def test_question_reads_today_account_and_incoming_only(self):
         now = datetime.now()

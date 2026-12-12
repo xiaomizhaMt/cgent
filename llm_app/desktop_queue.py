@@ -62,6 +62,7 @@ class TurnQueue:
         self.generating = None
         self.guides = []
         self.entry = None
+        self._view = None
 
     def scope(self):
         return self.app.account[0], self.app.mail.wx_profile, self.app.tools.wechat.target
@@ -87,8 +88,7 @@ class TurnQueue:
 
     def view(self):
         target = self.target()
-        return {
-            "rev": self.app.rev,
+        current = {
             "paused": self.paused,
             "active": self.active,
             "target": target,
@@ -109,6 +109,10 @@ class TurnQueue:
                 for i in self.items
             ],
         }
+        # 收件、硬件等无关更新不应触发整条队列（含选文）的重复传输。
+        if self._view is None or any(self._view[k] != v for k, v in current.items()):
+            self._view = dict(current, rev=self.app.rev)
+        return self._view
 
     def compatible(self, item):
         return (

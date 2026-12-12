@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
-from llm_app.activity import RunActivity, observer
+from llm_app.activity import RunActivity, observer, step
 from llm_app.adapters.assistant_store import DesktopStore
 from llm_app.adapters.mail_store import MailStore
 from llm_app.adapters.onebot import parse_message, source_text
@@ -176,6 +176,34 @@ class InboxReviewTests(IsolatedAsyncioTestCase):
         self.db.decide_deadline(self.scope, t["id"], updated["deadline_proposal"]["id"], "dismiss")
         self.assertIsNone(self.db.details(self.scope, t["id"])["deadline_proposal"])
         self.assertEqual(self.db.details(self.scope, t["id"])["deadline_at"], "2026-12-18T17:30")
+
+    async def test_review_reuses_connection_without_locking_mail_while_waiting(self):
+        ids = [self.append("原文", target=str(peer)) for peer in range(41000,41003)]
+        self.desk.refresh()
+        seen = []
+
+        def respond(data):
+            # 独立连接应能提交新来信，且已提交的上一组不再出现在待处理列表。
+            self.assertEqual([row["id"] for row in self.db.pending(self.scope) if row["id"] in ids],
+                             ids[len(seen):])
+            if not seen:
+                self.append("整理期间收到", target="42009")
+            seen.extend(row["id"] for row in data["messages"])
+            return self.result(data)
+
+        self.rules(respond)
+        with (
+            patch.object(self.db, "tasks", wraps=self.db.tasks) as tasks,
+            patch.object(self.db, "recent", wraps=self.db.recent) as recent,
+            patch.object(self.db, "follow_context", wraps=self.db.follow_context) as context,
+            step("整理收件") as report,
+        ):
+            await self.desk.process(self.scope, dict(done=0, deferred=0), report, ids=ids)
+        self.assertEqual(seen, ids)
+        self.assertEqual(len({call.kwargs["connection"] for call in context.call_args_list}), 1)
+        self.assertEqual(self.desk.remaining, 1)
+        tasks.assert_not_called()
+        recent.assert_not_called()
 
     async def test_malformed_batch_splits_and_preserves_only_the_failed_source(self):
         good, bad = self.append("好"), self.append("明天开会")

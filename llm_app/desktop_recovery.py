@@ -4,7 +4,7 @@ import asyncio
 import time
 from difflib import SequenceMatcher
 from collections import Counter
-from .adapters.mail_history import QQHistory
+from .adapters.mail_history import QQHistory, SyncProgress
 from .adapters.wechat_desktop import chat_title, WeChatDesktop
 
 
@@ -117,21 +117,16 @@ class MailRecovery:
             for idx, (target, name) in enumerate(work):
                 if not alive():
                     return
-                key = ("QQ", str(r.chat.self_id), target.kind, str(target.number))
-                before_page = self.reader.db.scan_page(key)
-                added = await self.reader.sync(r.gateway, r.chat.self_id, target, name, alive)
-                after_page = self.reader.db.scan_page(key)
-                if after_page and after_page != before_page:
-                    work.append((target,name))
-                elif before_page and not after_page and before_page["upper"] < cycle_start:
-                    # 若重开时先续完了旧分页，再从旧上界补到本次上线。
-                    work.append((target,name))
+                progress = SyncProgress(cycle_start)
+                added = await self.reader.sync(r.gateway, r.chat.self_id, target, name, alive, progress=progress)
+                if progress.again:
+                    work.append((target, name))
                 count += added
                 self.qq_note = f"QQ 历史已核对 {idx + 1} 批，本轮补收 {count} 条"
                 if added:
                     a.mail._signal.set()
                 if time.monotonic() - last_refresh >= 1:
-                    a.mail.refresh(inbox_only=True)
+                    a.mail.refresh(tasks=False)
                     last_refresh = time.monotonic()
                 await asyncio.sleep(0.07)
             self.qq_note = f"已检查允许范围内 {len(targets)} 个 QQ 会话，补收 {count} 条。" + (
@@ -140,7 +135,7 @@ class MailRecovery:
             if alive() and not issues:
                 self.completed_epoch = identity
         finally:
-            a.mail.refresh(inbox_only=True)
+            a.mail.refresh(tasks=False)
 
     async def restore_wx(self, *, check_current=False):
         a = self.app
@@ -199,7 +194,7 @@ class MailRecovery:
                     )
         if unresolved:
             self.wx_note = f"{unresolved} 个已绑定微信会话未能读取。请在原账号打开独立窗口并重绑。"
-        a.mail.refresh(inbox_only=True)
+        a.mail.refresh(tasks=False)
 
     async def wx_history(self, reader=None):
         a = self.app
@@ -266,6 +261,6 @@ class MailRecovery:
             last = anchor
         end = prev["baseline"] if prev and anchor and not reached else time.time()
         a.mail.db.progress(*scope, wx.target, end, last, self.wx_note)
-        a.mail.refresh(inbox_only=True)
+        a.mail.refresh(tasks=False)
         if count:
             a.mail._signal.set()

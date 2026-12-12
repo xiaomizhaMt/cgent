@@ -494,6 +494,24 @@ button.text-action:hover, button.log-link:hover, #removePreset:hover, #forgetPro
   font-size: .82em;
 }
 .toolpane button.log-link:hover, #logDialog .log-link:hover { text-decoration: underline; }
+#resetDialog { width: min(432px, 92vw); padding: 22px 24px; }
+#resetTitle { margin: 0; font-size: 18px; }
+#resetDialog p { margin: 12px 0; }
+#resetDialog dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 14px;
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--field);
+  font-size: 13px;
+}
+#resetDialog dt { font-weight: 600; }
+#resetDialog dd { margin: 0; color: var(--quiet); }
+#resetDialog .bar { justify-content: end; margin: 20px 0 0; }
+#resetCancel { background: transparent; }
+#resetCancel:focus-visible { outline: 2px solid var(--focus); }
+#resetSoftware:hover { color: var(--rust); }
 #logDialog { width: min(620px, calc(100vw - 32px)); max-height: 80vh; padding: 0; }
 #logDialog .dialoginside { display: grid; box-sizing: border-box; padding: 16px 20px; max-height: 78vh; grid-template-rows: auto minmax(0, 1fr); }
 .log-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

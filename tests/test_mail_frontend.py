@@ -33,6 +33,8 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
             c.account = (12000, "ws://localhost:3/")
             c.choices = [c.account]
             c.session.started = True
+            c.session.model_label = "本次启动 示例模型.gguf"
+            c.header_resources["enabled"] = False
             c.start = AsyncMock()
             c.add("answer", "演示回答", contextual=False)
             db = c.mail.db
@@ -69,6 +71,7 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                         )
                     ],
                 )
+            db.progress("QQ", "12000", "private", "42000", "测试联系人", ts, "1", "已核对测试记录")
             c.mail.refresh()
             async with async_playwright() as pw:
                 browser = await pw.chromium.launch(executable_path=str(EDGE), headless=True)
@@ -100,6 +103,11 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await page.title(), "桌面助手")
                     self.assertEqual(await page.get_by_role("button", name="拟为消息", exact=True).count(), 0)
                     await page.locator('[data-page="messages"]').click()
+                    coverage = page.locator("#syncCoverage")
+                    self.assertEqual(await coverage.inner_text(), "")
+                    await page.locator("#syncInfo > summary").click()
+                    await coverage.get_by_text("已核对测试记录", exact=False).wait_for()
+                    await page.locator("#syncInfo > summary").click()
                     self.assertEqual(await page.locator("#outgoing,#channel,#target,#draftIncoming,#previewSend,#deliveryBox").count(), 0)
                     self.assertEqual(await page.get_by_role("heading", name="拟写消息", exact=True).count(), 0)
                     await page.locator("#inbox button").first.click()
@@ -171,7 +179,7 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                     body = "请在下周五前交讲稿，参考附件。[file 讲稿模板.docx]"
                     mid = db.append("QQ", "12000", "private", "42000", "测试联系人", "42000", "new",
                                     body, ts + 3, "incoming", True)
-                    c.session.service = AsyncMock()
+                    c.session.service = SimpleNamespace(generate=AsyncMock(), close=AsyncMock(), status=lambda: {})
                     action = dict(source=mid, state="mine", title="提交讲稿", quote="下周五前交讲稿",
                                   deadline="2026-12-18", basis="原文要求下周五前提交", files=[f"{mid}:0"])
                     def decide(messages, options):
@@ -252,6 +260,48 @@ class MessageWorkbenchUI(unittest.IsolatedAsyncioTestCase):
                     await page.locator("#taskContent").get_by_text("通知安排 · 2026-12-14 09:00").wait_for()
                     self.assertEqual(await page.locator("#taskContent .source-event").count(),2)
                     await page.screenshot(path=str(report/"待办改期与两条原文.png"),animations="disabled")
+                    await page.locator("#closeTask").click()
+                    await page.locator("#reviewDetails > summary").click()
+                    await page.set_viewport_size({"width":365,"height":720})
+                    self.assertTrue(await card.evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+                    await page.set_viewport_size({"width":1110,"height":760})
+                    await card.scroll_into_view_if_needed()
+                    await page.screenshot(path=str(report / "待办操作.png"), animations="disabled")
+                    async with c.gate:
+                        await card.get_by_role("button", name="标记取消").click()
+                        await card.wait_for(state="detached")
+                    done = page.locator("#inboxTodos .mail-task", has_text="提交讲稿")
+                    await done.get_by_role("button", name="标记完成").click()
+                    await done.wait_for(state="detached")
+                    await page.locator("#taskFilter").select_option(label="已完成／已取消")
+                    await card.get_by_text("已取消", exact=False).wait_for()
+                    await done.get_by_text("已完成", exact=False).wait_for()
+                    self.assertEqual(await card.get_by_role("button").count(), 1)
+                    await card.get_by_text("查看原文与资料").click()
+                    await page.locator("#taskContent .source-event").first.wait_for()
+                    self.assertEqual(await page.locator("#taskContent .source-event").count(), 2)
+                    await page.locator("#closeTask").click()
+
+                    await page.locator('[data-page="settings"]').click()
+                    await page.locator("#resetSoftware").click()
+                    await page.locator("#resetNext").click()
+                    await page.locator("#resetConfirm").wait_for()
+                    await page.keyboard.press("Escape")
+                    self.assertTrue(c.history)
+                    self.assertTrue(c.mail.todos)
+                    await page.locator("#resetSoftware").click()
+                    await page.screenshot(path=str(report / "重置范围.png"), animations="disabled")
+                    await page.locator("#resetNext").click()
+                    await page.locator("#resetConfirm").wait_for()
+                    await page.screenshot(path=str(report / "重置确认.png"), animations="disabled")
+                    await page.locator("#resetConfirm").click()
+                    await page.locator("#timeline .empty").wait_for()
+                    self.assertEqual(c.history, [])
+                    self.assertEqual(c.mail.todos, [])
+                    self.assertEqual(c.store.reply_persona(), "简洁的测试助理")
+                    await page.locator('[data-page="messages"]').click()
+                    await page.locator("#taskFilter").select_option(label="已完成／已取消")
+                    self.assertEqual(await page.locator("#inboxTodos .mail-task").count(), 0)
                     self.assertFalse(errors, errors)
                 finally:
                     await browser.close()

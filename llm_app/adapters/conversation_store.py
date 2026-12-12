@@ -257,7 +257,7 @@ class ConversationJournal(LongMemory):
                 raise ValueError("原记录不存在或已清空。")
             return dict(row)
 
-    def clear(self):
+    def clear(self, *, forget_notes=False):
         # 老版本留在磁盘上的副本也应在用户明确清空时清除。
         if self.legacy.exists():
             self.legacy.unlink()
@@ -266,7 +266,12 @@ class ConversationJournal(LongMemory):
             db.execute("DELETE FROM messages")
             if self.fts:
                 db.execute("DELETE FROM recall_index")
-            db.execute("UPDATE saved_notes SET source_id=NULL")
+                # FTS5 的普通删除会保留旧分词段。从已清空的内容表重建空索引。
+                db.execute("INSERT INTO recall_index(recall_index) VALUES('rebuild')")
+            if forget_notes:
+                db.execute("DELETE FROM saved_notes")
+            else:
+                db.execute("UPDATE saved_notes SET source_id=NULL")
             db.execute("DELETE FROM display_runs")
             db.execute(
                 "UPDATE memory SET next_id=1,offset=0,notes='',revision=revision+1,batches=0 WHERE singleton=1"

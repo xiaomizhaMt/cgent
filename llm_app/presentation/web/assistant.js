@@ -994,6 +994,7 @@
   async function readState() {
     const last = state?.liveRun;
     const update = await call("state", { since: cursor, instance, runId: last?.id,
+      coverage: area === "messages" && $("syncInfo").open,
       runVersion: last?.version, runSecond: Math.floor(last?.seconds ?? -1) });
     if (!update) {
       queueMicrotask(drainQueue);
@@ -1029,6 +1030,9 @@
     if (!refreshing) refreshing = readState().finally(() => { refreshing = null; });
     return refreshing;
   }
+  $("syncInfo").addEventListener("toggle", () => {
+    if ($("syncInfo").open) sync().catch(e => warn(e.message));
+  });
   let pollTimer = null;
   function schedulePoll(delay) {
     clearTimeout(pollTimer);
@@ -1038,7 +1042,7 @@
       schedulePoll(sending || state?.liveRun ? 220 : 750);
     }, delay);
   }
-  let queue = { rev: -1, items: [], paused: false, mode: "queue" }, queueSignature = "";
+  let queue = { rev: -1, items: [], paused: false, mode: "queue" };
   let submitting = false, imageReads = 0, nextQueueCheck = 0;
   let editingQueuedId = "", dispatchId = "";
   async function queueAction(op, extra = {}) {
@@ -1046,16 +1050,13 @@
     await sync();
   }
   function renderQueue(q) {
-    if (!q || q.rev < queue.rev) return;
+    if (!q || q === queue || q.rev < queue.rev) return;
     queue = q;
     $("sendMode").value = q.mode;
     $("turnQueue").hidden = !q.items.length && !q.paused;
     $("resumeQueue").hidden = !q.paused;
     $("queueTitle").textContent = (q.paused ? "队列已暂停" : "待发送") + (q.items.length ? " · " + q.items.length : "");
     updateSendButton();
-    const sig = JSON.stringify([q.items, q.target, q.reviewing]);
-    if (sig === queueSignature) return;
-    queueSignature = sig;
     const list = $("queueItems");
     list.replaceChildren();
     for (const item of q.items) {
@@ -1148,7 +1149,7 @@
   }
   async function drainQueue() {
     if (submitting || sending || queue.paused || queue.active || !queue.items.length || state?.activeAction
-        || document.querySelector("#dialog[open], #queueEditDialog[open], #queueMenu:popover-open") || performance.now() < nextQueueCheck) return;
+        || document.querySelector("#dialog[open], #resetDialog[open], #queueEditDialog[open], #queueMenu:popover-open") || performance.now() < nextQueueCheck) return;
     const item = queue.items[0];
     const text = item.text;
     dispatchId = item.id;
@@ -1575,25 +1576,77 @@
     const m = await run("memory_compact");
     $("memoryEditStatus").textContent = m.warning || (m.batches > before ? "已更新对话摘要，原文保存在本机。" : "当前没有需要压缩的早期对话。");
   });
+  function clearConversationView() {
+    archiveCursor = archiveId = null;
+    archiveQuery = archiveSelection = "";
+    $("archiveList").replaceChildren();
+    $("historyQuery").value = "";
+    $("archiveDetail").hidden = true;
+    $("archiveText").textContent = "";
+    $("olderRecords").hidden = true;
+    activity.clearImages();
+    pics = [];
+    quotes = [];
+    chips();
+  }
   clicks("clear", async () => {
-    if (
-      confirm(
-        "清空本机聊天原文和滚动摘要？单独保存的长期记忆保留。清空后无法恢复。",
-      )
-    ) {
-      await run("clear");
-      archiveCursor = null;
-      archiveQuery = "";
-      archiveId = null;
-      archiveSelection = "";
-      $("archiveList").replaceChildren();
-      $("historyQuery").value = "";
-      $("archiveDetail").hidden = true;
-      $("archiveText").textContent = "";
-      $("olderRecords").hidden = true;
-      pics = [];
-      quotes = [];
-      chips();
+    if (!confirm("清空本机聊天原文和滚动摘要？单独保存的长期记忆保留。清空后无法恢复。")) return;
+    await run("clear");
+    clearConversationView();
+  });
+  const resetDialog = $("resetDialog");
+  let resetTicket = null, resetting = false;
+  clicks("resetSoftware", () => {
+    $("resetTitle").textContent = "重置软件";
+    $("resetScope").hidden = $("resetNext").hidden = false;
+    $("resetWarning").hidden = $("resetConfirm").hidden = true;
+    resetDialog.showModal();
+  });
+  clicks("resetNext", async () => {
+    $("resetNext").disabled = true;
+    try {
+      resetTicket = await call("reset_software", {op: "prepare"});
+      if (!resetDialog.open) return cancelReset();
+      $("resetTitle").textContent = "确认重置 Cgent？";
+      $("resetScope").hidden = $("resetNext").hidden = true;
+      $("resetWarning").hidden = $("resetConfirm").hidden = false;
+      $("resetCancel").focus();
+    } catch (e) {
+      resetDialog.close();
+      throw e;
+    } finally { $("resetNext").disabled = false; }
+  });
+  function cancelReset() {
+    const key = resetTicket;
+    resetTicket = null;
+    if (key) call("reset_software", {op: "cancel", token: key}).catch(() => {});
+  }
+  resetDialog.oncancel = e => { if (resetting) e.preventDefault(); };
+  resetDialog.onclose = cancelReset;
+  clicks("resetCancel", () => resetDialog.close());
+  clicks("resetConfirm", async () => {
+    if (!resetTicket || resetting) return;
+    const key = resetTicket;
+    resetTicket = null;
+    resetting = $("resetCancel").disabled = $("resetConfirm").disabled = true;
+    $("resetConfirm").textContent = "正在重置…";
+    try {
+      const message = await call("reset_software", {op: "confirm", token: key});
+      if (refreshing) await refreshing.catch(() => {});
+      pendingQuestion = null;
+      for (const id of ["prompt", "queueEditText", "memoryInstruction", "scheduleText", "planChange"])
+        $(id).value = "";
+      $("memoryEditStatus").textContent = $("scheduleStatus").textContent = "";
+      work.reset();
+      board.clearHistory();
+      clearConversationView();
+      await sync();
+      panel("chat");
+      warn(message);
+    } finally {
+      resetting = $("resetCancel").disabled = $("resetConfirm").disabled = false;
+      $("resetConfirm").textContent = "确认重置";
+      resetDialog.close();
     }
   });
   const fields = {

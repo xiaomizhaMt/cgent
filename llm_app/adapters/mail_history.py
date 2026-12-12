@@ -56,6 +56,12 @@ class HistoryPage:
     partial: bool = False
 
 
+@dataclass
+class SyncProgress:
+    cycle_start: float
+    again: bool = False
+
+
 class QQHistory:
     def __init__(self, db, *, page=40, pages=12, clock=time.time):
         self.db, self.page, self.pages, self.clock = db, page, pages, clock
@@ -194,7 +200,7 @@ class QQHistory:
         with self.db.db() as db:
             for mid, (uid, body, stamp, author, raw) in verified.items():
                 rid = -(len(rows) + 1)
-                if retain:
+                if retain and stamp >= self.db.reset_at:
                     key = ("QQ", str(account), target.kind, str(target.number))
                     self.db.append(
                         *key,
@@ -217,11 +223,14 @@ class QQHistory:
                 rows.append(dict(id=rid, remote_id=mid, stamp=stamp, author=author, sender=uid, text=body))
         return rows
 
-    async def sync(self, gateway, account, target, name, alive):
+    async def sync(self, gateway, account, target, name, alive, *, progress=None):
         key = ("QQ", str(account), target.kind, str(target.number))
-        prev = self.db.cursor(*key)
+        with self.db.db() as db:
+            db.execute("BEGIN")
+            prev = self.db.cursor(*key, connection=db)
+            floor = self.db.review_floor("QQ", account, connection=db)
+            checkpoint = self.db.scan_page(key, connection=db)
         now = self.clock()
-        floor = self.db.review_floor("QQ", account)
         if prev:
             baseline = max(prev["baseline"], floor) if floor is not None else prev["baseline"]
         else:
@@ -229,24 +238,30 @@ class QQHistory:
         # OneBot 时间戳通常只有整秒。后一次检查重叠边界秒，靠会话内的消息编号去重。
         lower = math.floor(baseline) if prev and prev["anchor"] else baseline
         anchor = prev["anchor"] if prev else ""
-        checkpoint = self.db.scan_page(key)
         upper = now if not checkpoint else checkpoint["upper"]
         newest = checkpoint["newest"] if checkpoint else ""
         cursor = checkpoint["cursor"] if checkpoint else 0
         count = 0
-        note = "尚未确认历史范围"
-        finished = False
 
-        def save(note, done=False):
+        def save(note, done=False, connection=None):
             if alive():
+                page = (upper, newest, cursor) if cursor and not done else None
                 self.db.finish_scan(
                     key,
                     name,
                     upper if done else baseline,
                     newest if done else anchor,
                     note,
-                    None if done else (upper, newest, cursor) if cursor else None,
+                    page, connection=connection,
                 )
+                if progress is not None:
+                    # 续完旧分页后再补上其上界至今的间隔。停在同一页的失败不循环重试。
+                    if page:
+                        progress.again = not checkpoint or page != (
+                            checkpoint["upper"], checkpoint["newest"], checkpoint["cursor"]
+                        )
+                    else:
+                        progress.again = bool(checkpoint and upper < progress.cycle_start)
 
         action = "get_group_msg_history" if target.kind == "group" else "get_friend_msg_history"
         idfield = "group_id" if target.kind == "group" else "user_id"
@@ -271,8 +286,8 @@ class QQHistory:
                 entries = [_entry(obj,account,target) for obj in raw]
                 entries.sort(key=lambda e: e[0])
                 if not entries:
-                    note = "接口返回空历史，无法确认关闭期间是否有消息"
-                    break
+                    save("接口返回空历史，无法确认关闭期间是否有消息")
+                    return count
                 # 首次获取时记下可核实的最新一条，直到翻到上次边界才推进游标。
                 if not newest:
                     newest = next((m for ts, m, *_ in reversed(entries) if ts <= upper), "")
@@ -299,30 +314,27 @@ class QQHistory:
                                 connection=connection,
                             )
                             added += rid is not None
+                    # 原文和分页位置在同一事务中落盘。只有越过边界时才推进整轮的检查时间。
+                    reached = anchor and any(e[1] == anchor for e in entries)
+                    nxt = int(entries[0][1])
+                    more = False
+                    if reached or entries[0][0] < lower:
+                        note = "已核对至上次记录" if reached else (
+                            "已核对至上次时间边界，旧消息编号未返回" if prev else "已核对至初始时间边界"
+                        )
+                        save(note, True, connection)
+                    elif len(entries) < self.page or not nxt or nxt == int(cursor):
+                        initial = not anchor and bool(newest)
+                        note = "已建立首条基线，此前历史完整性未知" if initial else "已读取接口能返回的记录，未找到上次边界"
+                        save(note, initial, connection)
+                    else:
+                        cursor = nxt
+                        more = True
+                        save("部分完成，重试将继续读取更早记录", connection=connection)
                 count += added
-                if (anchor and any(e[1] == anchor for e in entries)) or entries[0][0] < lower:
-                    finished = True
-                    note = (
-                        "已核对至上次记录"
-                        if anchor and any(e[1] == anchor for e in entries)
-                        else "已核对至上次时间边界，旧消息编号未返回"
-                        if prev
-                        else "已核对至初始时间边界"
-                    )
-                    break
-                nxt = int(entries[0][1])
-                if len(entries) < self.page or not nxt or nxt == int(cursor):
-                    note = "已读取接口能返回的记录，未找到上次边界"
-                    break
-                cursor = nxt
-                note = "部分完成，重试将继续读取更早记录"
-                save(note)
+                if not more:
+                    return count
                 await asyncio.sleep(0)
         except (ValueError, TypeError, RuntimeError, OSError, TimeoutError):
-            note = "历史接口不可用或返回记录无法核对，已保留进度"
-        # 第一轮没有历史锚点但已有少量记录：明确早段未知，下次可从本次最新记录衔接。
-        if not anchor and newest and note == "已读取接口能返回的记录，未找到上次边界":
-            note = "已建立首条基线，此前历史完整性未知"
-            finished = True
-        save(note, finished)
+            save("历史接口不可用或返回记录无法核对，已保留进度")
         return count

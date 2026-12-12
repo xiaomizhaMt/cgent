@@ -46,6 +46,7 @@ class MailDesk:
         self.items = []
         self.todos = []
         self.remaining = 0
+        self._coverage = None
         self._review_scopes = ()
         self._task_lock = asyncio.Lock()
         self.review_task = None
@@ -78,25 +79,35 @@ class MailDesk:
         self._review_scopes = ()
         self.refresh()
 
-    def refresh(self, *, inbox_only=False):
+    @property
+    def coverage(self):
+        # 只有展开补收进度时才按会话查找最新消息编号。
+        if self._coverage is None:
+            self._coverage = self.db.coverage(self.scopes())
+        return self._coverage
+
+    def refresh(self, *, inbox=True, tasks=True, connection=None):
         scopes = self.scopes()
         if tuple(scopes) != self._review_scopes:
             self.db.begin_review(scopes)
-            inbox_only = False
-        # 新消息入库尚未改动待办。复用同一读事务，账号切换和整理完成才重读事项。
-        with self.db.db() as db:
+            inbox = tasks = True
+        # 收件、待办分别更新。无新增事项的整理批次只改变积压数。
+        with self.db.db(connection) as db, db:
             db.execute("BEGIN")
-            items = self.db.recent(scopes, preview=True, connection=db)
-            coverage = self.db.coverage(scopes, connection=db)
             remaining = self.db.unprocessed_count(scopes, connection=db)
-            if not inbox_only:
+            if inbox:
+                items = self.db.recent(scopes, preview=True, connection=db)
+            if tasks:
                 todos = self.db.tasks(scopes, limit=-1, connection=db)
                 candidates = self.db.candidates(scopes, connection=db)
-        if not inbox_only:
+        if inbox:
+            self.items = items
+            self._coverage = None
+        if tasks:
             self.todos = todos
             self.agenda = self.db.agenda(scopes, active=todos)
             self.candidates = candidates
-        self.items, self.coverage, self.remaining = items, coverage, remaining
+        self.remaining = remaining
         self._review_scopes = tuple(scopes)
         self.app.rev += 1
 
@@ -119,7 +130,7 @@ class MailDesk:
             channel, account, kind, target, name, sender, key, text, stamp, direction, addressed, **meta
         )
         if rid is not None:
-            self.refresh(inbox_only=True)
+            self.refresh(tasks=False)
             self._signal.set()
         return rid
 
@@ -178,7 +189,7 @@ class MailDesk:
                                  anchor, "已读取至本次可见消息", connection=connection)
 
         if changed or anchor is not None:
-            self.refresh(inbox_only=True)
+            self.refresh(tasks=False)
         if changed:
             self._signal.set()
         for row in replies:
@@ -214,14 +225,12 @@ class MailDesk:
         tid = t["id"]
         latest = next((e["id"] for e in reversed(t["events"]) if e["action"] != "关联资料"), t["mail_id"])
         row = self.db.source(scopes, latest)
-        context = self.db.follow_context(row)
-        context.update(tasks=[{k: t[k] for k in ("id", "title", "quote", "follow", "deadline_at")}],
-                       file_sources=self.db.conversation_files(row))
+        context = self.db.follow_context(row, focus=t)
         plans = await review_batch(self.model(), [row], context, budget=self.app.cfg.NUM_PREDICT, focus=tid)
         if scopes != self.scopes():
             raise ValueError("账号已切换，请重新打开事项。")
         changed = self.db.supplement_task(scopes, tid, plans)
-        self.refresh()
+        self.refresh(inbox=False)
         return {**self.db.details(scopes, tid), "reviewNote": f"已核对 · 新增 {changed} 项关联或截止建议"}
 
     async def attach_named(self, tid, query, *, chosen=None):
@@ -317,65 +326,68 @@ class MailDesk:
 
     async def process(self, scopes, progress, report, *, background=False, ids=None):
         async with self._task_lock:
-            rows = self.db.pending(scopes, len(ids) if ids is not None else BATCH_SIZE, ids=ids)
-            generation = self._generation
-            def active():
-                return (self.app.session.started and not self.app.closing and all(s in self.scopes() for s in scopes)
-                        and generation == self._generation and (not background or self.auto_tasks))
+            # 整轮复用连接，每组单独提交。等待模型时不持有读写事务。
+            with self.db.db() as db:
+                rows = self.db.pending(scopes, len(ids) if ids is not None else BATCH_SIZE, ids=ids, connection=db)
+                generation = self._generation
+                def active():
+                    return (self.app.session.started and not self.app.closing and all(s in self.scopes() for s in scopes)
+                            and generation == self._generation and (not background or self.auto_tasks))
 
-            def record(*args, **kwargs):
-                entry = report(*args, **kwargs)
-                identity = tuple(self.scopes())
-                previous = self.last_batches if identity == self.batch_scopes else []
-                self.batch_scopes = identity
-                self.last_batches = ([r for r in previous if r["id"] != entry["id"]] + [entry])[-12:]
-                self.app.rev += 1
+                def record(*args, **kwargs):
+                    entry = report(*args, **kwargs)
+                    identity = tuple(self.scopes())
+                    previous = self.last_batches if identity == self.batch_scopes else []
+                    self.batch_scopes = identity
+                    self.last_batches = ([r for r in previous if r["id"] != entry["id"]] + [entry])[-12:]
+                    self.app.rev += 1
 
-            pending = list(batches(rows))
-            while pending and active() and not (background and self.app.gate.locked()):
-                group = pending.pop(0)
-                mids = [r["id"] for r in group]
-                title = f"{group[0]['channel']} · {group[0]['name'] or group[0]['target']} · {len(group)} 条"
-                item = "-".join(map(str, mids))
-                record(title, "正在核对待办、跟进、截止建议和相关文件", status="running", sources=mids, item=item)
-                self.status = f"本轮已整理 {progress['done']} 条 · 正在分析 {title}"
-                plans = []
-                try:
-                    context = self.db.follow_context(group[0])
-                    context["preferences"] = self.preferences()
-                    plans = await review_batch(self.model(), group, context, budget=self.app.cfg.NUM_PREDICT)
-                    if not active():
+                pending = list(batches(rows))
+                while pending and active() and not (background and self.app.gate.locked()):
+                    group = pending.pop(0)
+                    mids = [r["id"] for r in group]
+                    title = f"{group[0]['channel']} · {group[0]['name'] or group[0]['target']} · {len(group)} 条"
+                    item = "-".join(map(str, mids))
+                    record(title, "正在核对待办、跟进、截止建议和相关文件", status="running", sources=mids, item=item)
+                    self.status = f"本轮已整理 {progress['done']} 条 · 正在分析 {title}"
+                    plans = []
+                    try:
+                        context = self.db.follow_context(group[0], connection=db)
+                        context["preferences"] = self.preferences()
+                        plans = await review_batch(self.model(), group, context, budget=self.app.cfg.NUM_PREDICT)
+                        if not active():
+                            if tuple(self.scopes()) == self.batch_scopes:
+                                record(title, "已停止，原文保留在待整理队列。", status="cancelled", sources=mids, item=item)
+                            return 0
+                        with db:
+                            outcomes = self.db.commit_review(group, plans, connection=db)
+                    except asyncio.CancelledError as exc:
                         if tuple(self.scopes()) == self.batch_scopes:
-                            record(title, "已停止，原文保留在待整理队列。", status="cancelled", sources=mids, item=item)
-                        return 0
-                    outcomes = self.db.commit_review(group, plans)
-                except asyncio.CancelledError as exc:
-                    if tuple(self.scopes()) == self.batch_scopes:
-                        paused = exc.args == (INSERT_PAUSE,)
-                        record(title, "插入消息处理后从本批继续。" if paused else "已停止，原文保留在待整理队列。",
-                               status="paused" if paused else "cancelled", sources=mids, item=item)
-                    raise
-                except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
-                    if not active():
-                        return 0
-                    if isinstance(exc, (ReviewFormatError, ValueError)) and len(group) > 1:
-                        mid = len(group) // 2
-                        pending[:0] = [group[:mid], group[mid:]]
-                        record(title, "结果未通过校验，拆分后重新核对。", status="retry", sources=mids, item=item)
-                        continue
-                    for rid in mids:
-                        self.db.defer(rid)
-                    progress["deferred"] += len(group)
-                    reason = ("原文、事项引用或日期未通过校验" if isinstance(exc, (ValueError, ReviewFormatError))
-                              else "本地模型调用未完成（" + type(exc).__name__ + "）")
-                    record(title, reason + "，原文已保留，稍后重试。", status="failed", sources=mids, item=item)
-                else:
-                    progress["done"] += len(outcomes)
-                    record(title, "\n".join(f"#{r['source']}　{r['text']}" for r in outcomes), sources=mids, item=item)
-                self.status = f"本轮已整理 {progress['done']} 条" + (
-                    f" · 延后重试 {progress['deferred']} 条" if progress["deferred"] else "")
-                self.refresh(inbox_only=not plans)
-            return len(rows)
+                            paused = exc.args == (INSERT_PAUSE,)
+                            record(title, "插入消息处理后从本批继续。" if paused else "已停止，原文保留在待整理队列。",
+                                   status="paused" if paused else "cancelled", sources=mids, item=item)
+                        raise
+                    except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
+                        if not active():
+                            return 0
+                        if isinstance(exc, (ReviewFormatError, ValueError)) and len(group) > 1:
+                            mid = len(group) // 2
+                            pending[:0] = [group[:mid], group[mid:]]
+                            record(title, "结果未通过校验，拆分后重新核对。", status="retry", sources=mids, item=item)
+                            continue
+                        with db:
+                            self.db.defer(*mids, connection=db)
+                        progress["deferred"] += len(group)
+                        reason = ("原文、事项引用或日期未通过校验" if isinstance(exc, (ValueError, ReviewFormatError))
+                                  else "本地模型调用未完成（" + type(exc).__name__ + "）")
+                        record(title, reason + "，原文已保留，稍后重试。", status="failed", sources=mids, item=item)
+                    else:
+                        progress["done"] += len(outcomes)
+                        record(title, "\n".join(f"#{r['source']}　{r['text']}" for r in outcomes), sources=mids, item=item)
+                    self.status = f"本轮已整理 {progress['done']} 条" + (
+                        f" · 延后重试 {progress['deferred']} 条" if progress["deferred"] else "")
+                    self.refresh(inbox=False, tasks=bool(plans), connection=db)
+                return len(rows)
 
     def start(self):
         if self._analysis is None or self._analysis.done():
@@ -505,7 +517,7 @@ class MailDesk:
                         count += changed
             if count:
                 self.status = f"本地模型已归并 {count} 个待办条目，可在事项详情查看各条原文。"
-                self.refresh()
+                self.refresh(inbox=False)
         return count
 
     async def lookup(self, query, *, reviewed=False):
@@ -670,7 +682,7 @@ class MailDesk:
                             reason = f"返回 {progress.received} 条，未通过会话、时间或正文核对"
                         note = f"QQ {reason}，本机可查 {len(rows)} 条"
                     if self.collect and fresh:
-                        self.refresh(inbox_only=True)
+                        self.refresh(tasks=False)
                         self._signal.set()
                 except (OSError, ValueError, RuntimeError, TimeoutError) as exc:
                     status = "failed"

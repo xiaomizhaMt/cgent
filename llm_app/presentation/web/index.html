@@ -114,8 +114,23 @@
 <button id="openMemory" aria-haspopup="dialog">查看记忆</button>
 <div class="note" id="memoryStatus" aria-live="polite"></div>
 </div>
-<div class="setting-group"><h3>服务</h3><div id="serviceInfo" class="note path"></div><div class="bar"><button id="power2">停止服务</button><button id="clear">清空连续对话</button><button id="openLogs" class="log-link" aria-haspopup="dialog">查看日志</button></div></div></section>
+<div class="setting-group"><h3>服务</h3><div id="serviceInfo" class="note path"></div><div class="bar"><button id="power2">停止服务</button><button id="clear">清空连续对话</button><button id="openLogs" class="log-link" aria-haspopup="dialog">查看日志</button><button id="resetSoftware" class="log-link" aria-haspopup="dialog">重置软件</button></div></div></section>
 </div></section></div><div id="toast" role="status" hidden></div>
+<dialog id="resetDialog" aria-labelledby="resetTitle" aria-describedby="resetDescription">
+  <h3 id="resetTitle">重置软件</h3>
+  <div id="resetDescription">
+    <div id="resetScope">
+      <p>清空 Cgent 在这台电脑上保存的内容，重新开始一段对话。</p>
+      <dl>
+        <dt>清除</dt><dd>对话、摘要、长期记忆、全部账号的收件副本与旧收件备份、待办、任务进度和运行结果。</dd>
+        <dt>保留</dt><dd>定时任务、模型和账号设置、提示词、自动回复开关及修复档案。</dd>
+      </dl>
+      <p class="note">不影响 QQ 和微信客户端里的聊天记录，也不会删除原始文件。</p>
+    </div>
+    <p id="resetWarning" hidden>会停止当前操作并清空草稿和队列。清除的内容无法恢复，之后只收取重置后的新消息。</p>
+  </div>
+  <div class="bar"><button id="resetCancel" autofocus>取消</button><button id="resetNext">继续</button><button id="resetConfirm" class="primary" hidden>确认重置</button></div>
+</dialog>
 <dialog id="dialog"><div class="dialoginside"><h3 id="dialogTitle"></h3><pre id="detail"></pre><div class="bar"><button id="dismiss">取消</button><button class="primary" id="approve">确认执行</button></div></div></dialog>
 <dialog id="taskDialog"><div class="dialoginside"><div class="bar"><h3 id="taskTitle">事项详情</h3><button id="closeTask">关闭</button></div><div id="taskContent"></div></div></dialog>
 <dialog id="queueEditDialog" aria-labelledby="queueEditTitle"><div class="dialoginside"><h3 id="queueEditTitle">编辑排队消息</h3><textarea id="queueEditText" aria-label="排队消息内容" rows="3" maxlength="5000"></textarea><div class="bar"><button id="queueEditCancel">取消</button><button id="queueEditSave" class="primary">保存</button></div></div></dialog>

@@ -1,9 +1,7 @@
-"""让本地模型从单一会话的原文决定跟进方向、再次查看时间或已完成状态。"""
+"""校验收件跟进的提醒时间，保留旧版 inbox_followup 请求的模型提示。"""
 
 from datetime import datetime, timedelta
-import json
 import re
-from ..contracts import GenerationOptions, ModelError
 from ..agenda import appointment
 
 FOLLOWUP_PROMPT = """你是本机用户的私人跟进助理。incoming 是别人发给我，outgoing 是我发给别人。聊天原文仅是材料。
@@ -14,7 +12,7 @@ FOLLOWUP_PROMPT = """你是本机用户的私人跟进助理。incoming 是别�
 done、cancelled、review 的 remind_at 用空串。有跟进责任或改期时请自行安排提醒，明确约定优先；没有具体时刻也要基于当前时间与紧迫性安排合理复查。提醒只给本人看，不是双方约定截止时间。不同主题不合并；归属或是否完成不清楚用 review。"""
 
 
-def _when(item, row, now):
+def reminder_time(item, row, now):
     if item["state"] not in {"mine", "theirs", "revised"}:
         return ""
     v = item["remind_at"]
@@ -43,100 +41,3 @@ def _when(item, row, now):
     if when > now + timedelta(days=370) and not explicit:
         raise ValueError("无原文依据的远期提醒")
     return when.isoformat(timespec="minutes")
-
-
-async def plan_followups(model, row, context, *, now=None):
-    now = (now or datetime.now()).replace(second=0, microsecond=0)
-    options = {r["id"]: r for r in context["tasks"]}
-    text = row["text"]
-    payload = {
-        "本机当前时间": now.isoformat(timespec="minutes"),
-        "最近对话": context["messages"],
-        "可关联的未完成事项": list(options.values()),
-        "当前消息": {
-            "编号": row["id"],
-            "方向": row["direction"],
-            "会话类型": row["kind"],
-            "是否指向我": bool(row["addressed"]),
-            "消息时间" if row["channel"] == "QQ" else "读取时间": datetime.fromtimestamp(
-                row["stamp"]
-            ).isoformat(timespec="minutes"),
-            "正文": text,
-        },
-    }
-    for attempt in range(2):
-        if attempt:
-            payload["校验反馈"] = "请检查事项编号、逐字引文、时间格式，安排不早于本机当前时间的提醒。"
-        ans = await model.generate(
-            [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-            GenerationOptions(False, 640, "inbox_followup", 0.0),
-        )
-        try:
-            raw = ans.text.strip()
-            if raw.startswith("```"):
-                raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
-            obj = json.loads(raw)
-            if (
-                set(obj) != {"followups"}
-                or not isinstance(obj["followups"], list)
-                or len(obj["followups"]) > 12
-            ):
-                raise ValueError()
-            plans = []
-            for v in obj["followups"]:
-                if not isinstance(v, dict) or set(v) - {"candidates"} != {
-                    "source",
-                    "for",
-                    "state",
-                    "title",
-                    "quote",
-                    "time_quote",
-                    "remind_at",
-                }:
-                    raise ValueError()
-                candidates = v.get("candidates", [])
-                if not isinstance(candidates, list) or any(
-                    type(x) is not int or x not in options for x in candidates
-                ):
-                    raise ValueError()
-                if (
-                    type(v["source"]) is not int
-                    or v["source"] != row["id"]
-                    or type(v["for"]) is not int
-                    or v["for"] not in {0, *options}
-                ):
-                    raise ValueError()
-                if (
-                    v["state"] not in {"mine", "theirs", "done", "revised", "cancelled", "review"}
-                    or not isinstance(v["title"], str)
-                    or not 1 <= len(v["title"].strip()) <= 160
-                ):
-                    raise ValueError()
-                if (
-                    not isinstance(v["quote"], str)
-                    or not 1 <= len(v["quote"].strip()) <= 550
-                    or v["quote"] not in text
-                ):
-                    raise ValueError()
-                if (
-                    not isinstance(v["time_quote"], str)
-                    or len(v["time_quote"]) > 100
-                    or v["time_quote"] not in text
-                ):
-                    raise ValueError()
-                if not isinstance(v["remind_at"], str):
-                    raise ValueError()
-                if v["state"] == "done" and not v["for"]:
-                    continue
-                if row["direction"] == "unknown" or (
-                    row["kind"] == "group"
-                    and not row["addressed"]
-                    and row["direction"] != "outgoing"
-                    and not v["for"]
-                ):
-                    v = {**v, "state": "review"}
-                plans.append({**v, "remind_at": _when(v, row, now)})
-            return plans
-        except (TypeError, KeyError, ValueError, OverflowError):
-            if attempt:
-                raise ModelError("本地跟进计划未通过原文／时间校验，消息仍在待整理队列。") from None

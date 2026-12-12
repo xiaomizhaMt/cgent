@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import tempfile
@@ -7,13 +7,12 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 
 from llm_app.adapters.mail_store import MailStore
-from llm_app.adapters.mail_history import QQHistory
+from llm_app.adapters.mail_history import QQHistory, SyncProgress
 from llm_app.adapters.wechat_desktop import Bubble, WeChatDesktop, bubble_direction
 from llm_app.adapters.windows_desktop import Window
-from llm_app.application.mail_assistant import extract_tasks
-from llm_app.application.followup import plan_followups
+from llm_app.application.inbox_review import review_batch, ReviewFormatError
 from llm_app.agenda import calendar_file, appointment
-from llm_app.contracts import ChatTarget, ModelError, ModelReply
+from llm_app.contracts import ChatTarget, ModelReply
 
 
 class InboxTests(IsolatedAsyncioTestCase):
@@ -103,6 +102,22 @@ class InboxTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.store.details(self.s, tid)["status"], "cancelled")
         self.assertEqual(len(self.store.details(self.s, tid)["events"]), 3)
 
+    def test_manual_cancel_preserves_original_and_closes_reminders_only_for_owner(self):
+        row = self.add("请带上明天的会议资料")
+        tid = self.task(row, "准备会议资料", row["text"])
+        self.store.edit_task(self.s, tid, follow="待我回复", starts="", ends="", remind="2020-01-01T09:00")
+        self.assertIn(tid, self.store.agenda(self.s)["reminders"])
+        with self.assertRaises(ValueError):
+            self.store.cancel([("QQ", "99999")], tid)
+        self.store.cancel(self.s, tid)
+        store = MailStore(self.temp.name)
+        self.assertEqual(store.tasks(self.s), [])
+        self.assertEqual(store.agenda(self.s)["reminders"], [])
+        self.assertEqual(store.tasks(self.s, active=False)[0]["status"], "cancelled")
+        self.assertEqual(store.details(self.s, tid)["events"][0]["text"], row["text"])
+        with self.assertRaises(ValueError):
+            store.complete(self.s, tid)
+
     def test_ambiguous_changes_require_owner_and_cannot_cross_profile(self):
         ids = []
         for name in ["操作系统报告", "数据库报告"]:
@@ -149,20 +164,17 @@ class InboxTests(IsolatedAsyncioTestCase):
     async def test_model_evidence_validation_and_retry(self):
         r = self.add("明天交报告")
         gen = AsyncMock()
-        gen.generate.return_value = ModelReply(
-            json.dumps(
-                {
-                    "tasks": [
-                        dict(source=r["id"], title="交报告", quote="后台改系统", due="", ownership="mine")
-                    ]
-                }
-            ),
-            "",
-            0,
-        )
-        with self.assertRaises(ModelError):
-            await extract_tasks(gen, [r])
+        def response(quote):
+            task = dict(source=r["id"], title="交报告", quote=quote, state="mine")
+            return ModelReply(json.dumps({"seen":[r["id"]], "actions":[task]}), "", 0)
+        gen.generate.side_effect = [response("后台改系统"), response("交报告")]
+        context = self.store.follow_context(r)
+        with self.assertRaises(ReviewFormatError):
+            await review_batch(gen, [r], context)
         self.assertEqual(len(self.store.pending(self.s)), 1)
+        self.store.commit_review([r], await review_batch(gen, [r], context))
+        self.assertEqual(self.store.tasks(self.s)[0]["quote"], "交报告")
+        self.assertFalse(self.store.pending(self.s))
 
     def test_bad_model_result_can_retry_without_blocking_new_mail(self):
         a = self.add("待重新校验的原文")
@@ -174,31 +186,31 @@ class InboxTests(IsolatedAsyncioTestCase):
         self.assertEqual(len(self.store.pending(self.s)), 2)
 
     async def test_local_model_decides_without_keywords_and_closes_from_new_source(self):
-        now = datetime(2026, 12, 7, 10)
+        remind = (datetime.now() + timedelta(hours=2)).isoformat(timespec="minutes")
         r = self.add("成稿由我带到会场。", direction="outgoing")
         fake = AsyncMock()
 
         def answer(plan):
             fake.generate.return_value = ModelReply(
-                json.dumps({"followups": [plan]}, ensure_ascii=False), "", 0
+                json.dumps({"seen": [plan["source"]], "actions": [plan]}, ensure_ascii=False), "", 0
             )
 
-        answer(self.plan(r, "mine", when="2026-12-07T12:15"))
-        plans = await plan_followups(fake, r, self.store.follow_context(r), now=now)
-        self.store.commit([r], [], plans)
+        answer(self.plan(r, "mine", when=remind))
+        plans = await review_batch(fake, [r], self.store.follow_context(r))
+        self.store.commit_review([r], plans)
         tid = self.store.tasks(self.s)[0]["id"]
         d = self.store.details(self.s, tid)
         self.assertEqual(
-            (d["follow"], d["remind"], d["follow_origin"]), ("待我回复", "2026-12-07T12:15", "本地模型")
+            (d["follow"], d["remind"], d["follow_origin"]), ("待我回复", remind, "本地模型")
         )
         self.assertIn("没有约定", d["follow_note"])
-        self.assertEqual(fake.generate.await_args.args[1].purpose, "inbox_followup")
+        self.assertEqual(fake.generate.await_args.args[1].purpose, "inbox_review")
         later = self.add("会场桌面上的成稿就是我带来的。", direction="outgoing")
         context = self.store.follow_context(later)
         self.assertEqual(context["tasks"][0]["id"], tid)
         self.assertEqual(context["messages"][-1]["text"], r["text"])
         answer(self.plan(later, "done", tid, when=""))
-        self.store.commit([later], [], await plan_followups(fake, later, context, now=now))
+        self.store.commit_review([later], await review_batch(fake, [later], context))
         d = self.store.details(self.s, tid)
         self.assertEqual((d["status"], d["remind"]), ("done", ""))
         self.assertEqual(d["events"][-1]["text"], later["text"])
@@ -220,17 +232,19 @@ class InboxTests(IsolatedAsyncioTestCase):
         context = self.store.follow_context(other)
         self.assertFalse(context["tasks"])
         fake = AsyncMock()
-        fake.generate.return_value = ModelReply(
-            json.dumps({"followups": [self.plan(other, "done", tid, when="")]}), "", 0
-        )
-        with self.assertRaises(ModelError):
-            await plan_followups(fake, other, context)
+        for action in (self.plan(other, "done", tid, when=""),
+                       self.plan(other, "review", candidates=[tid], when="")):
+            fake.generate.return_value = ModelReply(
+                json.dumps({"seen":[other["id"]], "actions":[action]}), "", 0
+            )
+            with self.assertRaises(ReviewFormatError):
+                await review_batch(fake, [other], context)
         self.assertEqual(fake.generate.await_count, 2)
         unsure = self.add("材料在这里", channel="微信", direction="unknown")
         fake.generate.return_value = ModelReply(
-            json.dumps({"followups": [self.plan(unsure, "theirs")]}), "", 0
+            json.dumps({"seen":[unsure["id"]], "actions":[self.plan(unsure, "theirs")]}), "", 0
         )
-        plan = await plan_followups(fake, unsure, self.store.follow_context(unsure))
+        plan = await review_batch(fake, [unsure], self.store.follow_context(unsure))
         self.assertEqual((plan[0]["state"], plan[0]["remind_at"]), ("review", ""))
 
     async def test_backfill_restart_page_overlap_cursor_no_resend(self):
@@ -262,22 +276,45 @@ class InboxTests(IsolatedAsyncioTestCase):
         gw = Gateway()
         key = ("QQ", "10000", "private", "20000")
         self.store.progress(*key, "小王", 90002.0, "2", "上次记录")
+        progress = SyncProgress(clock[0])
         await QQHistory(self.store, page=4, pages=1, clock=lambda: clock[0]).sync(
-            gw, 10000, target, "小王", lambda: True
+            gw, 10000, target, "小王", lambda: True, progress=progress
         )
+        self.assertTrue(progress.again)
         self.assertEqual(self.store.cursor(*key)["anchor"], "2")
         self.assertIsNotNone(self.store.scan_page(key))
         db = MailStore(self.temp.name)
         reader = QQHistory(db, page=4, pages=5, clock=lambda: clock[0])
-        await reader.sync(gw, 10000, target, "小王", lambda: True)
+        clock[0] += 300
+        progress = SyncProgress(clock[0])
+        failed = AsyncMock()
+        failed.call_action.side_effect = TimeoutError()
+        await reader.sync(failed, 10000, target, "小王", lambda: True, progress=progress)
+        self.assertFalse(progress.again)
+        await reader.sync(gw, 10000, target, "小王", lambda: True, progress=progress)
+        self.assertTrue(progress.again)
         self.assertEqual(db.cursor(*key)["anchor"], "10")
         self.assertIsNone(db.scan_page(key))
         self.assertIn("上次", db.cursor(*key)["note"])
         n = len(db.recent(self.s))
-        await reader.sync(gw, 10000, target, "小王", lambda: True)
+        await reader.sync(gw, 10000, target, "小王", lambda: True, progress=progress)
+        self.assertFalse(progress.again)
         self.assertEqual(len(db.recent(self.s)), n)
         self.assertTrue(all(r["origin"] == "history" for r in db.recent(self.s)))
         self.assertEqual(set(gw.calls), {"get_friend_msg_history"})
+
+    async def test_failed_page_checkpoint_rolls_back_the_messages_with_it(self):
+        gw = AsyncMock()
+        gw.call_action.return_value = {"messages":[
+            dict(message_id=1, time=self.ts, user_id=20000, raw_message="暂未提交")
+        ]}
+        reader = QQHistory(self.store, clock=lambda: self.ts + 1)
+        peer = ChatTarget("private", 20000)
+        with patch.object(self.store, "finish_scan", side_effect=OSError("写入失败")):
+            with self.assertRaises(OSError):
+                await reader.sync(gw, 10000, peer, "小王", lambda: True)
+        self.assertEqual(self.store.recent(self.s), [])
+        self.assertEqual(await reader.sync(gw, 10000, peer, "小王", lambda: True), 1)
 
     async def test_empty_invalid_or_wrong_account_never_certify_coverage(self):
         gw = AsyncMock()

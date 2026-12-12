@@ -78,6 +78,31 @@ class QueuedTurns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(processed, ["第一条", "改后的第二条", "第三条"])
         self.assertFalse(c.chat_queue.items)
 
+    async def test_poll_does_not_resend_unchanged_quotes_and_coverage_is_lazy(self):
+        c = self.c
+        c.account = (12000, "")
+        await c.execute("queue_submit", {"id":"a","text":"解释这段","quotes":["引用内容"*150]})
+        c.mail.db.progress(*c.mail.scopes()[0], "group", "42000", "测试群", 10, "2", "完成")
+        c.mail.refresh(tasks=False)
+        req = dict(since=-1, coverage=False)
+        with patch.object(c.mail.db, "coverage", wraps=c.mail.db.coverage) as read:
+            first = await c.execute("state", req)
+            self.assertTrue(first["changes"]["chatQueue"]["items"][0]["quotes"])
+            self.assertEqual(first["changes"]["coverage"], [])
+            req.update(instance=first["instance"], since=first["cursor"])
+            c.log("进度变化")
+            changed = await c.execute("state", req)
+            self.assertNotIn("chatQueue", changed["changes"])
+            read.assert_not_called()
+            req.update(since=changed["cursor"], coverage=True)
+            panel = await c.execute("state", req)
+            self.assertEqual(panel["changes"]["coverage"][0]["name"], "测试群")
+            req.update(since=panel["cursor"])
+            await self.action("edit", id="a", text="简要说明")
+            updated = await c.execute("state", req)
+            self.assertEqual(updated["changes"]["chatQueue"]["items"][0]["text"], "简要说明")
+            read.assert_called_once()
+
     async def test_bound_images_and_source_do_not_follow_the_next_draft(self):
         c = self.c
         image = SimpleNamespace(name="first.png", preview="x")
