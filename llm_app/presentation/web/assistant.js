@@ -31,6 +31,8 @@
     paper:
       '<path d="m8.3 12.4 6.1-6.2a3.1 3.1 0 0 1 4.4 4.4l-8 8a4.4 4.4 0 0 1-6.2-6.2l8-8m2 4.5-6.5 6.5a1.3 1.3 0 0 1-1.8-1.8l5.3-5.3"/>',
     up: '<path d="M12 18.9V5.4m-5.5 5.4 5.1-5.1a.6.6 0 0 1 .8 0l5.1 5.1"/>',
+    pause: '<rect x="5.5" y="5.5" width="13" height="13" rx="2" fill="currentColor" stroke="none"/>',
+    resume: '<path d="m8 5 11 7-11 7z" fill="currentColor" stroke="none"/>',
     dock: '<rect x="3.6" y="4.6" width="16.8" height="14.8" rx="3"/><rect x="11.6" y="11.3" width="6.2" height="5.3" rx="1.2"/>',
     expand:
       '<path d="M5.2 10V6.4c0-.7.5-1.2 1.2-1.2H10m4 13.6h3.6c.7 0 1.2-.5 1.2-1.2V14M6 6l4.8 4.8m7.2 7.2-4.8-4.8"/>',
@@ -608,8 +610,7 @@
       : running || queue.items.length || queue.paused ? (queue.mode === "steer" && queue.canGuide && !pics.length ? "引导本轮"
         : queue.mode === "interrupt" && !queue.paused ? "停止本轮，优先发送" : "加入队列") : "发送提问";
     if (b.dataset.action !== action) {
-      b.innerHTML = action === "pause" ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6v12m6-12v12" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>'
-        : action === "resume" ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z" fill="currentColor"/></svg>' : svg("up");
+      b.replaceChildren(iconNode(action === "send" ? "up" : action));
       b.dataset.action = action;
     }
     b.title = label;
@@ -1053,6 +1054,8 @@
       sending = false;
       dispatchId = "";
       pendingQuestion = null;
+      // 最后一帧可能已在 run() 内同步，空增量不会再次触发 render()。
+      updateSendButton();
       await sync();
     }
   }
