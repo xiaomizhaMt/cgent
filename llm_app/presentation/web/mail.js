@@ -397,8 +397,14 @@ window.cgentMail = function ({
       );
       const bar = make("div", undefined, "bar");
       bar.append(btn("查看原文与资料", () => open(t.id)));
-      if (t.status === "open")
-        bar.append(btn("标记完成", () => run("complete_task", { id: t.id })));
+      if (t.status === "open") {
+        const done = btn("标记完成", async () => {
+          done.disabled = true;
+          try { await run("complete_task", { id: t.id }); }
+          catch (e) { done.disabled = false; throw e; }
+        });
+        bar.append(done);
+      }
       box.append(info, bar);
       root.append(box);
     }

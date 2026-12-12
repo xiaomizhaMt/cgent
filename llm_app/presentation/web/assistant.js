@@ -90,6 +90,7 @@
     cacheAccounts = "",
     page = null,
     pics = [],
+    quotes = [],
     toc = 0,
     planToken = null,
     lastSource = "",
@@ -213,6 +214,67 @@
     updateMenu();
   });
 
+  const splitter = $("railResize"), rail = $("rail");
+  let railDrag = null, railSave = 0, preferredWidth;
+  const maxRail = () => Math.min(336, Math.floor(innerWidth * .32));
+  function sizeRail(width) {
+    if (width == null) rail.style.removeProperty("--rail-width");
+    else rail.style.setProperty("--rail-width", width + "px");
+  }
+  new ResizeObserver(() => {
+    if (!rail.offsetWidth || narrow.matches) return;
+    splitter.setAttribute("aria-valuemax", maxRail());
+    splitter.setAttribute("aria-valuenow", rail.offsetWidth);
+  }).observe(rail);
+  function saveRail(width) {
+    sizeRail(width);
+    clearTimeout(railSave);
+    railSave = setTimeout(async () => {
+      try {
+        await call("sidebar", {width, ackOnly: true});
+        preferredWidth = width;
+      } catch (e) {
+        if (!railDrag) sizeRail(preferredWidth);
+        warn(e.message);
+      }
+    }, 150);
+  }
+  splitter.onpointerdown = e => {
+    if (e.button || !e.isPrimary || narrow.matches) return;
+    stopRailMotion();
+    railDrag = {id: e.pointerId, start: e.clientX, width: rail.offsetWidth};
+    splitter.setPointerCapture(e.pointerId);
+    document.body.classList.add("resizing-rail");
+  };
+  splitter.onpointermove = e => {
+    if (railDrag?.id !== e.pointerId) return;
+    const width = Math.round(railDrag.width + e.clientX - railDrag.start);
+    sizeRail(Math.max(172, Math.min(maxRail(), width)));
+  };
+  function finishResize(save) {
+    if (!railDrag) return;
+    const {id, width} = railDrag;
+    railDrag = null;
+    document.body.classList.remove("resizing-rail");
+    if (splitter.hasPointerCapture(id)) splitter.releasePointerCapture(id);
+    if (save && !narrow.matches && rail.offsetWidth !== width) saveRail(rail.offsetWidth);
+    else sizeRail(preferredWidth);
+  }
+  splitter.onpointerup = e => finishResize(e.pointerId === railDrag?.id);
+  splitter.onlostpointercapture = () => finishResize(false);
+  splitter.ondblclick = () => saveRail(null);
+  splitter.onkeydown = e => {
+    if (e.key === "Escape") return finishResize(false);
+    if (e.key === "Enter") return saveRail(null);
+    const step = e.shiftKey ? 32 : 8;
+    const width = {ArrowLeft: rail.offsetWidth - step, ArrowRight: rail.offsetWidth + step,
+      Home: 172, End: maxRail()}[e.key];
+    if (width != null) {
+      e.preventDefault();
+      saveRail(Math.max(172, Math.min(maxRail(), width)));
+    }
+  };
+
   const clicks = (id, fn) => {
     $(id).onclick = async () => {
       try {
@@ -314,9 +376,32 @@
       work.web(ans.page);
     else if (typeof ans === "string" && navigation === navRevision) warn(ans);
   });
+  function addQuote(text) {
+    if (!text || quotes.includes(text)) return $("prompt").focus();
+    if (quotes.length >= 8 || quotes.join("").length + text.length > 12000)
+      return warn("最多引用 8 段文字，合计不超过 12000 个字符。");
+    if (!$("workTray").hidden) work.hide(false);
+    quotes.push(text);
+    chips();
+    $("prompt").focus();
+  }
   function chips() {
     const e = $("contextRow");
     e.replaceChildren();
+    for (const text of quotes) {
+      const chip = make("span", undefined, "chip source-chip quote-chip");
+      const label = make("span", text, "source-name"), remove = make("button", undefined, "chip-remove");
+      label.title = text;
+      remove.setAttribute("aria-label", "移除引用 " + text.slice(0, 30));
+      remove.append(iconNode("close"));
+      remove.onclick = () => {
+        quotes = quotes.filter(q => q !== text);
+        chips();
+        $("prompt").focus();
+      };
+      chip.append(label, remove);
+      e.append(chip);
+    }
     if (lastSource) {
       const c = make("span", undefined, "chip source-chip");
       c.append(iconNode("doc"), make("span", lastSource, "source-name"));
@@ -364,15 +449,17 @@
       e.append(c);
     });
     updateBudget(state);
+    paintBudget();
   }
+  const conversation = window.cgentConversation({$, make, call, run, panel, warn, addQuote});
   const activity = window.cgentActivity({
     make,
     iconNode,
+    stream: conversation.stream,
     timeline: () => $("timeline"),
     openSource: (id) => board.original(id).catch((e) => warn(e.message)),
   });
   const { disclosure, liveView } = activity;
-  const conversation = window.cgentConversation({$, make, call, run, panel, warn});
   function sourceLinks(node, text) {
     if (!node || !/查看(?:事项|消息) #\d+ 原文/.test(text)) return;
     const fragment = document.createDocumentFragment();
@@ -473,6 +560,13 @@
         m.kind === "user" ? "你" : m.kind === "tool" ? "工具" : "助手";
       line.setAttribute("aria-label", who);
       const col = make("div", undefined, "turn-content");
+      if (m.kind === "user") {
+        for (const text of m.run?.quotes || []) {
+          const q = make("blockquote", text, "turn-quote");
+          q.title = text;
+          col.append(q);
+        }
+      }
       if (m.run) {
         const result =
           m.kind === "tool" && m.run.steps?.length && m.text === m.run.label
@@ -610,11 +704,11 @@
   function updateSendButton() {
     const offlineRequest = /修复|修好|自检|检查|诊断|排查|恢复|处理/.test($("prompt").value);
     const hasDraft = !!$("prompt").value.trim() || pics.length > 0;
-    const running = sending || queue.active || ["turn", "selection_help", "work_resume", "schedule_create", "memory_adjust", "memory_compact"].includes(state?.activeAction);
+    const running = sending || queue.running;
     const action = !hasDraft && queue.paused ? "resume" : !hasDraft && running ? "pause" : "send";
     const b = $("sendBtn");
     const label = action === "pause" ? "暂停本轮和队列" : action === "resume" ? "继续队列"
-      : running || queue.items.length || queue.paused ? (queue.mode === "steer" && queue.canGuide && !pics.length ? "引导本轮"
+      : running || queue.items.length || queue.paused ? (queue.mode === "steer" && queue.target ? "插入本轮"
         : queue.mode === "interrupt" && !queue.paused ? "停止本轮，优先发送" : "加入队列") : "发送提问";
     if (b.dataset.action !== action) {
       b.replaceChildren(iconNode(action === "send" ? "up" : action));
@@ -695,7 +789,7 @@
   let budgetKey = "", budget = null, actualUsage = "", pinnedBudget = false, budgetTimer = null;
   function paintBudget() {
     if (!budget) return;
-    const used = budget.base + tokenEncoder.encode($("prompt").value).length;
+    const used = budget.base + tokenEncoder.encode(quotes.join("\n") + $("prompt").value).length;
     const left = Math.max(0,budget.window-used), pct = Math.min(100,Math.round(used*100/budget.window));
     const fmt = n => n.toLocaleString("zh-CN");
     const percent = used>0 && 100*used<budget.window ? "<1%" : pct + "%";
@@ -784,6 +878,10 @@
     if (s.schedules) renderSchedules(s.schedules);
     if (s.provider) renderProvider(s.provider);
     if (!sidebarPending) sidebarCollapsed = s.sidebarCollapsed === true;
+    if (preferredWidth === undefined) {
+      preferredWidth = Number.isInteger(s.sidebarWidth) ? s.sidebarWidth : null;
+      sizeRail(preferredWidth);
+    }
     updateMenu();
     if (!layoutPending) updateLayout(s.mode);
     $("lamp").className = s.started ? "on" : "";
@@ -955,7 +1053,7 @@
     $("resumeQueue").hidden = !q.paused;
     $("queueTitle").textContent = (q.paused ? "队列已暂停" : "待发送") + (q.items.length ? " · " + q.items.length : "");
     updateSendButton();
-    const sig = JSON.stringify([q.items, q.active]);
+    const sig = JSON.stringify([q.items, q.target, q.reviewing]);
     if (sig === queueSignature) return;
     queueSignature = sig;
     const list = $("queueItems");
@@ -963,7 +1061,7 @@
     for (const item of q.items) {
       const row = make("div", undefined, "queued-turn");
       const value = make("span", item.text, "queued-text");
-      value.title = [item.text, ...item.images, item.source].filter(Boolean).join("\n");
+      value.title = [item.text, ...(item.quotes || []), ...item.images, item.source].filter(Boolean).join("\n");
       const action = (glyph, label, title = label) => {
         const b = make("button", undefined, "queue-action");
         b.type = "button";
@@ -972,11 +1070,13 @@
         b.append(iconNode(glyph));
         return b;
       };
-      const guide = action("steer", item.canGuide ? "引导本轮" : "移到队首",
-        item.canGuide ? "把这条消息插入当前回复" : "安排为下一条消息");
-      guide.append(document.createTextNode(item.canGuide ? "引导" : "下一条"));
-      guide.disabled = !item.canGuide && item.id === q.items[0].id;
-      guide.onclick = () => queueAction(item.canGuide ? "guide" : "first", { id: item.id, active: q.active }).catch(e => warn(e.message));
+      const insert = !!q.target && !item.resumeReview;
+      const guide = action("steer", insert ? "插入" : "移到队首",
+        !insert ? "安排为下一条消息" : item.canGuide ? "插入当前回复，保留已完成的工具步骤"
+        : q.reviewing ? "先处理这条消息，再继续整理收件" : "下一步优先处理，保留当前工具的进度");
+      guide.append(document.createTextNode(insert ? item.inserted ? "已插入" : "插入" : "下一条"));
+      guide.disabled = insert ? item.inserted : item.id === q.items[0].id;
+      guide.onclick = () => queueAction(insert ? "insert" : "first", { id: item.id, target: q.target }).catch(e => warn(e.message));
       const remove = action("trash", "移除排队消息");
       remove.onclick = () => queueAction("remove", { id: item.id }).catch(e => warn(e.message));
       const more = action("more", "更多操作");
@@ -993,8 +1093,11 @@
         ($("queueFirst").disabled ? $("queueEdit") : $("queueFirst")).focus();
       };
       row.append(iconNode("queue", "queue-mark"), value);
+      if (item.quotes?.length) row.append(make("small", item.quotes.length + " 段引用", "note"));
       if (item.images.length) row.append(make("small", item.images.length + " 张图", "note"));
-      row.append(guide, remove, more);
+      if (!item.resumeReview) row.append(guide);
+      row.append(remove);
+      if (!item.resumeReview) row.append(more);
       list.append(row);
     }
   }
@@ -1027,12 +1130,13 @@
         await queueAction($("sendBtn").dataset.action, { active: queue.active || dispatchId });
       return;
     }
-    const draft = $("prompt").value;
+    const draft = $("prompt").value, attached = [...quotes];
     submitting = true;
     updateSendButton();
     try {
-      const q = await call("queue_submit", { id: crypto.getRandomValues(new Uint32Array(4)).join("-"), text });
+      const q = await call("queue_submit", { id: crypto.getRandomValues(new Uint32Array(4)).join("-"), text, quotes: attached });
       if ($("prompt").value === draft) $("prompt").value = "";
+      quotes = quotes.filter(q => !attached.includes(q));
       pics = [];
       chips();
       renderQueue(q);
@@ -1050,12 +1154,13 @@
     dispatchId = item.id;
     sending = true;
     schedulePoll(0);
-    pendingQuestion = {
+    pendingQuestion = item.resumeReview ? null : {
       kind: "user",
       text,
+      run: { quotes: item.quotes },
       base: state?.history?.at(-1)?.id || 0,
     };
-    history([...(state?.history || []), pendingQuestion]);
+    if (pendingQuestion) history([...(state?.history || []), pendingQuestion]);
     updateSendButton();
     try {
       const value = await run("turn", { queued: item.id });
@@ -1182,6 +1287,7 @@
     if (state?.started) {
       await run("stop", {ackOnly: true});
       pics = [];
+      quotes = [];
       work.reset();
       chips();
     } else {
@@ -1341,8 +1447,15 @@
     $("messageReplyPreset").focus();
   });
   clicks("saveReplyPreset", async () => {
-    await run("message_preset", { text: $("messageReplyPreset").value });
-    $("replyPresetState").textContent = "已保存，下次拟稿或自动回复时生效";
+    const button = $("saveReplyPreset"), field = $("messageReplyPreset"), text = field.value;
+    button.disabled = true;
+    try {
+      await run("message_preset", { text });
+      if (field.value.trim() === text.trim())
+        $("replyPresetState").textContent = "已保存，下次拟稿或自动回复时生效";
+    } finally {
+      button.disabled = false;
+    }
   });
   for (const [id, act] of [
     ["collectMail", "collect_mail"],
@@ -1479,6 +1592,7 @@
       $("archiveText").textContent = "";
       $("olderRecords").hidden = true;
       pics = [];
+      quotes = [];
       chips();
     }
   });

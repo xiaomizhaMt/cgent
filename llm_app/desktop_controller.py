@@ -139,12 +139,14 @@ class Controller:
         except (OSError, sqlite3.Error) as exc:
             self.log("本机收件保存失败 · " + type(exc).__name__)
 
-    def add(self, kind, text, *, contextual=None):
+    def add(self, kind, text, *, contextual=None, quotes=()):
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
         if contextual is None:
             contextual = not bool(self.providers.remote)
         rid = self.journal.append(kind, text, stamp, contextual=contextual)
         self.history = (self.history + [dict(id=rid, kind=kind, text=text, time=stamp)])[-120:]
+        if quotes:
+            self.record_run(rid, {"quotes": list(quotes)})
         self.memory_status["total"] += 1
         self.rev += 1
         return rid
@@ -469,6 +471,7 @@ class Controller:
             mode=self.prefs.get("mode", "full"),
             corner=self.prefs.get("corner", "br"),
             sidebarCollapsed=self.prefs.get("sidebar_collapsed", False) is True,
+            sidebarWidth=self.prefs.get("sidebar_width"),
             headerResources=self.header_resources,
             busy=self.busy,
             wx=self.tools.wechat.target,
@@ -544,7 +547,7 @@ class Controller:
 
     async def turn(self, text, *, entry=None):
         images = list(entry.images if entry is not None else self.tools.images)
-        source = entry.source if entry is not None else self.tools.source
+        source = entry.material() if entry is not None else self.tools.source
         if images and self.live_run:
             self.live_run.image_count = len(images)
             self.live_run.images = [dict(name=i.name, preview=i.preview, key=getattr(i, "key", ""))
@@ -582,11 +585,18 @@ class Controller:
             cmd = explicit_preference(text)
         if cmd and SECRET.search(text):
             raise ValueError("不要把密码、令牌或密钥写入长期记忆。")
-        goal = work_request(text) if not cmd and not schedule_request(text) else ""
+        scheduling = schedule_request(text)
+        goal = work_request(text) if not cmd and not scheduling else ""
         previous_draft = self.work_plan.previous_draft(text) if not images and not cmd else None
         private_request = request_kind(text)
-        before = self.add("user", text, contextual=False if cmd or private_request or goal or previous_draft else None)
+        quotes = entry.quotes if entry else ()
+        before = self.add("user", text, quotes=quotes,
+                          contextual=False if cmd or private_request or goal or previous_draft else None)
         self.recalled = []
+        reminder = self.schedules.task_reminder(text, quotes)
+        if reminder:
+            self.add("tool", reminder, contextual=False)
+            return {"message": reminder}
         if goal:
             if images:
                 with step("查看图片"):
@@ -649,15 +659,16 @@ class Controller:
         if previous_draft:
             with self.chat_queue.steering(entry):
                 return await self.work_plan.revise(text, previous_draft)
-        if (not private_request and may_use_chat_tool(text) and not qq_support_intent(text)
-                and not inbox_query(text) and not schedule_request(text)):
+        support = qq_support_intent(text)
+        query = inbox_query(text)
+        if not private_request and not scheduling and not support and not query and may_use_chat_tool(text):
             private_request = await pick_chat_tool(self.mail.model(),text)
-        if private_request and not schedule_request(text):
+        if private_request and not scheduling:
             prior = self.mail.previous_research(self.mail.scopes()) if private_request == "capability" or "直接调用" in text else None
             if private_request == "capability" and not prior:
                 answer = self.mail.capabilities()
             else:
-                question, clues = text, ""
+                question, clues = text, "\n".join(quotes)
                 if prior and (
                     private_request == "capability" or "直接调用" in text):
                     question = prior["question"]
@@ -678,7 +689,6 @@ class Controller:
             self.latest_draft = answer
             self.add("answer", answer, contextual=False)
             return {"message":answer}
-        support = qq_support_intent(text)
         if support:
             with step("检查 QQ 连接" if support == "diagnose" else "诊断与恢复 QQ 连接"):
                 result = await self.qq_repair.run(text, support)
@@ -695,13 +705,12 @@ class Controller:
             return {"panel": "messages", "task": self.mail.db.details(self.mail.scopes(), int(evidence[1]))}
         if text in {"/定时", "查看定时任务", "我的定时任务"}:
             return {"panel": "schedules"}
-        if schedule_request(text):
+        if scheduling:
             job = await self.schedules.create(text)
             times = "、".join(job.get("times", []))
             result = f"已安排「{job['title']}」{('，执行时刻 ' + times) if times else ''}，下次运行于 {datetime.fromtimestamp(job['next']):%Y-%m-%d %H:%M}。可在「定时任务」查看或暂停。"
             self.add("tool", result)
             return {"message": result}
-        query = inbox_query(text)
         if query:
             with step(
                 "查询本机收件记录", (query.channel or "QQ 和微信") + " · " + (query.period or "所有日期")
@@ -967,10 +976,16 @@ class Controller:
         if name == "context_preview":
             return await asyncio.to_thread(self.context_preview,d.get("vision") is True)
         if name == "sidebar":
-            collapsed = d.get("collapsed")
-            if type(collapsed) is not bool:
-                raise ValueError("侧栏开关需要布尔值。")
-            self.settings(sidebar_collapsed=collapsed)
+            if "width" in d:
+                width = d["width"]
+                if width is not None and (type(width) is not int or not 172 <= width <= 336):
+                    raise ValueError("侧栏宽度应在 172 到 336 像素之间。")
+                self.settings(sidebar_width=width)
+            else:
+                collapsed = d.get("collapsed")
+                if type(collapsed) is not bool:
+                    raise ValueError("侧栏开关需要布尔值。")
+                self.settings(sidebar_collapsed=collapsed)
             return None if d.get("ackOnly") is True else self.snapshot()
         if name == "hardware_sample":
             async with self.hardware_lock:
@@ -998,6 +1013,17 @@ class Controller:
             return None
         if self.closing:
             raise ValueError("正在停止。")
+        # 这两种本地写入都在服务循环内同步完成，不占用模型，也不替换正在运行的任务。
+        if name == "message_preset":
+            value = d.get("text")
+            if not isinstance(value, str) or len(value) > 2000:
+                raise ValueError("提示词最多 2000 个字符。")
+            self.settings(message_reply_preset=value.strip())
+            return True
+        if name == "complete_task":
+            self.mail.db.complete(self.mail.scopes(), d["id"])
+            self.mail.refresh()
+            return None
         if name == "auto_reply":
             enable = d.get("enabled")
             if type(enable) is not bool:
@@ -1247,6 +1273,7 @@ class Controller:
                         op = "stop" if self.computer.active else "dismiss"
                         await self.computer.command(op, self.computer.job["id"])
                     self.journal.clear()
+                    self.schedules.pending_reminder = None
                     self.memory_status = self.journal.info()
                     self.memory_issue = ""
                     self.context_meter = {}
@@ -1319,12 +1346,6 @@ class Controller:
                     return None
                 if name == "qq_retry":
                     return self.retry_qq()
-                if name == "message_preset":
-                    value = d.get("text")
-                    if not isinstance(value, str) or len(value) > 2000:
-                        raise ValueError("提示词最多 2000 个字符。")
-                    self.settings(message_reply_preset=value.strip())
-                    return True
                 if name == "collect_mail":
                     self.mail.collect = d.get("enabled") is True
                     self.settings(collect_messages=self.mail.collect)
@@ -1336,7 +1357,13 @@ class Controller:
                     self.mail._signal.set()
                     return None
                 if name == "review_tasks":
-                    return await self.mail.review()
+                    cursor = queued_entry.review if queued_entry else None
+                    result = await self.mail.review(cursor=cursor)
+                    if cursor and cursor.query and not result.get("deferred"):
+                        result["note"] = await self.mail.lookup(cursor.query, reviewed=True)
+                    if cursor or result.get("deferred"):
+                        self.add("tool", result["note"], contextual=False)
+                    return result
                 if name == "retry_sync":
                     if not self.mail.collect:
                         raise ValueError("请先启用本机收件。")
@@ -1430,10 +1457,6 @@ class Controller:
                     )
                 if name == "delivery_preview":
                     return await self.delivery.preview(d)
-                if name == "complete_task":
-                    self.mail.db.complete(self.mail.scopes(), d["id"])
-                    self.mail.refresh()
-                    return None
                 if name == "clear_mail":
                     scopes = self.mail.scopes()
 

@@ -105,6 +105,26 @@ def clock_request(text):
     return ("weekdays" if "工作日" in prefix[1] else "daily", sorted(slots), rest.lstrip(" ，,"))
 
 
+def time_choice(text):
+    """只接受一个独立时刻，用于回答上一步的时间确认。"""
+    if len(text) > 48 or not any(ch in text for ch in ":：点时"):
+        return None
+    value = re.sub(r"^(?:那就|就定在|就选|改成|改到|就)", "", text.strip())
+    value = re.sub(r"(?:就(?:可以|行|好)|可以|吧|即可|就够了)?了?[。！!～~]*$", "", value).strip()
+    if not _CLOCK.fullmatch(value):
+        return None
+    try:
+        clock = clock_request("每天" + value)
+        return clock[1][0] if clock else None
+    except ValueError:
+        return None
+
+
+def task_reminder_request(text):
+    return bool(re.search(r"(?:前一[天日晚]|提前一[天晚])(?:的)?(?:早上|上午|下午|晚上|傍晚)?(?:请|帮我)?提醒我[。！! ]*$", text)
+                and not re.search(r"不要|不用|取消|如何|怎么|如果|/search", text))
+
+
 def explicit_inbox_plan(text, now):
     clock = clock_request(text)
     if not clock:

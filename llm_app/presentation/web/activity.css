@@ -160,8 +160,27 @@ details[open] > summary.fold-toggle > .fold-caret {
 .fold-body {
   margin: 3px 0 7px 9px;
   padding: 2px 0 2px 15px;
-  border-left: 1px solid var(--activity-line);
+  border-left: 1px solid transparent;
+  border-image: linear-gradient(to bottom, transparent, var(--activity-line) min(10px, 23%),
+    var(--activity-line) max(55%, 100% - 34px), transparent) 1;
   min-width: 0;
+}
+/* 只在当前步骤的短标签上扫光，状态更新与动效相互独立。 */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  #liveTurn .in-progress > summary > .fold-label,
+  #liveTurn .in-progress > .fold-body > .run-step > small:last-child,
+  #planProgress[data-status="running"] #planStage {
+    width: fit-content;
+    background: linear-gradient(105deg, var(--activity) 36%, var(--ink) 47%,
+      color-mix(in srgb, var(--muted) 50%, var(--paper)) 51%, var(--activity) 61%) 100% 0 / 260% 100%;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: run-sheen 2.3s ease-in-out infinite;
+  }
+  @keyframes run-sheen {
+    0% { background-position: 100% 0; }
+    78%, 100% { background-position: 0 0; }
+  }
 }
 .fold-body > :first-child {
   margin-top: 0;

@@ -144,7 +144,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.quote-chip::before {
+  content: "“";
+  color: var(--rust);
+  font: 600 22px/1 Georgia, serif;
+  height: 14px;
+}
+.turn-quote {
+  margin: 0 0 7px;
+  border-inline-start: 2px solid var(--rust);
+  padding-left: 10px;
+  font-size: 13px;
+  color: var(--quiet);
+  white-space: pre-wrap;
+  max-height: 6em;
+  overflow: auto;
+}
 .chip-remove {
+  flex: none;
   display: grid;
   place-items: center;
   width: 24px;

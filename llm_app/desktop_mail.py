@@ -2,20 +2,32 @@
 
 import asyncio
 from contextlib import nullcontext
+from dataclasses import dataclass, field
 import time
 import re
 from datetime import datetime
 from pathlib import Path
 
 from .adapters.mail_store import MailStore
-from .activity import step
+from .activity import INSERT_PAUSE, step
 from .contracts import ChatTarget
 from .application.chat_sources import answer_from_sources, choose_target, normalize, relevant_rows, earlier_history, same_conversation
 from .adapters.mail_history import HistoryPage
 from .application.mail_assistant import draft_reply
 from .application.inbox_review import BATCH_SIZE, ReviewFormatError, batches, review_batch
+from .application.inbox_query import InboxQuery
 from .application.task_grouping import group_tasks
 from .mail_materials import file_candidates
+
+
+@dataclass
+class ReviewCursor:
+    scopes: list
+    ids: list
+    generation: int
+    query: InboxQuery | None = None
+    offset: int = 0
+    progress: dict = field(default_factory=lambda: dict(done=0, deferred=0))
 
 
 class MailDesk:
@@ -36,6 +48,7 @@ class MailDesk:
         self.remaining = 0
         self._review_scopes = ()
         self._task_lock = asyncio.Lock()
+        self.review_task = None
         self._analysis = self._respond = None
         self._signal = asyncio.Event()
         self._replies = asyncio.Queue(maxsize=8)
@@ -336,9 +349,11 @@ class MailDesk:
                             record(title, "已停止，原文保留在待整理队列。", status="cancelled", sources=mids, item=item)
                         return 0
                     outcomes = self.db.commit_review(group, plans)
-                except asyncio.CancelledError:
+                except asyncio.CancelledError as exc:
                     if tuple(self.scopes()) == self.batch_scopes:
-                        record(title, "已停止，原文保留在待整理队列。", status="cancelled", sources=mids, item=item)
+                        paused = exc.args == (INSERT_PAUSE,)
+                        record(title, "插入消息处理后从本批继续。" if paused else "已停止，原文保留在待整理队列。",
+                               status="paused" if paused else "cancelled", sources=mids, item=item)
                     raise
                 except (RuntimeError, ValueError, OSError, TimeoutError) as exc:
                     if not active():
@@ -377,7 +392,9 @@ class MailDesk:
                 continue
             # 合并连续来信。正在与用户交互时优先前台；提取失败保留原文和未处理标志。
             runtime = self.app.session.qq
-            if self.app.gate.locked() or (runtime and runtime.chat and runtime.chat.replying):
+            queue = self.app.chat_queue
+            if (self.app.gate.locked() or (queue.items and not queue.paused)
+                    or (runtime and runtime.chat and runtime.chat.replying)):
                 await asyncio.sleep(1)
                 self._signal.set()
                 continue
@@ -399,28 +416,50 @@ class MailDesk:
                 await asyncio.sleep(60)
                 self._signal.set()
 
-    async def review(self, channel=None, *, follow=None):
+    async def review(self, channel=None, *, follow=None, query=None, cursor=None):
         if tuple(self.scopes()) != self._review_scopes:
             self.refresh()
-        recovery = getattr(self.app, "recovery", None)
-        if recovery and channel != "微信":
-            await recovery.catch_up()
-        scopes = [s for s in self.scopes() if not channel or s[0] == channel]
-        self.db.retry_pending(scopes)
-        ids = self.db.review_ids(scopes)
-        progress = dict(done=0, deferred=0)
+        if cursor is None:
+            recovery = getattr(self.app, "recovery", None)
+            if recovery and channel != "微信":
+                await recovery.catch_up()
+            scopes = [s for s in self.scopes() if not channel or s[0] == channel]
+            self.db.retry_pending(scopes)
+            cursor = ReviewCursor(scopes, self.db.review_ids(scopes), self._generation, query)
+        if cursor.generation != self._generation or not all(s in self.scopes() for s in cursor.scopes):
+            raise ValueError("收件范围已变化，本次整理已停止。")
+        if asyncio.current_task() is not getattr(self.app, "active", None):
+            return await self._review_batches(cursor, follow)
+        # 仅前台整理会被插入打断。补收、已提交的批次和其他工具都不重跑。
+        queue = self.app.chat_queue
+        if not queue.inserting():
+            self.review_task = asyncio.create_task(self._review_batches(cursor, follow))
+            try:
+                return await self.review_task
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling() or self.app.closing:
+                    raise
+            finally:
+                self.review_task = None
+        queue.defer_review(cursor)
+        self.status = f"已整理 {cursor.progress['done']} 条，插入消息处理后继续。"
+        return {"note": self.status, "deferred": True}
+
+    async def _review_batches(self, cursor, follow):
+        scopes, ids, progress = cursor.scopes, cursor.ids, cursor.progress
         with step("整理收件", f"本次待核对 {len(ids)} 条 · 按会话分批") as report:
             if not ids:
                 report("收件队列", "当前没有待整理的原文。")
-            for start in range(0, len(ids), 32):
+            while cursor.offset < len(ids):
                 if not all(s in self.scopes() for s in scopes):
                     raise ValueError("收件账号已切换，本次整理已停止。")
-                await self.process(scopes, progress, report, ids=ids[start:start+32])
+                await self.process(scopes, progress, report, ids=ids[cursor.offset:cursor.offset+32])
+                cursor.offset += 32
         merged = await self.consolidate(scopes)
         tasks = self.db.tasks(scopes, limit=-1)
         if follow:
             tasks = [t for t in tasks if t["follow"] == follow]
-        pending = self.db.unprocessed_count([s for s in self.scopes() if not channel or s[0] == channel])
+        pending = self.db.unprocessed_count(scopes)
         return {
             "tasks": tasks,
             "follow": follow,
@@ -469,10 +508,12 @@ class MailDesk:
                 self.refresh()
         return count
 
-    async def lookup(self, query):
+    async def lookup(self, query, *, reviewed=False):
         scopes = [s for s in self.scopes() if not query.channel or s[0] == query.channel]
-        if query.organize and query.tasks:
-            await self.review(query.channel)
+        if query.organize and query.tasks and not reviewed:
+            result = await self.review(query.channel, query=query)
+            if result.get("deferred"):
+                return result["note"]
         total, pending, rows = self.db.inbox_lookup(
             scopes,
             query.interval(),

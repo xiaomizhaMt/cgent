@@ -83,11 +83,18 @@ class AutomaticSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(backend.calls[-1][0][-1]["content"], "解释函数的参数")
 
     async def test_greeting_and_private_lookup_skip_the_web_decision(self):
-        for text in ("你好", "查看qq的聊天", "不要联网，帮我改写这段话"):
+        for text in ("你好", "查看qq的聊天", "不要联网，帮我改写这段话", "20:00就可以",
+                     "就定在晚上八点吧", "这个在前一天晚上提醒我", "好的"):
             answerer, backend, _, search = fixture(plan="invalid")
             await answerer.answer(messages(text), text=text)
             self.assertEqual(len(backend.calls), 1)
             self.assertEqual(search.queries, [])
+
+    async def test_time_in_a_web_question_is_not_a_confirmation(self):
+        answerer, _, _, search = fixture()
+        text = "帮我联网查一下今晚 20:00 的天气"
+        await answerer.answer(messages(text), text=text)
+        self.assertEqual(len(search.queries), 1)
 
     async def test_manual_search_bypasses_even_an_invalid_decider(self):
         answerer, backend, _, search = fixture(plan="invalid")

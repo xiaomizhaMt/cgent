@@ -2,7 +2,7 @@ import asyncio
 import json
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -141,6 +141,33 @@ class QueuedTurns(unittest.IsolatedAsyncioTestCase):
         await self.action("mode", mode="steer")
         self.assertEqual(c.chat_queue.view()["mode"], "steer")
 
+    async def test_insert_while_tool_busy_keeps_order_and_does_not_replay_tool(self):
+        c = self.c
+        entered, release = asyncio.Event(), asyncio.Event()
+        engine = AsyncMock()
+        engine.generate.return_value = ModelReply("完成", "", 0)
+
+        async def answer(messages, **kwargs):
+            entered.set()
+            await release.wait()
+            return await generate_final(engine, messages)
+
+        c.session.answerer = SimpleNamespace(answer=AsyncMock(side_effect=answer))
+        await self.submit("a", "整理要点")
+        first = asyncio.create_task(c.execute("turn", {"queued": "a"}))
+        await asyncio.wait_for(entered.wait(), 3)
+        await self.submit("b", "下一轮")
+        for key, text in (("c", "简短一点"), ("d", "附上摘要")):
+            state = await self.submit(key, text)
+            await self.action("insert", id=key, target=state["target"])
+        release.set()
+        await asyncio.wait_for(first, 3)
+        c.session.answerer.answer.assert_awaited_once()
+        engine.generate.assert_awaited_once()
+        self.assertEqual(engine.generate.await_args.args[0][-1]["content"],
+                         "整理要点\n\n用户补充要求\n简短一点\n\n用户补充要求\n附上摘要")
+        self.assertEqual([i.id for i in c.chat_queue.items], ["b"])
+
     async def test_twice_daily_inbox_is_one_job_and_survives_reopen(self):
         c = self.c
         with patch.object(c.mail, "model", side_effect=AssertionError("不需要规划推理")):
@@ -156,6 +183,73 @@ class QueuedTurns(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(query.period, "")
         self.assertEqual(len(again.schedules.data["events"]), 1)
         self.assertEqual((job["kind"], job["channel"], job["times"]), ("inbox", "全部", ["10:00", "22:00"]))
+
+    async def test_insert_during_inbox_resumes_only_uncommitted_mail_and_settings_stay_available(self):
+        c = self.c
+        c.account = (12000, "")
+        c.mail.auto_tasks = False
+        c.mail.refresh()
+        db, scopes = c.mail.db, c.mail.scopes()
+        stamp = datetime.now().timestamp()
+        ids = [db.append("QQ", "12000", "private", str(n), "资料", "", str(n), "整理材料",
+                         stamp + n - 42000, "incoming", True) for n in range(42000, 42003)]
+        db.commit([db.source(scopes, ids[0])], [dict(source=ids[0], title="整理材料", quote="整理材料",
+                                                      due="", ownership="mine")])
+        c.mail.refresh()
+        tid = c.mail.todos[0]["id"]
+        entered, processed = asyncio.Event(), []
+        c.session.answerer = SimpleNamespace(answer=AsyncMock(return_value=ModelReply("先回答", "", 0)))
+
+        async def review(model, group, context, **kw):
+            processed.append(group[0]["id"])
+            if len(processed) == 2:
+                entered.set()
+                await asyncio.Future()
+            return []
+
+        with patch.object(c.recovery, "catch_up", AsyncMock()) as catch_up, patch.object(c.mail, "model"), \
+                patch("llm_app.desktop_mail.review_batch", side_effect=review):
+            job = asyncio.create_task(c.execute("review_tasks", {}))
+            await asyncio.wait_for(entered.wait(), 3)
+            await c.execute("complete_task", {"id": tid})
+            await c.execute("message_preset", {"text": " 简短回答 "})
+            self.assertEqual(c.store.reply_persona(), "简短回答")
+            self.assertEqual(c.mail.todos, [])
+            self.assertIs(c.active, job)
+            view = await self.submit("b", "插入的问题")
+            with self.assertRaises(ValueError):
+                await self.action("insert", id="b", target="stale")
+            await self.action("insert", id="b", target=view["target"])
+            self.assertTrue((await asyncio.wait_for(job, 3))["deferred"])
+            self.assertEqual(c.history[-1]["run"]["steps"][-1]["status"], "paused")
+            self.assertEqual((await c.execute("turn", {"queued": "b"}))["message"], "先回答")
+            continuation, = c.chat_queue.view()["items"]
+            self.assertTrue(continuation["resumeReview"])
+            await c.execute("turn", {"queued": continuation["id"]})
+            self.assertEqual(processed, [ids[1], ids[2], ids[2]])
+            self.assertEqual(c.mail.remaining, 0)
+            self.assertFalse(c.chat_queue.items)
+            self.assertFalse(db.tasks(scopes))
+            catch_up.assert_awaited_once()
+
+    async def test_quoted_reminder_needs_owner_time_and_live_task(self):
+        c = self.c
+        now = datetime.now()
+        day = now.date() + timedelta(days=3)
+        c.mail.todos = [dict(id=5, title="交实验报告", scheduled_for=f"{day}T09:00")]
+        c.session.answerer = SimpleNamespace(answer=AsyncMock(side_effect=AssertionError("无需普通模型判断")))
+        await c.execute("queue_submit", {"id":"a", "quotes":["交实验报告"], "text":"这个在前一天晚上提醒我"})
+        result = await c.execute("turn", {"queued":"a"})
+        self.assertIn("几点提醒", result["message"])
+        self.assertEqual(c.schedules.view()["jobs"], [])
+        await c.execute("turn", {"text":"20:00就可以"})
+        job, = c.store.load("schedules", {})["jobs"]
+        self.assertEqual((job["kind"], job["repeat"]), ("reminder", "once"))
+        self.assertEqual(datetime.fromtimestamp(job["next"]), datetime.fromisoformat(f"{day-timedelta(days=1)}T20:00"))
+        await c.execute("turn", {"text":"交实验报告这个在前一天晚上提醒我"})
+        c.mail.todos = []
+        self.assertIn("未创建", (await c.execute("turn", {"text":"晚上八点"}))["message"])
+        self.assertEqual(len(c.schedules.view()["jobs"]), 1)
         for hour, wanted in [(8, "11 10:00"), (10, "11 22:00"), (17, "11 22:00"), (22, "12 10:00")]:
             local = datetime(2026, 12, 11, hour)
             j = explicit_inbox_plan(REQUEST, local)

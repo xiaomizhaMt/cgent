@@ -1,6 +1,6 @@
 "use strict";
 
-window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
+window.cgentConversation = function ({ $, make, call, run, panel, warn, addQuote }) {
   const preference = $("themeMode"), system = matchMedia("(prefers-color-scheme: dark)");
   function applyTheme() {
     const theme = preference.value === "system" ? (system.matches ? "dark" : "light") : preference.value;
@@ -28,7 +28,7 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
     }
     if (pending.size) flush();
   }, {root: $("timeline"), rootMargin: "420px 0px"});
-  let formatting = false;
+  let formatting = false, streamTimer = 0, latest = null;
   async function flush() {
     if (formatting) return;
     formatting = true;
@@ -40,8 +40,12 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
         const result = await call("format_answers", {rows});
         const list = $("timeline");
         const nearEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 75;
-        for (const [node, {id}] of group) {
-          if (!node.isConnected || !result?.[id]) continue;
+        for (const [node, {id, text}] of group) {
+          if (!node.isConnected) continue;
+          if (!result?.[id]) {
+            if (!id) node.textContent = text;
+            continue;
+          }
           // 只有本地 Markdown 渲染器返回的受限标记可进入此模板。
           const parsed = make("template");
           parsed.innerHTML = result[id];
@@ -50,20 +54,61 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
             table.replaceWith(scroll);
             scroll.append(table);
           }
-          node.classList.add("formatted");
-          node.replaceChildren(parsed.content);
+          if (id || !node.classList.contains("formatted")) {
+            node.classList.add("formatted");
+            node.replaceChildren(parsed.content);
+            continue;
+          }
+          // 只替换仍在变化的段落。保留已排好表格的选区和横向阅读位置。
+          const children = [...parsed.content.children];
+          for (const [i, next] of children.entries()) {
+            const prev = node.children[i];
+            if (!prev) node.append(next);
+            else if (!prev.isEqualNode(next)) {
+              const left = prev.scrollLeft;
+              prev.replaceWith(next);
+              if (left) next.scrollLeft = left;
+            }
+          }
+          while (node.children.length > children.length) node.lastElementChild.remove();
         }
         if (nearEnd) list.scrollTop = list.scrollHeight;
       }
     } catch {
       // 外部旧版宿主或缺少渲染依赖时仍可阅读和保存完整原文。
-      pending.clear();
+      if (latest?.node.isConnected) {
+        latest.node.classList.remove("formatted");
+        latest.node.textContent = latest.text;
+      }
     } finally { formatting = false; }
   }
+  const markdown = /(?:^|\n)\s*(?:>|#{1,6}\s|[-+*]\s|\d+[.)]\s|\||:?-+\s*\|)|\*{1,2}|\x60|~~|\$[^$]+\$|\\[\[(]|\]\(|\n\s*\n/;
   function format(node, row) {
-    if (!node || !row.id || !/(?:^|\n)\s*(?:>|#{1,6}\s|[-+*]\s|\d+[.)]\s|\|)|\*{1,2}|\x60|~~|\$[^$]+\$|\\[\[(]|\]\(|\n\s*\n/.test(row.text)) return;
+    if (!node || !row.id || !markdown.test(row.text)) return;
     waiting.set(node, {id: row.id, text: row.text});
     visibleAnswers.observe(node);
+  }
+  // 合并流式帧，复用离线 Markdown 渲染器。纯文本与计时更新无需调用宿主。
+  function stream(node, text) {
+    if (!node) {
+      clearTimeout(streamTimer);
+      streamTimer = 0;
+      latest = null;
+      return;
+    }
+    if (latest?.node === node && latest.text === text) return;
+    if (!node.classList.contains("formatted") && !markdown.test(text)) {
+      node.textContent = text;
+      return;
+    }
+    latest = {node, text};
+    if (streamTimer) return;
+    streamTimer = setTimeout(() => {
+      streamTimer = 0;
+      if (!latest?.node.isConnected) return;
+      pending.set(latest.node, {id: 0, text: latest.text});
+      flush();
+    }, node.classList.contains("formatted") ? Math.min(1200, 300 + text.length / 40) : 0);
   }
   function unwatch(article) {
     const node = article.querySelector(".utterance");
@@ -146,29 +191,40 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
 
   const selection = $("selectionMenu");
   let quote = "";
-  function selected(value, anchor) {
+  function selected(value, anchor, preview = false) {
     quote = value.trim();
-    if (!quote || quote.length > 12000) return;
-    $("selectionPreview").textContent = quote.slice(0,150);
+    if (!quote) return;
+    if (quote.length > 12000) return warn("请选择不超过 12000 个字符的内容。");
+    $("selectionPreview").textContent = preview ? quote.slice(0,150) : "";
     popoverAt(selection, anchor);
   }
   window.cgentSelect = text => {
     panel("chat");
-    if (text) selected(text, $("prompt").getBoundingClientRect());
+    if (text) selected(text, $("prompt").getBoundingClientRect(), true);
     else {
       $("prompt").focus();
       warn("当前应用没有提供可读取的选区。");
     }
   };
-  document.addEventListener("mouseup", event => {
-    if (!event.target.closest("#timeline, #workBody, #taskContent") || event.button !== 0) return;
+  function showSelection(event) {
+    if (event.target.closest("textarea,input,select,#selectionMenu")) return;
     const range = window.getSelection();
     if (!range?.isCollapsed && range?.rangeCount) {
-      const rect = range.getRangeAt(0).getBoundingClientRect();
-      if ($("taskDialog").open) $("taskDialog").append(selection);
-      else $("chat").append(selection);
-      selected(range.toString(), rect);
+      const text = range.toString(), region = range.getRangeAt(0);
+      const root = range.anchorNode.parentElement?.closest("#timeline,#workBody,#taskDialog,#inboxTodos,#mailMatches,#inbox,#scheduleEvents");
+      if (!root || !root.contains(range.focusNode) || !text.trim()) return;
+      const anchor = [...region.getClientRects()].find(r => r.width && r.bottom > 0) || region.getBoundingClientRect();
+      (root.closest("dialog") || document.body).append(selection);
+      selected(text, anchor);
     }
+  }
+  // 等选区拖拽产生的 click 结束，否则 WebView 会把刚打开的浮层当作外部点击关闭。
+  document.addEventListener("mouseup", e => {
+    if (e.button === 0 && !window.getSelection()?.isCollapsed)
+      requestAnimationFrame(() => showSelection(e));
+  });
+  document.addEventListener("keyup", e => {
+    if (e.shiftKey && e.key.startsWith("Arrow")) showSelection(e);
   });
   for (const button of selection.querySelectorAll("button")) {
     button.onclick = async () => {
@@ -176,6 +232,11 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
       selection.hidePopover();
       if ($("taskDialog").open) $("taskDialog").close();
       panel("chat");
+      if (button.id === "quoteSelection") {
+        window.getSelection()?.removeAllRanges();
+        addQuote(text);
+        return;
+      }
       try { await run("selection_help", {op:button.textContent, text}); }
       catch (e) { warn(e.message); }
     };
@@ -269,5 +330,5 @@ window.cgentConversation = function ({ $, make, call, run, panel, warn }) {
     $("queueState").textContent = q?.waiting ? "推理等待 " + q.waiting + " 项 · 后台 " + q.background + " 项" : "";
     plan(s.workPlan);
   }
-  return {format, unwatch, preview, timing, update};
+  return {format, stream, unwatch, preview, timing, update};
 };

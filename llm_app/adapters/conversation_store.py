@@ -109,8 +109,8 @@ class ConversationJournal(LongMemory):
     def recent_bytes(self, cp, before, budget):
         rows = []
         with self._db() as db:
-            for rid, kind, value in db.execute(
-                """SELECT id,kind,CASE WHEN id=? THEN substr(text,?+1) ELSE text END
+            for kind, value in db.execute(
+                """SELECT kind,CASE WHEN id=? THEN substr(text,?+1) ELSE text END
                 FROM messages WHERE contextual=1 AND id>=? AND id<? ORDER BY id DESC""",
                 (cp.next_id, cp.offset, cp.next_id, before),
             ):

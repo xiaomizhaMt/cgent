@@ -1,12 +1,13 @@
 """桌面进程持有的定时任务；最小化继续，退出停止，重开合并错过的轮次。"""
 
 import asyncio
+import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 from .activity import observer, step
 from .application.inbox_query import InboxQuery
-from .application.schedules import advance, explicit_inbox_plan, plan_schedule
+from .application.schedules import advance, explicit_inbox_plan, plan_schedule, task_reminder_request, time_choice
 from .contracts import GenerationOptions
 
 
@@ -18,6 +19,7 @@ class ScheduleDesk:
         self.loop = self.active = None
         self.running = ""
         self._view = None
+        self.pending_reminder = None
 
     def save(self):
         self._view = None
@@ -56,12 +58,54 @@ class ScheduleDesk:
             with step("用本地模型安排定时任务") as report:
                 plan = await plan_schedule(self.app.mail.model(), text, now=now)
                 report("时间表", f"{plan['title']} · 下次 {datetime.fromtimestamp(plan['next']):%Y-%m-%d %H:%M}")
+        return self._save_new(plan, text)
+
+    def _save_new(self, plan, text):
         plan.update(
             id=uuid4().hex, status="active", scopes=dict(self.app.mail.scopes()), last="", request=text
         )
         self.data["jobs"].append(plan)
-        self.save()
+        try:
+            self.save()
+        except Exception:
+            self.data["jobs"].pop()
+            raise
         return plan
+
+    def task_reminder(self, text, quotes=()):
+        """相对日期只从当前账号的待办取，确认只对紧接着的主人输入有效。"""
+        pending, self.pending_reminder = self.pending_reminder, None
+        if task_reminder_request(text):
+            material = "\n".join((text, *quotes))
+            ids = set(re.findall(r"(?:待办|事项)\s*#(\d+)", material))
+            matches = [t for t in self.app.mail.todos
+                       if (str(t["id"]) in ids if ids else t["title"] in material)]
+            if len(matches) != 1 or not matches[0]["scheduled_for"]:
+                return "未设置提醒。请引用一项有安排时间的待办，或写明待办编号、提醒日期和时间。"
+            task = matches[0]
+            day = datetime.fromisoformat(task["scheduled_for"]).date() - timedelta(days=1)
+            self.pending_reminder = (task["id"], task["scheduled_for"], day, self.app.mail.scopes())
+            return f"「{task['title']}」的前一天是 {day}。几点提醒你？可以回复“20:00”。"
+        if quotes or not (slot := time_choice(text)):
+            return None
+        if not pending:
+            # 旧版文字回复可能提出了时间，但没有建立可确认的本机任务。
+            last = next((m["text"] for m in reversed(self.app.history[:-1]) if m["kind"] == "user"), "")
+            if task_reminder_request(last):
+                return "没有可确认的提醒，本次未创建任务。请重新引用待办并说明提醒要求。"
+            return None
+        tid, scheduled, day, scopes = pending
+        task = next((t for t in self.app.mail.todos if t["id"] == tid), None)
+        if not task or scopes != self.app.mail.scopes() or task["scheduled_for"] != scheduled:
+            return "待办或账号已变化，未创建提醒。请重新选择待办。"
+        at = datetime.fromisoformat(f"{day}T{slot}").timestamp()
+        if at <= time.time():
+            return "这个时刻已过，未创建提醒。"
+        title = task["title"]
+        plan = dict(title=title[:75], instruction=title + " · " + scheduled.replace("T", " "),
+                    kind="reminder", channel="全部", repeat="once", minutes=0, first=at, next=at)
+        self._save_new(plan, text)
+        return f"已设置「{title}」的单次提醒，时间为 {day} {slot}。可在「定时任务」查看。"
 
     async def action(self, key, op):
         job = next((j for j in self.data["jobs"] if j["id"] == key), None)
@@ -88,6 +132,7 @@ class ScheduleDesk:
             self.app.faults.watch(self.loop, "定时任务调度")
 
     async def stop(self):
+        self.pending_reminder = None
         if self.loop:
             self.loop.cancel()
         if self.active:

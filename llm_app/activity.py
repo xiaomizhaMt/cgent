@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from uuid import uuid4
 
 observer = ContextVar("cgent_display_observer", default=None)
+INSERT_PAUSE = "pause_for_insert"
 
 
 def emit(event, **values):
@@ -53,8 +54,11 @@ def step(label, detail=""):
         return data
     try:
         yield record
-    except asyncio.CancelledError:
-        emit("ended", key=key, ok=False, cancelled=True)
+    except asyncio.CancelledError as exc:
+        if exc.args == (INSERT_PAUSE,):
+            emit("ended", key=key, ok=True, status="paused")
+        else:
+            emit("ended", key=key, ok=False, cancelled=True)
         raise
     except BaseException:
         emit("ended", key=key, ok=False)
@@ -79,6 +83,7 @@ class RunActivity:
         self.first_count = 1
         self.backend_rate = False
         self.steps = []
+        self._display_steps = None
         self.context_usage = None
         self.elapsed = None
         self.timing = {}
@@ -96,6 +101,8 @@ class RunActivity:
         if self.status != "running":
             return
         self.version += 1
+        if event in {"step", "step_record", "ended"}:
+            self._display_steps = None
         now = time.monotonic()
         if event == "model":
             if self.model_started is not None:
@@ -171,11 +178,15 @@ class RunActivity:
     def finish(self, status):
         self.elapsed = time.monotonic() - self.started
         self.status = status
+        self._display_steps = None
         for s in self.steps:
             if s["status"] == "running":
                 s.update(status=status, seconds=round(time.monotonic() - s["begin"], 2))
 
     def view(self, *, live=False):
+        # 步骤记录按整组替换。流式 token 与计时更新可沿用上一帧的只读副本。
+        if self._display_steps is None:
+            self._display_steps = [{k: v for k, v in s.items() if k != "begin"} for s in self.steps]
         data = dict(
             label=self.label,
             model=self.model,
@@ -183,7 +194,7 @@ class RunActivity:
             seconds=round(self.elapsed if self.elapsed is not None else time.monotonic() - self.started, 2),
             rate=round(self.rate, 1) if self.rate is not None else None,
             tokens=self.tokens,
-            steps=[{k: v for k, v in s.items() if k != "begin"} for s in self.steps],
+            steps=self._display_steps,
         )
         if live:
             data["images"] = self.images

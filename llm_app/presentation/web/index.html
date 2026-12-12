@@ -8,6 +8,7 @@
 <div class="footrail"><div class="local"><i id="lamp"></i><span id="localState">正在启动</span></div>
 <button id="qqIndicator" class="channel-state" type="button" title="查看所选 QQ 账号与补收进度"><span id="qqIndicatorText">QQ 状态</span></button>
 <div id="modelSmall">本机模型</div><button id="power"><span id="powerLabel">停止服务</span></button></div></aside>
+<div id="railResize" role="separator" aria-label="调整侧栏宽度" aria-controls="rail" aria-orientation="vertical" aria-valuemin="172" tabindex="0" title="拖动调整侧栏宽度，双击恢复默认"></div>
 <section id="main"><header class="pywebview-drag-region"><span id="headerToggleSlot" class="toggle-slot"><button type="button" id="menu" class="icon" title="收起菜单栏" aria-label="收起菜单栏" aria-controls="rail" aria-expanded="true"></button></span><span id="titleGroup"><span class="compact-brand"><img class="brandmark" src="data:image/png;base64,__CGENT_LOGO__" alt="">桌面助手</span><strong id="heading" role="heading" aria-level="1">对话</strong></span>
 <span class="spacer"></span><div id="headerResources" class="hardware-strip" role="group" aria-label="本机硬件占用" hidden></div><span id="topModel" class="stat model-tag"></span><span id="statePill" class="stat">本机</span>
 <button type="button" id="layoutBtn" class="icon" title="吸附到最近的屏幕角落" aria-label="吸附到最近的屏幕角落">▣</button>
@@ -34,7 +35,7 @@
 <div id="timingPopover" popover="auto" role="region" aria-label="推理耗时"></div>
 <div id="selectionMenu" popover="auto" role="group" aria-label="划词助手">
   <p id="selectionPreview"></p>
-  <button>翻译</button><button>解释</button><button>总结</button>
+  <div class="selection-actions"><button type="button" id="quoteSelection" title="添加到当前会话">添加到对话</button><span aria-hidden="true"></span><button>翻译</button><button>解释</button><button>总结</button></div>
 </div>
 <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" multiple hidden></section>
 <dialog id="imageViewer" aria-labelledby="imageTitle"><div class="image-viewer-head"><strong id="imageTitle"></strong><button type="button" id="imageScale">实际大小</button><button type="button" id="imageClose" aria-label="关闭图片预览">关闭</button></div><div id="imageCanvas" tabindex="0" aria-label="图片查看区域"><img id="largeImage" alt=""></div></dialog>

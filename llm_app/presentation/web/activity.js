@@ -1,6 +1,6 @@
 "use strict";
 // 展示记录只消费已有事件，任何展开、收起或预览操作都不会重新执行工具。
-window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
+window.cgentActivity = function ({ make, iconNode, timeline, openSource, stream }) {
   const originals = new Map(), viewer = document.getElementById("imageViewer"),
     large = document.getElementById("largeImage"), scale = document.getElementById("imageScale");
   let objectUrl = "";
@@ -41,6 +41,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
   });
   const flags = {
     running: "运行中",
+    paused: "已暂停",
     done: "完成",
     cancelled: "已取消",
     failed: "失败",
@@ -100,7 +101,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
     } else {
       action = (running ? "正在" : "已") + label;
     }
-    if (["failed","cancelled","empty","partial"].includes(s.status))
+    if (["failed","cancelled","paused","empty","partial"].includes(s.status))
       action = label + " · " + flags[s.status];
     return { glyph, action };
   }
@@ -157,7 +158,9 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       );
       if (s.label !== "查看图片" || !r.images?.length || s.status === "failed")
         body.push(block);
-      group.append(row("step-" + s.key, "run-steps", action, glyph, body));
+      const part = row("step-" + s.key, "run-steps", action, glyph, body);
+      if (live && s.status === "running") part.classList.add("in-progress");
+      group.append(part);
     }
     if (group !== parent && group.childElementCount)
       parent.append(row("plan", "run-steps", "任务计划 · " + (flags[r.status] || "执行记录"), "schedules", [group]));
@@ -166,7 +169,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       parent.append(
         row(
           "thought",
-          "run-thought",
+          thinking ? "run-thought in-progress" : "run-thought",
           thinking ? "正在思考" : "已完成思考",
           "thought",
           [make("pre", r.thought)],
@@ -210,6 +213,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
     const root = timeline(),
       old = document.getElementById("liveTurn");
     if (!r) {
+      if (old) stream(null);
       old?.remove();
       lastFrame = null;
       return;
@@ -222,7 +226,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
     // 流式增量复用未变化的步骤和图片。只有文字、速度或耗时有变化时，直接更新对应节点。
     if (prior && prior.steps === r.steps && prior.images === r.images && prior.imageCount === r.imageCount &&
         prior.thoughtDone === r.thoughtDone && !!prior.thought === !!r.thought && !!prior.text === !!r.text) {
-      if (r.text && r.text !== prior.text) old.querySelector(".utterance").textContent = r.text;
+      if (r.text && r.text !== prior.text) stream(old.querySelector(".utterance"), r.text);
       if (r.thought && r.thought !== prior.thought) old.querySelector(".run-thought pre").textContent = r.thought;
       updateMetrics(old.querySelector(".run-meta"), r, true);
       old.dataset.version = r.version;
@@ -245,6 +249,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
           continue;
         }
         if (node.tagName !== "DETAILS") {
+          if (node.dataset.part === "text") continue;
           if (prev.textContent !== node.textContent)
             prev.textContent = node.textContent;
           if (prev.title !== node.title) prev.title = node.title;
@@ -252,6 +257,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
         }
         const label = node.querySelector(".fold-label").textContent,
           prior = prev.querySelector(".fold-label");
+        prev.classList.toggle("in-progress", node.classList.contains("in-progress"));
         if (prior.textContent !== label) prior.textContent = label;
         const after = node.querySelector(".fold-body"),
           before = prev.querySelector(".fold-body");
@@ -288,6 +294,8 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       if (old) old.replaceWith(art);
       else root.append(art);
     }
+    if (r.text) stream(root.querySelector("#liveTurn .utterance"), r.text);
+    else if (prior?.text) stream(null);
     if (near) root.scrollTop = root.scrollHeight;
   }
   function decorate(details) {
