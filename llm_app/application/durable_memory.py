@@ -34,10 +34,22 @@ def explicit_preference(text):
         r"[?？\n]|(?:可以吗|好不好|能不能|另外|顺便)|(?:发送给|执行命令|密码|密钥)", s
     ):
         return None
-    m = re.fullmatch(r"(?:以后(?:请|都|默认)|我的(?:长期)?偏好是|这个项目的规则是)(.{2,180})", s)
+    m = re.fullmatch(
+        r"(?:(?:纠正一下|更正一下|改一下)[，,：:]?\s*)?"
+        r"(?:(?:以后|今后|下次)(?:请|都|默认)?|我的(?:长期)?偏好是|这个项目的规则是)(.{2,180})", s
+    )
     if not m:
         return None
     body = m[1].strip(" ·：:，,")
+    if re.search(r"(?:每天|每周|定时|提醒我|帮我发|自动回复|运行命令|打开文件)", body):
+        return None
+    if re.search(r"群聊|课程群|群通知|群里|消息|待办|代办|收件|通知|发布人|截止", body):
+        topic = re.split(r"[，,。]|优先|尽量|只看|改成|改为|应该|必须", body, maxsplit=1)[0]
+        return ("save", "收件偏好 · " + (topic or body)[:48], body)
+    if s.startswith(("下次", "今后", "以后")) and not re.search(
+        r"请|默认|优先|希望|喜欢|记得|习惯|用|尽量|都|别再|改成|避免|不要", body + s[:4]
+    ):
+        return None
     key = (
         "回答语言"
         if re.fullmatch(

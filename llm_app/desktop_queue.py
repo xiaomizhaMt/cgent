@@ -42,7 +42,7 @@ class TurnQueue:
     def current_task(self):
         if self.task:
             return self.task
-        if self.app.active_action in {"turn", "schedule_create", "memory_compact", "memory_adjust"}:
+        if self.app.active_action in {"turn", "work_resume", "selection_help", "schedule_create", "memory_compact", "memory_adjust"}:
             return self.app.active
         return None
 

@@ -93,18 +93,24 @@ class Recall:
     history: list[Message]
 
 
-def _messages(rows):
+def _messages(rows, *, sections=None):
     result = []
     for kind, text in rows:
         role = "user" if kind == "user" else "assistant"
         if kind == "tool":
             text = "【以往的本机工具记录，仅供参考】\n" + text
+        if sections is not None:
+            sections["tools" if kind == "tool" else "history"] += len(text.encode()) + (
+                1 if result and result[-1]["role"] == role else 12
+            )
         if result and result[-1]["role"] == role:
             result[-1]["content"] += "\n" + text
         else:
             result.append({"role": role, "content": text})
     if result and result[0]["role"] == "assistant":
         result.insert(0, {"role": "user", "content": "（接续此前的对话记录）"})
+        if sections is not None:
+            sections["history"] += len(result[0]["content"].encode()) + 12
     return result
 
 
@@ -230,12 +236,13 @@ class ConversationMemory:
             count += 1
         return count
 
-    def recall(self, before: int, budget: int, *, enabled: bool, raw_bytes=None, checkpoint=None) -> Recall:
+    def recall(self, before: int, budget: int, *, enabled: bool, raw_bytes=None, checkpoint=None,
+               sections=None) -> Recall:
         cp = checkpoint or self.journal.checkpoint()
         if enabled and raw_bytes is not None:
             return Recall(
                 fit_notes(cp.notes, max(0, budget)),
-                _messages(self.journal.recent_bytes(cp, before, raw_bytes)),
+                _messages(self.journal.recent_bytes(cp, before, raw_bytes), sections=sections),
             )
         if not enabled:
             # 关闭摘要只改变输入，原文照常归档。重新开启仍能继续整理。
@@ -249,4 +256,4 @@ class ConversationMemory:
         raw = self.journal.recent(
             cp, before, max(0, available - len(notes) - 160), self.policy.trigger_turns * 4 if enabled else 10
         )
-        return Recall(notes, _messages(raw))
+        return Recall(notes, _messages(raw, sections=sections))

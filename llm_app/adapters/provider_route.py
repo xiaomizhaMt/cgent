@@ -37,8 +37,11 @@ class DesktopMessageModel:
 
 
 class ProviderRoute:
-    def __init__(self, local, vault):
+    CLASSIFICATION = {"chat_tool", "inbox_target", "desktop_pick", "search_decision", "message_search_decision"}
+
+    def __init__(self, local, vault, light=None):
         self.local, self.vault = local, vault
+        self.light = light
 
     @property
     def info(self):
@@ -50,7 +53,22 @@ class ProviderRoute:
         private = purpose in ("message_reply", "message_search_decision") and self.vault.allow_private
         if remote and (public or private):
             return remote
+        if self.light is not None and purpose in self.CLASSIFICATION:
+            return self.light
         return self.local
+
+    async def prepare(self, backend):
+        # 服务锁内切换，仅保留当前需要的本机权重。
+        if self.light is not None and backend in (self.local, self.light):
+            other = self.light if backend is self.local else self.local
+            await other.release_weights()
+
+    async def release_weights(self):
+        if self.light is not None:
+            await self.light.release_weights()
+        release = getattr(self.local, "release_weights", None)
+        if release:
+            await release()
 
     def runtime_parameters(self):
         fn = getattr(self.local, "runtime_parameters", None)
@@ -60,4 +78,6 @@ class ProviderRoute:
         return await self.local.generate(messages, options)
 
     async def close(self):
+        if self.light is not None:
+            await self.light.close()
         await self.local.close()

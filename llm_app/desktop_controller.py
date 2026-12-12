@@ -31,6 +31,9 @@ from .desktop_runtime import DesktopSession
 from .desktop_updates import DesktopUpdates
 from .desktop_qq_repair import QQConnectionRepair
 from .desktop_queue import TurnQueue
+from .desktop_plan import WorkPlan
+from .adapters.selection import SelectionShortcut
+from .application.work_plan import work_request
 from .desktop_maintenance import DesktopMaintenance, maintenance_request
 from .desktop_faults import FaultMonitor
 from .desktop_tools import WorkTools
@@ -105,6 +108,8 @@ class Controller:
         self.faults = FaultMonitor(self)
         self.busy = ""
         self.mail = MailDesk(self)
+        self.work_plan = WorkPlan(self)
+        self.shortcut = None
         self.recovery = MailRecovery(self)
         self.schedules = ScheduleDesk(self)
         self.delivery = Delivery(self)
@@ -114,6 +119,10 @@ class Controller:
         self.updates = DesktopUpdates()
         self.mail.refresh()
         self.latest_draft = next((m["text"] for m in reversed(self.history) if m.get("kind") == "answer"), "")
+
+    def install_shortcut(self, callback):
+        self.shortcut = SelectionShortcut(callback)
+        self.shortcut.start()
 
     def log(self, msg):
         self.logs.append(str(msg)[:600])
@@ -233,6 +242,8 @@ class Controller:
         prompt = self.cfg.SYSTEM_PROMPT
         source = self.tools.source
         source_text = source.text[: 3500 if vision else 12000] if source else ""
+        sections = dict(system=len(prompt.encode()) + 24, summary=0,
+                        material=len(source_text.encode()), history=0, tools=0)
         if vision:
             window, output = 8192, 512 if self.tools.vision.model.name.lower().startswith("qwen4") else 768
             model = self.tools.vision.model.name
@@ -245,7 +256,7 @@ class Controller:
                 or Path(self.cfg.MODEL_FILE).name
             )
         if remote and not vision:
-            history, summary = list(self.api_history), ""
+            sections["history"] = sum(len(m["content"].encode()) + 12 for m in self.api_history)
         else:
             before = (self.history[-1]["id"] if self.history else 0) + 1
             cp = self.journal.checkpoint()
@@ -259,16 +270,16 @@ class Controller:
                 enabled=self.memory_enabled,
                 raw_bytes=raw if adaptive else None,
                 checkpoint=cp,
+                sections=None if vision else sections,
             )
-            history, summary = recall.history, recall.summary
+            sections["summary"] = len(recall.summary.encode())
             if vision:
-                history = [{**m, "content": m["content"][:500]} for m in history[-4:]]
-        basis = (
-            len((prompt + summary + source_text).encode())
-            + sum(len(m["content"].encode()) + 12 for m in history)
-            + 24
-        )
-        return dict(window=window, output=min(window, output), base=basis, model=model, vision=vision)
+                for message in recall.history[-4:]:
+                    excerpt = message["content"][:500]
+                    category = "tools" if excerpt.startswith("【以往的本机工具记录") else "history"
+                    sections[category] += len(excerpt.encode()) + 12
+        return dict(window=window, output=min(window, output), base=sum(sections.values()), sections=sections,
+                    model=model, vision=vision)
 
     def note_change(self, verb, title, body, source=None):
         if verb == "list":
@@ -426,6 +437,10 @@ class Controller:
             promptPresets=self.preset_catalog(),
             schedules=self.schedules.view(),
             computerTask=self.computer.view(),
+            workPlan=self.work_plan.view(),
+            theme=self.prefs.get("theme", "system"),
+            shortcut=bool(self.shortcut and self.shortcut.available),
+            inferenceQueue=self.session.service.queue_state() if hasattr(type(self.session.service), "queue_state") else None,
             history=self.history,
             source=self.tools.source.title if self.tools.source else "",
             sourceFile=bool(
@@ -563,9 +578,24 @@ class Controller:
             cmd = explicit_preference(text)
         if cmd and SECRET.search(text):
             raise ValueError("不要把密码、令牌或密钥写入长期记忆。")
+        goal = work_request(text) if not cmd and not schedule_request(text) else ""
+        previous_draft = self.work_plan.previous_draft(text) if not images and not cmd else None
         private_request = request_kind(text)
-        before = self.add("user", text, contextual=False if cmd or private_request else None)
+        before = self.add("user", text, contextual=False if cmd or private_request or goal or previous_draft else None)
         self.recalled = []
+        if goal:
+            if images:
+                with step("查看图片"):
+                    observed = await self.tools.vision.read_text(images)
+                    if not observed.strip() and self.tools.vision.ready():
+                        async with self.session.vision_slot():
+                            observed = await self.tools.vision.describe(images, "提取图中的要求、时间和标题，仅作任务参考。")
+                    source = Source("附图和当前材料", observed + ("\n" + source.text if source else ""))
+            with self.chat_queue.steering(entry):
+                return await self.work_plan.start(goal, source, before)
+        if self.work_plan.active and text in {"继续计划", "恢复计划", "继续刚才的计划"}:
+            with self.chat_queue.steering(entry):
+                return await self.work_plan.run(self.work_plan.job["id"])
         if cmd:
             verb, title, body = cmd
             if verb == "compact":
@@ -612,6 +642,9 @@ class Controller:
                 return sent
             self.add("tool", sent)
             return {"message": sent}
+        if previous_draft:
+            with self.chat_queue.steering(entry):
+                return await self.work_plan.revise(text, previous_draft)
         if (not private_request and may_use_chat_tool(text) and not qq_support_intent(text)
                 and not inbox_query(text) and not schedule_request(text)):
             private_request = await pick_chat_tool(self.mail.model(),text)
@@ -890,6 +923,20 @@ class Controller:
         return result
 
     async def _execute(self, name, d, *, queued_entry=None):
+        if name == "format_answers":
+            from .presentation.formatting import render_answers
+            return await asyncio.to_thread(render_answers, d.get("rows"))
+        if name == "computer_frame":
+            return await self.computer.frame(d.get("id"))
+        if name == "work_control":
+            return await self.work_plan.control(d.get("op"), d.get("id"))
+        if name == "theme":
+            if d.get("value") not in {"light", "dark", "system"}:
+                raise ValueError("请选择浅色、深色或跟随系统。")
+            self.settings(theme=d["value"])
+            return d["value"]
+        if name == "model_recommend":
+            return await self.models.recommend(d.get("model"), d.get("usage"))
         if name == "queue_action":
             return self.chat_queue.action(d)
         if name == "queue_submit" and not self.closing:
@@ -921,7 +968,7 @@ class Controller:
             os.startfile(str(folder))
             return None
         if name=="computer_command":
-            return await self.computer.command(d.get("op"),d.get("id"),d.get("token"))
+            return await self.computer.command(d.get("op"), d.get("id"), d.get("token"), d.get("change", ""))
         if name == "schedule_result":
             return self.schedules.event_result(d.get("id"), d.get("time"))
         if name == "state":
@@ -1027,6 +1074,8 @@ class Controller:
             )
             t = self.tools
             tool_names = {
+                "selection_help": "处理选中文字",
+                "work_resume": "继续任务计划",
                 "open_file": "读取文件",
                 "schedule_create": "安排定时任务",
                 "pointer": "预览窗口操作",
@@ -1053,19 +1102,42 @@ class Controller:
                 if name == "start":
                     await self.start()
                     return self.snapshot()
+                if name == "work_resume":
+                    if not self.session.started:
+                        raise ValueError("请先启动助手。")
+                    return await self.work_plan.run(d.get("id"), d.get("change", ""))
+                if name == "work_submit":
+                    return self.work_plan.preview_delivery(d.get("id"))
+                if name == "selection_help":
+                    import json
+                    from .contracts import GenerationOptions
+                    kind, value = d.get("op"), d.get("text")
+                    if kind not in ("翻译", "解释", "总结") or not isinstance(value, str) or not 0 < len(value.strip()) <= 12000:
+                        raise ValueError("请选择 1～12000 个字符。")
+                    if SECRET.search(value):
+                        raise ValueError("请移除选区中的密码或密钥。")
+                    self.add("user", kind + "选中文字\n" + value, contextual=False)
+                    prompt = json.dumps({"操作": kind, "选中文字": value}, ensure_ascii=False)
+                    result = await self.mail.model().generate([dict(role="user", content=prompt)],
+                        GenerationOptions(False, min(2400, self.cfg.NUM_PREDICT), "selection_help"))
+                    self.add("answer", result.text, contextual=False)
+                    self.latest_draft = result.text
+                    return {"message": result.text}
                 if name=="computer_start":
                     if self.computer.active:raise ValueError("请先完成或停止当前电脑任务。")
                     goal=d.get("goal","");mode=d.get("mode");each=d.get("confirmEach") is True
-                    if not isinstance(goal,str) or not goal.strip() or len(goal)>1800:raise ValueError("请填写一个具体任务。")
+                    if not isinstance(goal,str) or not goal.strip() or len(goal) > (3000 if d.get("restore") else 1800):
+                        raise ValueError("请填写一个具体任务。")
                     if mode=="window":
                         self.workspace.multi_each=each
+                        self.workspace.multi_restore=d.get("restore")
                         return await self.workspace.targets("multi",goal)
                     if mode not in {"chrome","msedge","current_browser"}:raise ValueError("请选择操作目标。")
                     b=self.tools.browser if mode=="current_browser" else self.tools.use_browser(mode)
                     if d.get("url"):await b.open(d["url"])
                     if not b.page:raise ValueError("请先指定网页地址或打开目标网页。")
                     self.workspace.mode="browser"
-                    return await self.computer.start(goal,PageSurface(b),confirm_each=each)
+                    return await self.computer.start(goal, PageSurface(b), confirm_each=each, restore=d.get("restore"))
                 if name == "work_file":
                     if not self.session.started:
                         raise ValueError("请先启动助手。")
@@ -1180,6 +1252,10 @@ class Controller:
                     self.settings(memory_enabled=self.memory_enabled)
                     return self.snapshot()["memory"]
                 if name == "clear":
+                    self.work_plan.clear()
+                    if self.computer.job:
+                        op = "stop" if self.computer.active else "dismiss"
+                        await self.computer.command(op, self.computer.job["id"])
                     self.journal.clear()
                     self.memory_status = self.journal.info()
                     self.memory_issue = ""
@@ -1372,6 +1448,7 @@ class Controller:
                     scopes = self.mail.scopes()
 
                     async def clear_mail():
+                        self.work_plan.clear()
                         self.mail.clear(scopes)
                         return "已清空所选 QQ 账号和微信资料的本机收件及待办。"
 

@@ -32,6 +32,19 @@ def _body(match):
     return value
 
 
+def plan_destination(goal):
+    """只有主人目标末尾明确指定的收件人可以进入成果预览。"""
+    if _NEGATED.search(goal) or re.search(r"别再发|不再发|取消发送|[?？]", goal):
+        return None
+    match = re.search(r"(?:发给|发送给|提交给)\s*(?:(QQ群|QQ好友|QQ号|QQ|群聊|群)\s*([1-9]\d{4,11})|"
+                      r"微信\s*[「“]([^」”\n]{1,64})[」”])[。！! ]*$", goal, re.I)
+    if not match:
+        return None
+    if match[3]:
+        return ("wechat", "current", match[3])
+    return ("qq", "group" if "群" in match[1] else "private", match[2])
+
+
 def qq_support_intent(text):
     """区分主人的维修请求、只读问题与需要本地模型选择工具的口语描述。"""
     s = re.sub(r"[\s，,。！!]", "", text).casefold()

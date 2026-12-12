@@ -1,4 +1,5 @@
 """把当前一张网页或一个选定窗口转换成有时效的控件引用。没有任意脚本或 shell 动作。"""
+import asyncio
 import base64
 import hashlib
 from io import BytesIO
@@ -94,12 +95,30 @@ class PageSurface:
         data=await self.page.screenshot(type="png",timeout=5000,animations="disabled")
         im=Image.open(BytesIO(data)).convert("RGB");return image_info(im)
 
+    async def preview(self):
+        from PIL import Image
+        page = self.page
+        if self.browser.page is not page or page.is_closed() or origin(page.url) not in self.allowed:
+            return ""
+        mask = page.locator('input[type=password],input[autocomplete="one-time-code"]')
+        data = await page.screenshot(type="jpeg", quality=54, timeout=1800, mask=[mask])
+        if self.page is not page or self.browser.page is not page or origin(page.url) not in self.allowed:
+            return ""
+        return await asyncio.to_thread(thumbnail, Image.open(BytesIO(data)))
+
     async def point(self,x,y):
         size=await self.page.evaluate("()=>[window.innerWidth,window.innerHeight]")
         # 不在像素路径中填写凭据；点上如为密码／文件字段则交给用户。
         risky=await self.page.evaluate("([x,y])=>{const e=document.elementFromPoint(x,y);return !e||['password','file'].includes(e.type)||e.closest('iframe')!=null}",[size[0]*x,size[1]*y])
         if risky:raise ValueError("这个像素位置需要手动操作。")
         await self.page.mouse.click(size[0]*x,size[1]*y);return "已点击核对过的位置，需观察结果"
+
+
+def thumbnail(im):
+    im.thumbnail((540, 330))
+    buffer = BytesIO()
+    im.convert("RGB").save(buffer, "JPEG", quality=66)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
 
 
 def image_info(im):
@@ -132,6 +151,10 @@ class WindowSurface:
     async def picture(self):
         im,rect=await self.desktop.frame(self.window)
         self.rect=rect;return image_info(im)
+    async def preview(self):
+        # 实时缩略图不改写用户核对过的点选坐标。
+        im, _ = await self.desktop.frame(self.window)
+        return await asyncio.to_thread(thumbnail, im)
     async def point(self,x,y):
         if not self.rect:raise ValueError("请重新截图。")
         a,b,c,d=self.rect

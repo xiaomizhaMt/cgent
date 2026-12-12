@@ -450,7 +450,7 @@ class MailStore(TaskLedger):
     def evidence_rows(self, chat, limit=300, *, before=None):
         bounds = " AND (stamp,id)<(?,?)" if before else ""
         with self.db() as db:
-            return [dict(r) for r in db.execute(f"""SELECT id,remote_id,stamp,substr(text,1,1800) AS text FROM mail
+            return [dict(r) for r in db.execute(f"""SELECT id,remote_id,stamp,author,sender,sent_stamp,substr(text,1,1800) AS text FROM mail
                 WHERE (channel,account,kind,target)=(?,?,?,?){bounds} ORDER BY stamp DESC,id DESC LIMIT ?""",
                 (*(chat[k] for k in ("channel","account","kind","target")),*(before or ()),limit))][::-1]
 

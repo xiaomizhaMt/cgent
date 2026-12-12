@@ -104,8 +104,8 @@ def overlay_model_profile(target, profile, *, validate_files=False):
     )
 
 
-def save_profile(project, profile, sync_ui=True):
-    update_local_config(project, model_profile=profile, sync_llama_ui=bool(sync_ui))
+def save_profile(project, profile, sync_ui=True, **options):
+    update_local_config(project, model_profile=profile, sync_llama_ui=bool(sync_ui), **options)
 
 
 _ANY_REVISION = object()

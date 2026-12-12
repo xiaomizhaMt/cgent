@@ -181,6 +181,12 @@ class MailDesk:
             raise ValueError("请先启动本地模型。")
         return obj
 
+    def preferences(self):
+        if not getattr(self.app, "memory_enabled", False) or not self.app.prefs.get("use_long_memory", True):
+            return []
+        return [n["body"][:220] for n in self.app.saved_notes
+                if n["title"].startswith("收件偏好 · ")][:8]
+
     async def draft(self, instruction, rows, *, local_only=False):
         return await draft_reply(
             self.model(), instruction, rows, max_tokens=min(650, self.app.cfg.BOT_MAX_TOKENS),
@@ -321,6 +327,7 @@ class MailDesk:
                 plans = []
                 try:
                     context = self.db.follow_context(group[0])
+                    context["preferences"] = self.preferences()
                     plans = await review_batch(self.model(), group, context, budget=self.app.cfg.NUM_PREDICT)
                     if not active():
                         if tuple(self.scopes()) == self.batch_scopes:
@@ -436,7 +443,7 @@ class MailDesk:
                 open_count=sum(t["status"]=="open" for t in items)
                 with step("核对同一事项",f"同一会话 · {open_count} 项未完成待办 · {len(items)-open_count} 项归档线索") as report:
                     try:
-                        groups = await group_tasks(self.model(),items,current=active)
+                        groups = await group_tasks(self.model(), items, current=active, preferences=self.preferences())
                         if groups is None or not active():
                             if background:
                                 self._signal.set()
@@ -789,7 +796,8 @@ class MailDesk:
         request = topic + "\n本轮追问：" + question if prior and topic != question else question
         picked = relevant_rows(rows, request, material)
         asked_at = prior.get("asked_at", time.time()) if prior else time.time()
-        answer = await answer_from_sources(self.model(), request, picked, material, asked_at=asked_at)
+        answer = await answer_from_sources(self.model(), request, picked, material, asked_at=asked_at,
+                                           preferences=self.preferences())
         if scopes != self.scopes():
             raise ValueError("账号已变化，本轮查询已停止。")
         cited = {int(mid) for mid in re.findall(r"查看消息 #(\d+) 原文", answer)}

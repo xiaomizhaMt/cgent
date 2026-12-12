@@ -285,7 +285,7 @@
   function preview(p) {
     planToken = p.plan;
     $("dialogTitle").textContent = p.title;
-    $("detail").textContent = p.detail;
+    conversation.preview(p);
     $("dialog").showModal();
     $("dismiss").focus();
   }
@@ -372,6 +372,7 @@
     openSource: (id) => board.original(id).catch((e) => warn(e.message)),
   });
   const { disclosure, liveView } = activity;
+  const conversation = window.cgentConversation({$, make, call, run, panel, warn});
   function sourceLinks(node, text) {
     if (!node || !/查看(?:事项|消息) #\d+ 原文/.test(text)) return;
     const fragment = document.createDocumentFragment();
@@ -499,6 +500,9 @@
         col.append(refs);
       }
       if (m.kind === "answer") {
+        conversation.format(col.querySelector(".utterance"), m);
+        const meta = col.querySelector(".run-meta");
+        if (meta && m.run?.timing) conversation.timing(meta, m.run);
         const bar = make("div", undefined, "toolsline");
         const save = make("button", "保存文档");
         save.prepend(iconNode("doc"));
@@ -603,7 +607,7 @@
   function updateSendButton() {
     const offlineRequest = /修复|修好|自检|检查|诊断|排查|恢复|处理/.test($("prompt").value);
     const hasDraft = !!$("prompt").value.trim() || pics.length > 0;
-    const running = sending || queue.active || ["turn", "schedule_create", "memory_adjust", "memory_compact"].includes(state?.activeAction);
+    const running = sending || queue.active || ["turn", "selection_help", "work_resume", "schedule_create", "memory_adjust", "memory_compact"].includes(state?.activeAction);
     const action = !hasDraft && queue.paused ? "resume" : !hasDraft && running ? "pause" : "send";
     const b = $("sendBtn");
     const label = action === "pause" ? "暂停本轮和队列" : action === "resume" ? "继续队列"
@@ -696,6 +700,15 @@
     $("contextArc").setAttribute("stroke-dasharray", pct + " 100");
     $("contextLeft").textContent = "剩余约 " + fmt(left) + " token";
     $("contextUsed").textContent = "已用约 " + fmt(used) + " / " + fmt(budget.window) + " token";
+    if (contextBox.matches(":popover-open")) {
+      const sections = {...budget.sections, draft: used - budget.base};
+      const labels = {system:"系统与格式", history:"历史对话", tools:"工具记录", summary:"摘要", material:"文件与网页", draft:"当前输入"};
+      $("contextParts").replaceChildren(...Object.entries(sections).map(([key, size]) => {
+        const part = make("span");
+        part.append(make("span", labels[key]), make("b", fmt(size)));
+        return part;
+      }));
+    }
     $("contextReserve").textContent = "预留输出 " + fmt(budget.output) + "，可继续输入约 " + fmt(Math.max(0,left-budget.output));
     const compact = state?.provider?.active==="api" && !budget.vision ? "API 历史按预算裁剪" :
       !state?.memory?.enabled ? "自动压缩已关闭" : state.memory.strategy==="classic" ? "自动压缩 · 按轮数与长度" : "自动压缩 · 按历史预算";
@@ -724,13 +737,14 @@
           actualUsage="上次请求实计 " + (a.input+a.output).toLocaleString("zh-CN") + " token（含生成）";
         paintBudget();
       } catch {
-        if (key===budgetKey) { budget=null; budgetKey=""; $("contextPercent").textContent="—"; $("contextLeft").textContent="暂时无法读取上下文"; for(const id of ["contextUsed","contextReserve","contextMethod","contextActual"]) $(id).textContent=""; }
+        if (key===budgetKey) { budget=null; budgetKey=""; $("contextPercent").textContent="—"; $("contextLeft").textContent="暂时无法读取上下文"; for(const id of ["contextUsed","contextParts","contextReserve","contextMethod","contextActual"]) $(id).textContent=""; }
       }
     },100);
   }
   function showBudget() {
     updateBudget(state);
     if (!contextBox.matches(":popover-open")) contextBox.showPopover();
+    paintBudget();
     const r=contextButton.getBoundingClientRect();
     contextBox.style.left=Math.max(6,Math.min(innerWidth-contextBox.offsetWidth-6,r.right-contextBox.offsetWidth))+"px";
     contextBox.style.top=Math.max(4,r.top-contextBox.offsetHeight-8)+"px";
@@ -751,6 +765,7 @@
   function render(s) {
     if (state && Number.isInteger(s.rev) && s.rev < state.rev) return;
     state = s;
+    conversation.update(s);
     updateBudget(s);
     if (!savingHardware) renderHardware(s.headerResources);
     renderQueue(s.chatQueue);
@@ -1594,7 +1609,21 @@
       }),
     );
     if (v.models.includes(which)) sel.value = which;
+    const light = $("lightModel"), previous = light.value;
+    light.replaceChildren(new Option("仅使用主模型",""), ...v.models.map(m => new Option(m,m)));
+    light.value = v.models.includes(previous) ? previous : "";
   }
+  $("lightModel").onchange = () => edited("light");
+  $("idleModel").onchange = () => edited("idle");
+  clicks("recommendModel", async () => {
+    if (catalogRead) await catalogRead;
+    const model = $("modelsSelect").value, usage = $("adviceUsage").value;
+    const result = await call("model_recommend", {model, usage});
+    if (model !== $("modelsSelect").value || usage !== $("adviceUsage").value) return;
+    fillParams(result.values);
+    for (const key of Object.keys(result.values)) edited(key);
+    $("modelAdvice").textContent = result.note + " 已填入建议值，保存并应用后生效。";
+  });
   function modelsRead() {
     if (!catalogRead)
       catalogRead = loadModelForm().finally(() => {
@@ -1613,6 +1642,17 @@
           : s.saved.MODEL_FILE,
       );
     fillParams(s.saved, true);
+    if (!modelEdits.has("light")) {
+      $("lightModel").value = s.models.includes(s.light) ? s.light : "";
+    }
+    if (!modelEdits.has("idle")) {
+      const idle = String(s.idle ?? 60);
+      if (![...$("idleModel").options].some(o => o.value === idle))
+        $("idleModel").add(new Option(idle + " 秒", idle));
+      $("idleModel").value = idle;
+    }
+    $("routingHint").textContent = s.external ? "当前复用外部模型服务。分工和空闲设置在本机独立启动时生效。" :
+      "轻量模型只处理会话识别、工具选择和联网判断。切换模型会释放上一份权重。";
     if (!modelEdits.has("sync")) $("syncLlama").checked = s.sync;
     if (s.vision && !modelEdits.has("MODELS_DIR"))
       $("modelsPath").textContent = s.folder + "    ·    图片模型 " + s.vision;
@@ -1662,6 +1702,8 @@
       ...formProfile,
       MODELS_DIR: selectedFolder,
       MODEL_FILE: $("modelsSelect").value,
+      light: $("lightModel").value,
+      idle: Number($("idleModel").value),
       sync: $("syncLlama").checked,
     };
     for (const k of Object.keys(fields)) {

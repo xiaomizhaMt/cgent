@@ -115,7 +115,10 @@ class WorkTools:
                     self.choose_paragraph(para)
             return "已保存 " + filename
 
-        return self.plan("保存原件" if overwrite else "另存副本", str(target) + "\n\n" + diff, commit)
+        plan = self.plan("保存原件" if overwrite else "另存副本", str(target) + "\n\n" + diff, commit)
+        if data:
+            plan["diff"] = True
+        return plan
 
     async def attach_image(self, name, encoded):
         if len(self.images) >= 3:

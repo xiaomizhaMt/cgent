@@ -214,7 +214,7 @@ class QQHistory:
                         "SELECT id FROM mail WHERE (channel,account,kind,target,remote_id)=(?,?,?,?,?)",
                         (*key, mid),
                     ).fetchone()[0]
-                rows.append(dict(id=rid, remote_id=mid, stamp=stamp, text=body))
+                rows.append(dict(id=rid, remote_id=mid, stamp=stamp, author=author, sender=uid, text=body))
         return rows
 
     async def sync(self, gateway, account, target, name, alive):

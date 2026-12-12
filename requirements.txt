@@ -7,6 +7,11 @@ comtypes==1.5.0; sys_platform == "win32"
 pywebview==6.2.1; sys_platform == "win32"
 playwright==1.65.3
 Pillow==13.0.0
+markdown-it-py==4.3.0
+mdit-py-plugins==0.7.0
+Pygments==2.21.0
+latex2mathml==3.81.1
+pypdf==7.3.1
 windows-capture==2.0.1; sys_platform == "win32"
 winrt-Windows.Media.Ocr==3.2.1; sys_platform == "win32"
 winrt-Windows.Graphics.Imaging==3.2.1; sys_platform == "win32"

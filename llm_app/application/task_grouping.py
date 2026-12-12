@@ -90,7 +90,7 @@ def _verify_schema(payload):
     }
 
 
-async def _verify(model, item, candidates, hint, previous_context):
+async def _verify(model, item, candidates, hint, previous_context, preferences):
     prior = {f"P{i}": s for i, s in enumerate((s for t in candidates for s in _segments(t)), 1)}
     new = {f"N{i}": s for i, s in enumerate(_segments(item), 1)}
     if not prior or not new:
@@ -102,6 +102,7 @@ async def _verify(model, item, candidates, hint, previous_context):
         notice_text=item["sources"][0]["quote"],
         earlier_context=previous_context,
         previous_suggestion=hint,
+        preferences=preferences,
     )
     for attempt in range(2):
         reply = await model.generate(
@@ -248,7 +249,7 @@ def comparison_batches(items):
         yield page + sorted(others, key=relevance, reverse=True)[:8]
 
 
-async def group_tasks(model, items, *, current=None):
+async def group_tasks(model, items, *, current=None, preferences=()):
     result, assigned = [], set()
     for batch in comparison_batches(items):
         if current and not current():
@@ -295,6 +296,8 @@ async def group_tasks(model, items, *, current=None):
                 )
             )
         owners = {src["remote_id"]: (t["id"], src["id"]) for t in payload for src in t["sources"]}
+        if preferences:
+            payload[0]["preferences"] = preferences
         for task in payload:
             for src in task["sources"]:
                 src["quoted_tasks"] = [
@@ -367,9 +370,10 @@ async def group_tasks(model, items, *, current=None):
                         candidates,
                         focus[key],
                         [v["sources"][0] for v in payload[:pos] if v not in candidates][-3:],
+                        preferences,
                     )
                     if not result_one and len(candidates) < len(prior_tasks):
-                        result_one = await _verify(model, item, prior_tasks, focus[key], [])
+                        result_one = await _verify(model, item, prior_tasks, focus[key], [], preferences)
                 except ValueError:
                     unresolved = True
                     continue

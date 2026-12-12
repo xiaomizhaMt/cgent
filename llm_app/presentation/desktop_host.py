@@ -3,6 +3,7 @@
 import asyncio
 from concurrent.futures import CancelledError
 import hmac
+import json
 import base64
 from pathlib import Path
 import secrets
@@ -11,6 +12,7 @@ from threading import Event, Lock, Thread
 PUBLIC = frozenset(
     """state start stop cancel_job turn queue_submit queue_action cancel_plan confirm switch_account auto_reply qq_retry work_targets work_choose work_action work_file computer_start computer_command repair_log open_repair_folder
 context_preview hardware_sample hardware_options files open_file paragraph edit_draft write detach image remove_image
+work_control work_resume work_submit theme model_recommend format_answers selection_help computer_frame
 act pointer browser_tabs browser_switch browser_act page_source wx_windows wx_bind
 model_view model_read_ui model_apply clear archive archive_entry
 memory_compact memory_toggle memory_options memory_note memory_adjust prompt_library archive_use sidebar message_preset system_preset schedule_create schedule_action schedule_result
@@ -34,13 +36,14 @@ def html_page(token):
             "__STYLE__",
             "\n".join(
                 (base / name).read_text(encoding="utf-8")
-                for name in ("assistant.css", "activity.css", "workspace.css", "surfaces.css")
+                for name in ("assistant.css", "activity.css", "workspace.css", "surfaces.css", "conversation.css")
             ),
         )
         .replace("__WORK_UI__", (base / "workspace.js").read_text(encoding="utf-8"))
         .replace("__PREFS_UI__", (base / "personalization.js").read_text(encoding="utf-8"))
         .replace("__MAIL_UI__", (base / "mail.js").read_text(encoding="utf-8"))
         .replace("__ACTIVITY_UI__", (base / "activity.js").read_text(encoding="utf-8"))
+        .replace("__CONVERSATION_UI__", (base / "conversation.js").read_text(encoding="utf-8"))
         .replace(
             "__SCRIPT__",
             (base / "assistant.js").read_text(encoding="utf-8").replace("__SESSION_TOKEN__", token),
@@ -206,7 +209,16 @@ def run_window(controller, place, *, ready_callback=None):
     )
     bridge._w = w
 
+    def show_selection(text):
+        if bridge._closed:
+            return
+        w.restore()
+        w.show()
+        w.evaluate_js("window.cgentSelect(" + json.dumps(text) + ")")
+
     def loaded():
+        if controller.shortcut is None:
+            controller.install_shortcut(show_selection)
         p = controller.prefs
         try:
             place(w, p.get("mode", "full"), p.get("corner", "br"))
@@ -224,4 +236,6 @@ def run_window(controller, place, *, ready_callback=None):
             icon=str(Path(__file__).resolve().parents[2] / "assets" / "cgent.ico"),
         )
     finally:
+        if controller.shortcut:
+            controller.shortcut.close()
         bridge._shutdown()

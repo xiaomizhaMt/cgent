@@ -15,14 +15,27 @@
 <button id="closeBtn" class="icon close" title="退出" aria-label="关闭并退出">×</button></header>
 <div id="stage">
 <section id="chat" class="pane selected"><div id="timeline" aria-live="polite"></div>
+<section id="planProgress" aria-label="当前任务计划" hidden>
+  <div class="plan-row"><strong id="planStage"></strong><span id="planCount"></span><div id="planActions"></div></div>
+  <progress id="planBar" max="1" value="0"></progress>
+  <details id="planDetail"><summary id="planGoal"></summary><ol id="planSteps"></ol></details>
+  <p class="note" id="planNote" role="status"></p>
+  <form id="planAdjust" hidden><input id="planChange" required maxlength="1000" placeholder="补充要求，调整后在这里继续" aria-label="调整计划"><button class="primary">调整并继续</button></form>
+</section>
 <section id="computerProgress" class="computer-progress" aria-label="多步电脑任务" hidden><div class="computer-top"><strong id="computerStage"></strong><small id="computerTarget"></small></div>
+<div id="computerStream" hidden><img id="computerFrame" alt="当前操作画面"><span id="frameStatus" class="note"></span></div>
 <p id="computerGoal"></p><p id="computerResult" role="status"></p><details id="computerHistory"><summary>执行步骤</summary><ol id="computerSteps"></ol></details>
 <div id="computerPending"></div><div id="computerActions" class="work-actions"></div></section>
 <section id="workTray" class="conversation-sheet" role="region" aria-labelledby="workTitle" hidden><div class="sheet-head"><div><h2 id="workTitle" tabindex="-1"></h2><p id="workCaption" class="note" hidden></p></div><button type="button" id="closeWork" class="icon" aria-label="收起工具" title="收起工具">×</button></div><div id="workBody" class="sheet-body"></div></section>
 <div id="composerWrap"><section id="turnQueue" aria-label="待发送消息" hidden><div class="queue-head"><span id="queueTitle"></span><button id="resumeQueue" class="text-action" hidden>继续队列</button></div><div id="queueItems"></div></section><div id="contextRow"></div><div class="composer"><textarea id="prompt" rows="2" placeholder="Enter 发送 · Shift+Enter 换行" aria-label="对话输入"></textarea>
 <div class="composebar"><button type="button" id="workMenu" class="icon" title="使用本机工具" aria-label="使用本机工具" aria-controls="workTray" aria-expanded="false">＋</button><button id="attachBtn" class="icon" title="附加图片" aria-label="附加图片">⊕</button><button id="attachFile" class="icon" title="选择本地文件" aria-label="选择文件">▱</button>
 <span class="spacer"></span><button id="contextGauge" type="button" aria-label="查看上下文窗口" aria-expanded="false" aria-controls="contextUsage"><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="context-track" cx="10" cy="10" r="7"/><circle id="contextArc" cx="10" cy="10" r="7" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 10 10)"/></svg><span id="contextPercent">—</span></button><button id="sendBtn" title="发送" aria-label="发送提问">↑</button></div></div></div>
-<div id="contextUsage" popover="manual" role="region" aria-label="上下文窗口"><strong>上下文窗口</strong><p id="contextLeft">正在读取…</p><p id="contextUsed"></p><p id="contextReserve"></p><small id="contextMethod"></small><small id="contextActual"></small></div>
+<div id="contextUsage" popover="manual" role="region" aria-label="上下文窗口"><strong>上下文窗口</strong><p id="contextLeft">正在读取…</p><p id="contextUsed"></p><div id="contextParts"></div><p id="contextReserve"></p><small id="contextMethod"></small><small id="contextActual"></small></div>
+<div id="timingPopover" popover="auto" role="region" aria-label="推理耗时"></div>
+<div id="selectionMenu" popover="auto" role="group" aria-label="划词助手">
+  <p id="selectionPreview"></p>
+  <button>翻译</button><button>解释</button><button>总结</button>
+</div>
 <input type="file" id="imageFile" accept="image/png,image/jpeg,image/webp" multiple hidden></section>
 <dialog id="imageViewer" aria-labelledby="imageTitle"><div class="image-viewer-head"><strong id="imageTitle"></strong><button type="button" id="imageScale">实际大小</button><button type="button" id="imageClose" aria-label="关闭图片预览">关闭</button></div><div id="imageCanvas" tabindex="0" aria-label="图片查看区域"><img id="largeImage" alt=""></div></dialog>
 <section id="messages" class="pane toolpane" aria-label="消息">
@@ -62,6 +75,9 @@
 <h3>我的任务</h3><div id="scheduleJobs" class="schedule-list"></div>
 <h3>最近活动</h3><div id="scheduleEvents" class="schedule-list"></div></section>
 <section id="settings" class="pane toolpane" aria-label="设置">
+<div class="setting-group appearance"><h3>外观与划词</h3>
+<label>主题 <select id="themeMode"><option value="system">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label>
+<span id="selectionHint" class="note"></span></div>
 <div class="setting-group"><h3>标题栏</h3><label><input id="hardwareEnabled" type="checkbox"> 显示硬件占用</label>
 <div id="hardwareOptions" class="hardware-options" role="group" aria-label="标题栏显示项目"></div></div>
 <div class="setting-group"><h3><label for="systemPrompt">普通对话预设提示词</label></h3>
@@ -80,7 +96,16 @@
 <div class="bar"><button id="saveProvider">保存模型来源</button><button id="testProvider">测试 API</button><button id="forgetProvider">移除 API 配置</button></div><div class="note" id="providerState"></div>
 </div><div class="setting-group"><h3>本地模型与 llama.cpp</h3>
 <div class="bar"><button id="modelsFolder">选择模型目录</button><button id="modelsRefresh">重新读取</button></div><div id="modelsPath" class="path note"></div>
-<label>默认模型 <select id="modelsSelect" aria-label="默认模型"><option disabled selected value="">读取中…</option></select></label><div id="modelFields" class="modelgrid" hidden></div>
+<label>默认模型 <select id="modelsSelect" aria-label="默认模型"><option disabled selected value="">读取中…</option></select></label>
+<div class="model-routing">
+  <label>轻量任务 <select id="lightModel"><option value="">仅使用主模型</option></select></label>
+  <label>空闲释放 <select id="idleModel"><option value="0">每轮结束</option><option value="30">30 秒</option><option value="60">1 分钟</option><option value="300">5 分钟</option><option value="900">15 分钟</option><option value="1800">30 分钟</option></select></label>
+</div>
+<p class="note" id="routingHint">可为会话识别、工具选择和联网判断指定小模型。模型分工默认关闭。</p>
+<div class="bar model-advice"><label>任务类型 <select id="adviceUsage"><option value="chat">日常对话</option><option value="document">长文档</option><option value="reason">复杂推理</option></select></label>
+<button id="recommendModel">推荐参数</button><span id="queueState" role="status" class="note"></span></div>
+<p id="modelAdvice" class="note" role="status"></p>
+<div id="modelFields" class="modelgrid" hidden></div>
 <label><input type="checkbox" id="syncLlama"> 同步当前模型到 Llama App 的用户预设</label>
 <div class="bar"><button id="readLlama">读取该模型的 Llama App 预设</button><button id="applyModel" class="primary">保存并应用</button></div>
 <div id="modelApplied" class="note path"></div>
@@ -109,4 +134,4 @@
 </div></div></dialog>
 <dialog id="logDialog" aria-labelledby="logTitle"><div class="dialoginside"><div class="log-heading"><h3 id="logTitle">日志</h3><button id="closeLogs" aria-label="关闭日志" autofocus>关闭</button></div><div class="log-body"><h4>源码修复</h4><div id="repairCases"></div><h4>维护记录</h4><pre id="maintenanceLogs"></pre><h4>运行日志</h4><pre id="logs"></pre></div></div></dialog>
 <button id="reminderBadge" hidden aria-live="polite"></button>
-<script nonce="__NONCE__">__MAIL_UI__</script><script nonce="__NONCE__">__ACTIVITY_UI__</script><script nonce="__NONCE__">__WORK_UI__</script><script nonce="__NONCE__">__PREFS_UI__</script><script nonce="__NONCE__">__SCRIPT__</script></body></html>
+<script nonce="__NONCE__">__MAIL_UI__</script><script nonce="__NONCE__">__ACTIVITY_UI__</script><script nonce="__NONCE__">__WORK_UI__</script><script nonce="__NONCE__">__PREFS_UI__</script><script nonce="__NONCE__">__CONVERSATION_UI__</script><script nonce="__NONCE__">__SCRIPT__</script></body></html>

@@ -121,6 +121,7 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
   }
   function pieces(parent, r, text, live, kind) {
     const steps = r.steps || [];
+    const group = r.isPlan && !live ? document.createDocumentFragment() : parent;
     for (const s of steps) {
       if (s.key === "action" && steps.length > 1) continue;
       if (
@@ -156,8 +157,10 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource }) {
       );
       if (s.label !== "查看图片" || !r.images?.length || s.status === "failed")
         body.push(block);
-      parent.append(row("step-" + s.key, "run-steps", action, glyph, body));
+      group.append(row("step-" + s.key, "run-steps", action, glyph, body));
     }
+    if (group !== parent && group.childElementCount)
+      parent.append(row("plan", "run-steps", "任务计划 · " + (flags[r.status] || "执行记录"), "schedules", [group]));
     if (r.thought) {
       const thinking = live && !r.thoughtDone;
       parent.append(

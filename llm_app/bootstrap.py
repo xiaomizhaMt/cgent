@@ -72,6 +72,25 @@ def build_answerer(config, model, log=console_log, *, reply_char_limit=None, for
                             reply_char_limit=reply_char_limit, decider=decider)
 
 
+def desktop_route(config, backend, vault):
+    from .adapters.lazy_llama import DeferredLlama
+    from .adapters.provider_route import ProviderRoute
+    from .adapters.gguf import resolve_model_path
+    from pathlib import Path
+
+    light = None
+    name = getattr(config, "LIGHT_MODEL_FILE", "")
+    if name:
+        root = Path(config.MODELS_DIR).resolve()
+        path = resolve_model_path(name, root)
+        if path.is_relative_to(root) and path.is_file() and path != resolve_model_path(config.MODEL_FILE, root):
+            light = DeferredLlama(replace(
+                llama_settings(config, path), context_size=min(config.NUM_CTX, 16384),
+                max_tokens=min(config.NUM_PREDICT, 512), gpu_layers="auto", thinking=False,
+            ))
+    return ProviderRoute(backend, vault, light)
+
+
 def build_model_service(config, model_path, *, reply_persona=None, vault=None):
     from .adapters.llama_cpp import LlamaCppBackend
     from .application.models import ModelService
@@ -84,8 +103,7 @@ def build_model_service(config, model_path, *, reply_persona=None, vault=None):
         backend=DeferredLlama(settings)
     else:backend=LlamaCppBackend(settings)
     if vault:
-        from .adapters.provider_route import ProviderRoute
-        backend=ProviderRoute(backend,vault)
+        backend = desktop_route(config, backend, vault)
     return ModelService(backend, config.SYSTEM_PROMPT, config.MODEL_QUEUE_LIMIT, reply_persona=reply_persona)
 
 

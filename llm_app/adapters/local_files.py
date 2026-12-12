@@ -138,7 +138,10 @@ class LocalFiles:
         )
         import itertools
 
-        return "".join(itertools.islice(lines, 140))[:12000] or "内容未改变"
+        preview = "".join(line if line.endswith("\n") else line + "\n" for line in itertools.islice(lines, 140))
+        if len(preview) > 12000 or next(lines, None) is not None:
+            return preview[:12000] + "\n…差异过长，只展示前一部分。"
+        return preview or "内容未改变"
 
     @staticmethod
     def save(edit, dest, new_text, *, overwrite=False, paragraph=None):

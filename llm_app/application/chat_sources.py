@@ -196,16 +196,18 @@ def _weekday_date(match, stamp):
     return today + timedelta(days=(weekday - today.weekday()) % 7)
 
 
-async def answer_from_sources(model, question, rows, material, *, asked_at=None):
+async def answer_from_sources(model, question, rows, material, *, asked_at=None, preferences=()):
     evidence = {r["id"]: r for r in rows}
     excerpt_size = min(800, 6000 // max(1, len(rows)))
     data = dict(
         question=question,
         clues=material[:1200],
+        preferences=preferences,
         messages=[
             dict(
                 id=r["id"],
                 time=datetime.fromtimestamp(r["stamp"]).isoformat(timespec="minutes"),
+                author=r.get("author") or r.get("sender", ""),
                 text=r["text"][:excerpt_size],
             )
             for r in rows

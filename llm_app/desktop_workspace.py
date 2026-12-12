@@ -30,6 +30,7 @@ class ChatWorkspace:
         self.last_files = None
         self.last_edit = False
         self.multi_each=False
+        self.multi_restore = None
         self.last_summary = ""
 
     def clear(self):
@@ -118,7 +119,8 @@ class ChatWorkspace:
             return await self.targets(action, instruction)
         idx = t.windows.index(win)
         if action=="multi":
-            return await self.app.computer.start(instruction,WindowSurface(t.desktop,win),confirm_each=self.multi_each)
+            return await self.app.computer.start(instruction, WindowSurface(t.desktop, win),
+                                                  confirm_each=self.multi_each, restore=self.multi_restore)
         if action in {"read", "summarize"}:
             with step("读取当前网页", win.exe):
                 data = await t.capture(idx)
@@ -168,6 +170,7 @@ class ChatWorkspace:
                 self.mode="browser"
                 return await self.app.computer.start(s,PageSurface(b))
             self.multi_each=False
+            self.multi_restore = None
             return await self.targets("multi",s)
         url = re.fullmatch(
             r"(?:/打开网页|/浏览|(?:请|帮我)?(?:用\s*(?:Chrome|Edge|助手浏览器)\s*|在(?:助手)?浏览器中)?(?:打开|浏览|访问)(?:网页|网址|链接)?)\s*(https?://\S+)",

@@ -5,6 +5,7 @@ import json
 import math
 import re
 import secrets
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -117,7 +118,10 @@ class LocalLlamaServer:
             raise
 
     async def complete(self, prompt, settings, *, json_schema=None):
+        loading = not (self.process.child and self.process.child.returncode is None and self.port)
+        started = time.monotonic()
         await self._start()
+        emit("timings", load=time.monotonic() - started if loading else 0)
         parts = OutputParts(settings.thinking, cli_footer=False) if observer.get() else None
         # llama-completion 的 --file 会剥掉文件末尾的一个换行，两个入口应接收相同的 token 序列。
         payload = {
@@ -167,6 +171,10 @@ class LocalLlamaServer:
                     if type(rate) in (float, int) and math.isfinite(rate) and rate > 0:
                         emit("rate", value=rate)
                     if packet.get("stop") is True:
+                        emit("timings", **{
+                            label: timings[key] / 1000 for key, label in (("prompt_ms", "prompt"), ("predicted_ms", "decode"))
+                            if type(timings.get(key)) in (int, float)
+                        })
                         input_n = packet.get("tokens_evaluated")
                         if input_n is None and all(type(timings.get(k)) is int for k in ("prompt_n","cache_n")):
                             input_n = timings["prompt_n"]+timings["cache_n"]

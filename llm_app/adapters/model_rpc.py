@@ -55,7 +55,7 @@ class ModelRPCClient:
                         raise ModelError("本机端口返回了不认识的协议，请检查 MODEL_PORT。")
                     if "event" not in packet: break
                     callback = observer.get()
-                    if callback and data.get("stream") and packet["event"] in {"model","text","thought","thought_end","decode_start","count","rate","context_usage","step","ended"}:
+                    if callback and data.get("stream") and packet["event"] in {"model","text","thought","thought_end","decode_start","count","rate","context_usage","timings","step","ended"}:
                         callback(packet["event"], packet["data"])
                 if packet.get("ok") is not True:
                     raise ModelError(packet.get("error", "模型模块拒绝了请求。"))

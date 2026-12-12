@@ -26,7 +26,7 @@ def metrics_only():
     started = False
     def forward(event, values):
         nonlocal started
-        if event in {"count", "rate", "decode_start"}:
+        if event in {"count", "rate", "decode_start", "timings", "context_usage"}:
             parent(event, values)
         elif event in {"text", "thought"} and values.get("delta") and not started:
             started = True
@@ -81,6 +81,16 @@ class RunActivity:
         self.steps = []
         self.context_usage = None
         self.elapsed = None
+        self.timing = {}
+        self.previous_calls = []
+        self.model_started = None
+        self.is_plan = False
+
+    def call_timing(self):
+        values = {**self.timing, "model": self.model}
+        if self.first is not None:
+            values["first"] = round(self.first - self.model_started, 3)
+        return values
 
     def event(self, event, p):
         if self.status != "running":
@@ -88,12 +98,21 @@ class RunActivity:
         self.version += 1
         now = time.monotonic()
         if event == "model":
+            if self.model_started is not None:
+                self.previous_calls = [*self.previous_calls[-11:], self.call_timing()]
+            self.model_started = now
+            self.timing = {"queue": round(p.get("queue", 0), 3)}
             self.model = p["name"]
             self.base_tokens = self.tokens or 0
             self.first = self.rate = None
             self.backend_rate = False
             self.first_count, self.last_count = 1, 0
             self.context_usage = None
+        elif event == "timings":
+            for key in ("load", "prompt", "decode"):
+                value = p.get(key)
+                if type(value) in (int, float) and math.isfinite(value) and value >= 0:
+                    self.timing[key] = round(value, 3)
         elif event == "context_usage" and all(type(p.get(k)) is int and p[k]>=0 for k in ("window","input","output")) and p["window"]>0:
             self.context_usage = {k:p[k] for k in ("window","input","output")}
         elif event == "decode_start":
@@ -182,6 +201,12 @@ class RunActivity:
             data["research"] = self.research
         if self.context_usage:
             data["contextUsage"] = self.context_usage
+        if self.is_plan:
+            data["isPlan"] = True
+        if self.model_started is not None:
+            data["timing"] = self.call_timing()
+            if self.previous_calls and not live:
+                data["earlierTimings"] = self.previous_calls
         if self.rate is not None:
             data["rateSource"] = "backend" if self.backend_rate else "estimated"
         return data

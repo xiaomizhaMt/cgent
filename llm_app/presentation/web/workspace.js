@@ -122,6 +122,7 @@ window.cgentWork = function ({
     }
     show("menu", "在对话中使用工具");
     body.append(
+      line("规划并完成任务", "关联聊天和文件，分步核对后起草", "schedules", () => seed("/计划 ")),
       line("让助手连续操作","选择 Windows 窗口或独立 Chrome，逐步执行并核对结果","terminal",()=>multiForm("window")),
       line("查找本机文件", "直接告诉助手文件名或位置", "file", () =>
         seed("帮我找 "),
@@ -395,7 +396,7 @@ window.cgentWork = function ({
       );
     }
   }
-  function multiForm(mode) {
+  function multiForm(mode, restore = null) {
     show("multi","让助手完成多步任务","操作范围只包括指定窗口或标签页。发送、提交、覆盖以及无法判断的点击会先停下。");
     const target=make("select");target.setAttribute("aria-label","多步任务目标");
     for(const [v,n] of [["window","已经打开的窗口（包括 Chrome）"],["chrome","独立 Google Chrome"],["msedge","独立 Edge"],...(browser?[["current_browser","当前助手标签页"]]:[])])target.add(new Option(n,v));
@@ -403,17 +404,50 @@ window.cgentWork = function ({
     const url=make("input");url.placeholder="https://…";url.setAttribute("aria-label","任务网址");
     const goal=make("textarea");goal.rows=2;goal.maxLength=1800;goal.placeholder="例如：在搜索框填入课程编号，点击查询，告诉我显示的结果";goal.setAttribute("aria-label","多步任务目标描述");
     const lbl=make("label"),check=make("input");check.type="checkbox";lbl.append(check,document.createTextNode(" 每一步都先确认"));
+    if (restore) {
+      goal.maxLength = 3000;
+      goal.value = restore.goal;
+      check.checked = true;
+      check.disabled = true;
+    }
     target.onchange=()=>{url.hidden=!["chrome","msedge"].includes(target.value);};target.onchange();
     const start=button("开始任务",async()=>{
       if(!goal.value.trim())throw Error("请先写明本轮目标。");
       if(!url.hidden&&!url.value.trim())throw Error("请填写要打开的网页地址。");
-      const r=await run("computer_start",{mode:target.value,goal:goal.value.trim(),url:url.hidden?"":url.value.trim(),confirmEach:check.checked});
+      const r=await run("computer_start",{mode:target.value,goal:goal.value.trim(),url:url.hidden?"":url.value.trim(),
+                                        confirmEach:check.checked,restore:restore?.id});
       await handle(r);
     },true);
     body.append(target,url,goal,actions(lbl,start));goal.focus();
   }
   let computerSig="";
+  let frameTimer = 0, previewId = "", streamVersion = 0;
+  function stream(job) {
+    const id = job?.status === "running" ? job.id : "";
+    if (previewId === id) return;
+    previewId = id;
+    const version = ++streamVersion;
+    clearTimeout(frameTimer);
+    $("computerStream").hidden = !id;
+    const frame = $("computerFrame");
+    frame.hidden = true;
+    frame.removeAttribute("src");
+    if (!id) return;
+    $("frameStatus").textContent = "正在读取目标画面…";
+    async function refresh() {
+      if (!document.hidden && $("chat").classList.contains("selected")) {
+        const url = await call("computer_frame", {id}).catch(() => "");
+        if (version !== streamVersion) return;
+        frame.hidden = !url;
+        if (url) frame.src = url;
+        $("frameStatus").textContent = url ? "实时预览" : "暂时无法预览目标画面";
+      }
+      if (version === streamVersion) frameTimer = setTimeout(refresh, 1200);
+    }
+    refresh();
+  }
   function computer(job) {
+    stream(job);
     const sig=JSON.stringify(job);if(sig===computerSig)return;computerSig=sig;
     const box=$("computerProgress");box.hidden=!job;if(!job)return;
     $("computerStage").textContent=job.stage||({done:"任务完成",failed:"任务未完成",cancelled:"任务已停止"}[job.status]||job.status);
@@ -431,7 +465,16 @@ window.cgentWork = function ({
         const dot=document.createElementNS(marker.namespaceURI,"circle");dot.setAttribute("cx",p.x*1000);dot.setAttribute("cy",p.y*1000);dot.setAttribute("r","15");marker.append(dot);holder.append(marker);extra.append(holder);}
       bar.append(control("确认这一步","approve",true));}
     if(job.status==="running")bar.append(control("暂停","pause"));
-    if(job.status==="paused")bar.append(control("重新观察并继续","resume"));
+    if (job.status === "interrupted")
+      bar.append(button("重新选择目标并继续", () => multiForm(job.mode, job), true));
+    if(job.status==="paused"){
+      const change=make("input");
+      change.placeholder="补充要求（可选）";
+      change.setAttribute("aria-label","调整电脑任务");
+      change.maxLength=900;
+      bar.append(change,button("重新观察并继续",()=>run("computer_command",
+        {op:"resume",id:job.id,change:change.value.trim()})));
+    }
     if(["running","paused","confirm"].includes(job.status))bar.append(control("停止任务","stop"));
     else bar.append(control("收起结果","dismiss"));
   }

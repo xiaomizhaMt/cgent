@@ -1,13 +1,14 @@
 """桌面设置页和命令行共用配置。区分磁盘默认值、外部服务和当前实例。"""
 
 import asyncio
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
 from .adapters.gguf import list_models, resolve_model_path
 from .adapters.llama_presets import LlamaPresets
 from .model_preferences import FIELDS, model_profile, overlay_model_profile, save_profile, update_local_config
-from .bootstrap import build_answerer, llama_settings
+from .bootstrap import build_answerer, desktop_route, llama_settings
 from .adapters.llama_cpp import LlamaCppBackend
 
 
@@ -21,7 +22,41 @@ class ModelPanel:
         self.lock = asyncio.Lock()
 
     def defaults(self):
-        return {"saved": model_profile(self.cfg), "sync": self.cfg.SYNC_LLAMA_UI}
+        return dict(saved=model_profile(self.cfg), sync=self.cfg.SYNC_LLAMA_UI,
+                    light=getattr(self.cfg, "LIGHT_MODEL_FILE", ""),
+                    idle=getattr(self.cfg, "MODEL_KEEP_ALIVE_SECONDS", 60))
+
+    async def recommend(self, name, usage):
+        if usage not in {"chat", "document", "reason"} or not isinstance(name, str):
+            raise ValueError("请选择有效的任务类型和模型。")
+        model = (self.folder / name).resolve()
+        if model not in self.items:
+            raise ValueError("请重新读取模型列表。")
+        shard = re.search(r"-00001-of-(\d{5})\.gguf$", model.name, re.I)
+        paths = [model]
+        if shard:
+            paths = list(model.parent.glob(model.name[:shard.start()] + "-?????-of-" + shard[1] + ".gguf"))
+            if len(paths) != int(shard[1]):
+                raise ValueError("模型分片不全，无法估算占用。")
+        size = sum(path.stat().st_size for path in paths) / 2**30
+        async with self.owner.hardware_lock:
+            sample = await asyncio.to_thread(self.owner.hardware.read, ("memory", "vram"))
+
+        def available(key):
+            used, total = sample.get(key, (0, 0))
+            return max(0, total - used) / 2**30
+
+        ram, vram = available("memory"), available("vram")
+        # 文件大小仅提供压力参考，不等同于 KV 缓存或实际权重驻留量。
+        room = ram + vram - size
+        ceiling = 8192 if room < 2 else 16384 if room < 5 else 32768 if room < 10 else 65536
+        wanted, output, think = {"chat": (16384, 2048, False), "document": (65536, 4096, False),
+                                 "reason": (32768, 8192, True)}[usage]
+        window = min(wanted, ceiling)
+        return dict(values=dict(NUM_CTX=window, NUM_PREDICT=min(output, window // 4),
+                                GPU_LAYERS="auto", FLASH_ATTN="auto", THINK=think),
+                    note=f"可用内存 {ram:.1f} GiB · 可用显存 {vram:.1f} GiB · 模型文件 {size:.1f} GiB。" +
+                         ("当前空间较紧，可先释放其他占用或选择较小模型。" if room < 2 else "按当前余量估算，已加载的权重也计入占用。"))
 
     def save_prompt(self, text):
         if not isinstance(text, str) or not text.strip() or len(text) > 4000:
@@ -175,6 +210,19 @@ class ModelPanel:
             raise ValueError("请重新扫描并选定有效模型。")
         values = {k: v for k, v in vars(self.cfg).items() if k.isupper()}
         overlay_model_profile(values, profile, validate_files=True)
+        idle = data.get("idle", getattr(self.cfg, "MODEL_KEEP_ALIVE_SECONDS", 60))
+        light = data.get("light", getattr(self.cfg, "LIGHT_MODEL_FILE", ""))
+        if type(idle) is not int or not 0 <= idle <= 86400:
+            raise ValueError("空闲释放时间应为 0～86400 秒。")
+        if not isinstance(light, str):
+            raise ValueError("请从列表中选择轻量模型。")
+        if light:
+            other = (self.folder / light).resolve()
+            if other not in self.items or other == model:
+                raise ValueError("请指定另一个可用的分类模型，或选择仅使用主模型。")
+            light = other.relative_to(self.folder).as_posix()
+            overlay_model_profile(dict(values), {**profile, "MODEL_FILE": light}, validate_files=True)
+        values.update(MODEL_KEEP_ALIVE_SECONDS=idle, LIGHT_MODEL_FILE=light)
         prospective = SimpleNamespace(**values)
         # 先解析真实 GGUF 模板并验证推理参数，再动持久化或当前服务。
         backend = await asyncio.to_thread(LlamaCppBackend, llama_settings(prospective, model))
@@ -188,7 +236,7 @@ class ModelPanel:
         sync = data.get("sync") is True
         if sync:
             self.presets.write(model, profile)
-        save_profile(self.cfg.PROJECT_DIR, profile, sync)
+        save_profile(self.cfg.PROJECT_DIR, profile, sync, LIGHT_MODEL_FILE=light, MODEL_KEEP_ALIVE_SECONDS=idle)
         for k, v in values.items():
             setattr(self.cfg, k, v)
         self.cfg.SYNC_LLAMA_UI = sync
@@ -199,9 +247,7 @@ class ModelPanel:
         if is_owned:
             old = session.service.backend
             if hasattr(old, "for_task"):
-                from .adapters.provider_route import ProviderRoute
-
-                session.service.backend = ProviderRoute(backend, old.vault)
+                session.service.backend = desktop_route(self.cfg, backend, old.vault)
             else:
                 session.service.backend = backend
             session.model_label = "本次启动 " + model.name
