@@ -86,6 +86,9 @@ window.cgentActivity = function ({ make, iconNode, timeline, openSource, stream 
       glyph = "messages";
       const count = (s.records || []).filter(v => v.status === "done").reduce((n,v) => n + v.sources.length, 0);
       action = (running ? "正在整理收件" : "已整理收件") + (count && !s.omitted ? " · " + count + " 条" : "");
+    } else if (label === "补收历史消息") {
+      glyph = "messages";
+      action = (running ? "正在" : "已") + label;
     } else if (label === "查询本机收件记录") {
       glyph = "messages";
       action = running ? "正在查询收件记录" : "查询了收件记录";

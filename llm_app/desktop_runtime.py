@@ -102,6 +102,7 @@ class DesktopSession:
                 self.answerer = build_answerer(cfg, generator, self.log)
                 self.started = True
                 if use_qq:
+                    self.qq_checked.clear()
                     self.qq_task = asyncio.create_task(self._maintain_qq(account, auto_reply, auto_attach))
                 else:
                     self.qq_error = "本次未启用"
@@ -292,11 +293,10 @@ class DesktopSession:
             state = f"{prefix} {r.chat.self_id} · 自动回复{'开' if r.chat.enabled else '关'}"
         else:
             state = self.qq_error or ("正在检测已登录的 QQ" if self.started else "已停止")
-        url = r.bridge.webui_url if r and r.bridge else self.cfg.SNOWLUMA_WEBUI_URL
         model = self.model_label
         if self.started and self.vault and self.vault.remote:
             model = "API · " + self.vault.remote.model
-        return model or "已停止", state, url
+        return model or "已停止", state
 
     def toggle_reply(self, enable):
         if not self.qq or not self.qq.chat:

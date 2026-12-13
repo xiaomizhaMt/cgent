@@ -60,6 +60,7 @@ class HistoryPage:
 class SyncProgress:
     cycle_start: float
     again: bool = False
+    complete: bool = False
 
 
 class QQHistory:
@@ -243,7 +244,7 @@ class QQHistory:
         cursor = checkpoint["cursor"] if checkpoint else 0
         count = 0
 
-        def save(note, done=False, connection=None):
+        def save(note, done=False, connection=None, *, verified=False):
             if alive():
                 page = (upper, newest, cursor) if cursor and not done else None
                 self.db.finish_scan(
@@ -255,6 +256,7 @@ class QQHistory:
                     page, connection=connection,
                 )
                 if progress is not None:
+                    progress.complete = verified
                     # 续完旧分页后再补上其上界至今的间隔。停在同一页的失败不循环重试。
                     if page:
                         progress.again = not checkpoint or page != (
@@ -315,14 +317,15 @@ class QQHistory:
                             )
                             added += rid is not None
                     # 原文和分页位置在同一事务中落盘。只有越过边界时才推进整轮的检查时间。
-                    reached = anchor and any(e[1] == anchor for e in entries)
+                    anchor_found = bool(anchor) and any(e[1] == anchor for e in entries)
+                    crossed = entries[0][0] < lower
                     nxt = int(entries[0][1])
                     more = False
-                    if reached or entries[0][0] < lower:
-                        note = "已核对至上次记录" if reached else (
+                    if anchor_found or crossed:
+                        note = "已核对至上次记录" if anchor_found else (
                             "已核对至上次时间边界，旧消息编号未返回" if prev else "已核对至初始时间边界"
                         )
-                        save(note, True, connection)
+                        save(note, True, connection, verified=True)
                     elif len(entries) < self.page or not nxt or nxt == int(cursor):
                         initial = not anchor and bool(newest)
                         note = "已建立首条基线，此前历史完整性未知" if initial else "已读取接口能返回的记录，未找到上次边界"

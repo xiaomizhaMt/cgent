@@ -167,6 +167,7 @@ details[open] > summary.fold-toggle > .fold-caret {
 }
 /* 只在当前步骤的短标签上扫光，状态更新与动效相互独立。 */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  #startupCheck.in-progress span,
   #liveTurn .in-progress > summary > .fold-label,
   #liveTurn .in-progress > .fold-body > .run-step > small:last-child,
   #planProgress[data-status="running"] #planStage {

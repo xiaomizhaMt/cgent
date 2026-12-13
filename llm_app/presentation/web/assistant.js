@@ -573,7 +573,7 @@
             ? ""
             : m.text;
         activity.pieces(col, m.run, result, false, m.kind);
-      } else if (m.kind === "tool" && !m.text.startsWith("定时任务 ·")) {
+      } else if (m.kind === "tool" && !/^(?:定时任务|启动补查) ·/.test(m.text)) {
         activity.legacyTool(col, m.text);
       } else col.append(make("div", m.text, "utterance"));
       for (const d of col.querySelectorAll("details")) {
@@ -859,8 +859,20 @@
   document.addEventListener("keydown",e=>{ if(e.key==="Escape" && contextBox.matches(":popover-open")) hideBudget(); });
   window.addEventListener("resize",()=>{ if(contextBox.matches(":popover-open")) showBudget(); });
   $("prompt").addEventListener("input",paintBudget);
+  const checkStatus = $("startupCheck");
+  checkStatus.prepend(iconNode("messages", "fold-icon"));
+  let hideCheck;
+  function renderCheck(check) {
+    clearTimeout(hideCheck);
+    checkStatus.hidden = !check?.text;
+    checkStatus.lastElementChild.textContent = check?.text || "";
+    checkStatus.classList.toggle("in-progress", !!check?.running);
+    if (check?.text && !check.running)
+      hideCheck = setTimeout(() => { checkStatus.hidden = true; }, 12000);
+  }
   function render(s) {
     if (state && Number.isInteger(s.rev) && s.rev < state.rev) return;
+    if (s.startupCheck !== state?.startupCheck) renderCheck(s.startupCheck);
     state = s;
     conversation.update(s);
     updateBudget(s);
@@ -956,7 +968,6 @@
         m.summary || "暂时没有摘要。短对话直接保留原文。";
     }
     personal.update(s);
-    if ($("logDialog").open) $("logs").textContent = s.logs.join("\n") || "暂无运行日志";
     const key = JSON.stringify([s.accounts, s.accountIndex, s.qqPinned]);
     if (key !== cacheAccounts) {
       cacheAccounts = key;

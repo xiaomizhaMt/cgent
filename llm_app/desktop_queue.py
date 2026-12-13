@@ -12,6 +12,7 @@ from uuid import uuid4
 from .activity import INSERT_PAUSE
 from .application.desktop import Source
 from .application.desktop_intent import dispatch
+from .application.inbox_query import inbox_query
 from .application.schedules import schedule_request, task_reminder_request
 from .application.turn_guidance import guidance
 from .desktop_maintenance import maintenance_request
@@ -45,6 +46,8 @@ class QueuedTurn:
     def supplement(self):
         # 同一排队项每次轮询都会检查；仅在创建和编辑之后重新计算。
         if self.review or self.images or schedule_request(self.text) or task_reminder_request(self.text):
+            return ""
+        if (query := inbox_query(self.text)) and query.backfill:
             return ""
         if not self.quotes:
             return self.text

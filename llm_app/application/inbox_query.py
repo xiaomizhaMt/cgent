@@ -1,4 +1,4 @@
-"""识别主人在桌面对话中查收件和待办的请求。此入口只读，不能代发消息。"""
+"""识别主人在桌面对话中查收件、补查和整理待办的请求，不代发消息。"""
 
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -15,6 +15,8 @@ class InboxQuery:
     mine: bool = False
     follow: str = ""
     organize: bool = False
+    backfill: bool = False
+    offline: bool = False
 
     def interval(self, now=None):
         today = (now or datetime.now()).date()
@@ -40,7 +42,8 @@ def inbox_query(text):
         or len(s) > 180
         or re.search(
             r"^(?:/search|如果|假如|解释|介绍|举例)|如何|怎么(?:查看|查询|恢复|导出|设置)|为什么|"
-            r"别(?:查|看)|不要(?:查|看)|^(?:请|帮我)?(?:发送|发给)|(?:转发|代发|删除|清空|导出|编写|写个|写一|举个例)|提示词|教程",
+            r"别(?:查|看)|不要(?:查|看)|^(?:请|帮我)?(?:发送|发给)|(?:转发|代发|删除|清空|导出|编写|写个|写一|举个例)|提示词|教程|"
+            r"(?:不要|别|不用|无需|禁止|停止|取消|怎么|如何).{0,8}(?:补查|补差|补收|补拉|同步|补读|补检)|补差价",
             s,
         )
     ):
@@ -57,7 +60,21 @@ def inbox_query(text):
     )
     tasks = bool(mine or follow or re.search(r"待办|代办|待处理|任务|要我动手", s))
     history = bool(re.search(r"消息|来信|聊天记录|聊天历史|历史记录|发来|谁.{0,6}发", s))
-    if mine and not (qq or wx or history or follow or re.search(r"待办|代办|待处理|任务|要我动手", s)):
+    offline = bool(re.search(
+        r"(?:关闭|关机|离线|没开|没运行|未运行|退出|关掉|不在线|不在)(?:时|后|以来|的?期间|这段|那段)"
+        r"|上次(?:检查|补查|退出|关闭)(?:后|以来)|离线消息", s
+    ))
+    action = r"(?:补查|补差|补收|补拉|补读|补检|重新同步|重新检查)"
+    bare = re.fullmatch(r"(?:请|麻烦|能不能|可以)?(?:帮我|给我)?(?:再|去)?" + action + r"(?:一次|一下|一遍|下)?(?:吧|吗)?", s)
+    backfill = bool(bare or (
+        (qq or wx or history or tasks or offline or "收件" in s or "聊天" in s)
+        and (re.search(action, s) or "补一下" in s or offline and re.search(r"查|看|整理|有没有|有无|哪些|有什么|收到了|漏了", s))
+        and not re.search(r"只(?:查|看|用)(?:本地|本机|已收录)|是否支持|是什么|是什么意思|设置里|功能介绍|举例|不用补|无需补", s)
+    ))
+    if backfill:
+        # “补查一下”默认核对待办。明确只要消息原文时仍按消息列表返回。
+        tasks = tasks or not history
+    if mine and not (backfill or qq or wx or history or follow or re.search(r"待办|代办|待处理|任务|要我动手", s)):
         return None
     request = bool(
         re.search(
@@ -73,7 +90,8 @@ def inbox_query(text):
         )
     )
     if (
-        s != "/待办"
+        not backfill
+        and s != "/待办"
         and not named_history
         and not (request and (tasks or (history and (qq or wx or "来信" in s))))
     ):
@@ -86,4 +104,5 @@ def inbox_query(text):
     if "这周" in s:
         period = "本周"
     incoming = bool(re.search(r"来信|发来|发给我|给我发|收到|交给我|让我", s))
-    return InboxQuery(tasks, channel, period, incoming, mine, follow, s.startswith(("整理", "帮我整理")))
+    return InboxQuery(tasks, channel, period, incoming, mine, follow,
+                      backfill or s.startswith(("整理", "帮我整理")), backfill, offline)

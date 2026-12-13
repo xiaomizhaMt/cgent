@@ -368,8 +368,8 @@ class Controller:
             if self.cfg.MODEL_FILE == old:
                 raise
             await self.session.start(self.account, **options)
-        self.mail.start()
         self.recovery.start()
+        self.mail.start()
         self.schedules.start()
         self.faults.start()
         self.rev += 1
@@ -478,7 +478,7 @@ class Controller:
         }
 
     def snapshot(self, *, include_live=True, include_coverage=True):
-        model, qq, url = self.session.snapshot()
+        model, qq = self.session.snapshot()
         same_inbox = tuple(self.mail.scopes()) == self.mail.batch_scopes
         data = dict(
             started=self.session.started,
@@ -489,7 +489,6 @@ class Controller:
             qqReplyActivity=getattr(getattr(self.session.qq,"chat",None),"reply_activity",""),
             qqConnected=self.mail.qq_connected(),
             qqEnabled=not self.no_qq,
-            webui=url,
             account=str(self.account[0] or ""),
             accounts=[
                 {"account": str(a or ""), "port": u.rsplit(":", 1)[-1].rstrip("/")} for a, u in self.choices
@@ -497,7 +496,6 @@ class Controller:
             accountIndex=self.choices.index(self.account) if self.account in self.choices else -1,
             autoReply=self.auto_reply,
             qqPinned=self.qq_pinned,
-            logs=list(self.logs),
             inbox=self.mail.items,
             todos=self.mail.todos,
             pendingMail=self.mail.remaining,
@@ -507,6 +505,7 @@ class Controller:
             collectMail=self.mail.collect,
             coverage=self.mail.coverage if include_coverage else [],
             recoveryNotes=[self.recovery.qq_note, self.recovery.wx_note],
+            startupCheck={"text": self.recovery.status, "running": self.recovery.startup_pending},
             agenda=self.mail.agenda,
             candidates=self.mail.candidates,
             wxAutoReply=self.mail.wx_auto,
@@ -533,13 +532,11 @@ class Controller:
             ),
             workspaceTarget=self.workspace.target.title if self.workspace.target else "",
             mode=self.prefs.get("mode", "full"),
-            corner=self.prefs.get("corner", "br"),
             sidebarCollapsed=self.prefs.get("sidebar_collapsed", False) is True,
             sidebarWidth=self.prefs.get("sidebar_width"),
             headerResources=self.header_resources,
             busy=self.busy,
             wx=self.tools.wechat.target,
-            vision=self.tools.vision.ready(),
             memory=self._memory_view(),
             rev=self.rev,
         )
@@ -652,10 +649,12 @@ class Controller:
         scheduling = schedule_request(text)
         goal = work_request(text) if not cmd and not scheduling else ""
         previous_draft = self.work_plan.previous_draft(text) if not images and not cmd else None
-        private_request = request_kind(text)
+        query = inbox_query(text)
+        backfill = query and query.backfill and not scheduling
+        private_request = "" if backfill else request_kind(text)
         quotes = entry.quotes if entry else ()
         before = self.add("user", text, quotes=quotes,
-                          contextual=False if cmd or private_request or goal or previous_draft else None)
+                          contextual=False if cmd or private_request or goal or previous_draft or backfill else None)
         self.recalled = []
         reminder = self.schedules.task_reminder(text, quotes)
         if reminder:
@@ -720,11 +719,10 @@ class Controller:
                 return sent
             self.add("tool", sent)
             return {"message": sent}
-        if previous_draft:
+        if previous_draft and not backfill:
             with self.chat_queue.steering(entry):
                 return await self.work_plan.revise(text, previous_draft)
         support = qq_support_intent(text)
-        query = inbox_query(text)
         if not private_request and not scheduling and not support and not query and may_use_chat_tool(text):
             private_request = await pick_chat_tool(self.mail.model(),text)
         if private_request and not scheduling:
@@ -776,11 +774,12 @@ class Controller:
             self.add("tool", result)
             return {"message": result}
         if query:
-            with step(
-                "查询本机收件记录", (query.channel or "QQ 和微信") + " · " + (query.period or "所有日期")
-            ) as report:
+            if query.backfill:
                 result = await self.mail.lookup(query)
-                report("查询结果", result)
+            else:
+                with step("查询本机收件记录", (query.channel or "QQ 和微信") + " · " + (query.period or "所有日期")) as report:
+                    result = await self.mail.lookup(query)
+                    report("查询结果", result)
             self.add("tool", result, contextual=False)
             return {"message": result}
         context = await self.workspace.route(text)
@@ -1418,7 +1417,7 @@ class Controller:
                     cursor = queued_entry.review if queued_entry else None
                     result = await self.mail.review(cursor=cursor)
                     if cursor and cursor.query and not result.get("deferred"):
-                        result["note"] = await self.mail.lookup(cursor.query, reviewed=True)
+                        result["note"] = await self.mail.lookup(cursor.query, reviewed=result)
                     if cursor or result.get("deferred"):
                         self.add("tool", result["note"], contextual=False)
                     return result

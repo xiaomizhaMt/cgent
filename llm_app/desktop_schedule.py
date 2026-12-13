@@ -146,8 +146,12 @@ class ScheduleDesk:
         try:
             while self.app.session.started and not self.app.closing:
                 self.wake.clear()
+                # 启动补查会在收件和整理都结束后唤醒调度器。其他类型的提醒照常运行。
+                checking = self.app.recovery.startup_pending
                 due = min(
-                    (j for j in self.data["jobs"] if j["status"] == "active"), key=lambda j: j["next"], default=None
+                    (j for j in self.data["jobs"] if j["status"] == "active"
+                     and not (checking and j["kind"] == "inbox")),
+                    key=lambda j: j["next"], default=None
                 )
                 if due and due["next"] <= time.time() and not self.app.gate.locked():
                     self.active = asyncio.create_task(self.run_job(due))
@@ -169,6 +173,7 @@ class ScheduleDesk:
 
     async def run_job(self, job):
         self.running = job["id"]
+        startup_inbox = job["kind"] == "inbox" and job["next"] <= self.app.recovery.started_at
         self._view = None
         self.app.rev += 1
         try:
@@ -208,8 +213,9 @@ class ScheduleDesk:
                 *self.data["events"][:119],
             ]
             self.save()
-            if state == "done":
-                self.app.add("tool", "定时任务 · " + job["title"] + "\n" + result[:3500])
+            if state == "done" and not startup_inbox:
+                self.app.add("tool", "定时任务 · " + job["title"] + "\n" + result[:3500],
+                             contextual=False if job["kind"] == "inbox" else None)
         finally:
             self.running = ""
             self._view = None

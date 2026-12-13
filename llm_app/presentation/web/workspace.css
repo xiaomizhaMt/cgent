@@ -58,6 +58,16 @@
   overflow: auto;
   padding: 12px max(18px, var(--chat-gutter) - 23px) 23px;
 }
+#startupCheck {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  margin: 0 10px 9px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+#startupCheck svg { flex: none; width: 16px; height: 16px; }
 .composer, .schedule-compose {
   border: 1px solid #dedcd6;
   background: var(--panel);

@@ -28,6 +28,7 @@ class ReviewCursor:
     query: InboxQuery | None = None
     offset: int = 0
     progress: dict = field(default_factory=lambda: dict(done=0, deferred=0))
+    receipt: list = field(default_factory=list)
 
 
 class MailDesk:
@@ -400,8 +401,6 @@ class MailDesk:
         while self.app.session.started and not self.app.closing:
             await self._signal.wait()
             self._signal.clear()
-            if not self.auto_tasks:
-                continue
             # 合并连续来信。正在与用户交互时优先前台；提取失败保留原文和未处理标志。
             runtime = self.app.session.qq
             queue = self.app.chat_queue
@@ -410,11 +409,16 @@ class MailDesk:
                 await asyncio.sleep(1)
                 self._signal.set()
                 continue
+            recovery = self.app.recovery
+            if not self.auto_tasks:
+                recovery.finish_startup()
+                continue
             try:
                 with step("整理收件") as report:
                     done = await self.process(self.scopes(), progress, report, background=True)
                 if not self.remaining or not done:
                     await self.consolidate(self.scopes(), background=True)
+                    recovery.finish_startup()
                 if self.remaining:
                     if not done:
                         await asyncio.sleep(15)
@@ -423,6 +427,7 @@ class MailDesk:
                     progress = dict(done=0, deferred=0)
             except (ValueError, OSError, RuntimeError, TimeoutError) as exc:
                 self.status = "整理未完成，可以重试 · " + str(exc)[:140]
+                recovery.finish_startup(error="本次整理未完成，将重试")
                 self.app.faults.notice("收件整理", exc)
                 self.app.rev += 1
                 await asyncio.sleep(60)
@@ -433,11 +438,21 @@ class MailDesk:
             self.refresh()
         if cursor is None:
             recovery = getattr(self.app, "recovery", None)
-            if recovery and channel != "微信":
-                await recovery.catch_up()
+            receipt = []
+            if recovery and query and query.backfill:
+                before = dict(self.scopes())
+                with step("补收历史消息", (channel or "QQ 和微信") + " · 按会话从上次检查位置续查") as report:
+                    receipt = await recovery.catch_up(channel, force=True)
+                    if any(before.get(c) and before[c] != account for c, account in self.scopes()
+                           if not channel or c == channel):
+                        raise ValueError("补查期间收件账号已切换，请核对当前账号后重试。")
+                    for i, note in enumerate(receipt):
+                        report("补收进度", note, item=str(i))
+            elif recovery and channel != "微信":
+                await recovery.catch_up("QQ")
             scopes = [s for s in self.scopes() if not channel or s[0] == channel]
             self.db.retry_pending(scopes)
-            cursor = ReviewCursor(scopes, self.db.review_ids(scopes), self._generation, query)
+            cursor = ReviewCursor(scopes, self.db.review_ids(scopes), self._generation, query, receipt=receipt)
         if cursor.generation != self._generation or not all(s in self.scopes() for s in cursor.scopes):
             raise ValueError("收件范围已变化，本次整理已停止。")
         if asyncio.current_task() is not getattr(self.app, "active", None):
@@ -471,8 +486,12 @@ class MailDesk:
         tasks = self.db.tasks(scopes, limit=-1)
         if follow:
             tasks = [t for t in tasks if t["follow"] == follow]
+        if not all(s in self.scopes() for s in scopes):
+            raise ValueError("补查期间收件账号已切换，本次整理已停止。")
         pending = self.db.unprocessed_count(scopes)
         return {
+            "receipt": cursor.receipt,
+            "processed": progress["done"],
             "tasks": tasks,
             "follow": follow,
             "pending": pending,
@@ -520,12 +539,14 @@ class MailDesk:
                 self.refresh(inbox=False)
         return count
 
-    async def lookup(self, query, *, reviewed=False):
+    async def lookup(self, query, *, reviewed=None):
+        if query.organize and (query.backfill or query.tasks) and reviewed is None:
+            reviewed = await self.review(query.channel, query=query)
+            if reviewed.get("deferred"):
+                return reviewed["note"]
         scopes = [s for s in self.scopes() if not query.channel or s[0] == query.channel]
-        if query.organize and query.tasks and not reviewed:
-            result = await self.review(query.channel, query=query)
-            if result.get("deferred"):
-                return result["note"]
+        recovery = getattr(self.app, "recovery", None)
+        window = recovery.window if query.offline and recovery else None
         total, pending, rows = self.db.inbox_lookup(
             scopes,
             query.interval(),
@@ -533,15 +554,26 @@ class MailDesk:
             incoming=query.incoming,
             mine=query.mine,
             follow=query.follow,
+            window=window,
         )
         channels = {c for c, _ in scopes}
-        scope = (query.period or "所有日期") + " · " + (query.channel or "QQ 和微信")
-        lines = [f"{scope} · 本机已收录 {total} 条{'来信' if query.incoming else '消息'}。"]
-        if query.tasks:
-            if not total:
-                lines.append("这个范围还没有消息可供判断，不能确认有没有待办。")
-            else:
-                lines.append(f"已整理的记录中有 {rows[0]['matches'] if rows else 0} 项相关的未完成事项。")
+        scope = (query.period or ("关闭期间及上次遗漏" if window else "所有日期")) + " · " + (query.channel or "QQ 和微信")
+        lines = []
+        if query.backfill and reviewed:
+            count = rows[0]["matches"] if rows else 0
+            result = f" · {count} 项未完成待办" if query.tasks and (count or total and not pending) else ""
+            lines.append(f"{scope} · 已收录 {total} 条消息{result}")
+            if reviewed["processed"]:
+                lines.append(f"本地模型本轮整理了 {reviewed['processed']} 条消息。")
+            if recovery and query.tasks:
+                recovery.reported(rows)
+        else:
+            lines.append(f"{scope} · 本机已收录 {total} 条{'来信' if query.incoming else '消息'}。")
+            if query.tasks:
+                if not total:
+                    lines.append("这个范围还没有消息可供判断，不能确认有没有待办。")
+                else:
+                    lines.append(f"已整理的记录中有 {rows[0]['matches'] if rows else 0} 项相关的未完成事项。")
         if len(rows) and rows[0]["matches"] > len(rows):
             lines.append(f"下面列出最近 {len(rows)} 项。")
         for r in rows:
@@ -555,9 +587,12 @@ class MailDesk:
             else:
                 lines.append(f"• {source}　{r['preview']}　查看消息 #{r['id']} 原文")
         if query.tasks and pending:
-            lines.append(f"仍有 {pending} 条尚未整理。可在消息页点「现在整理」后再查。")
+            lines.append(f"仍有 {pending} 条尚未整理，暂不能确认全部待办。可以直接说「补查{query.channel or ''}待办」。")
             if self.auto_tasks:
                 self._signal.set()
+        if query.backfill and reviewed:
+            lines.extend(reviewed["receipt"])
+            return "\n".join(lines)
         if not self.collect:
             lines.append("已关闭「在本机保存来信」，目前只能查以前收录的记录。")
         if "QQ" in channels:

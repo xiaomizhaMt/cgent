@@ -170,7 +170,16 @@ class MailStore(TaskLedger):
         with self.db(connection) as db:
             return self._latest(db, accounts, columns, 80)[::-1]
 
-    def inbox_lookup(self, scopes, interval, *, tasks, incoming, mine, follow, limit=12):
+    def review_window(self, scopes, until):
+        """保存启动前的收件边界，补收后仍能定位本次新增和上次未整理的原文。"""
+        where, params = self.scope(scopes)
+        with self.db() as db:
+            db.execute("BEGIN")
+            last = db.execute("SELECT coalesce(max(id), 0) FROM mail").fetchone()[0]
+            pending = [r[0] for r in db.execute(f"SELECT id FROM mail WHERE {where} AND processed=0", params)]
+        return last, pending, until
+
+    def inbox_lookup(self, scopes, interval, *, tasks, incoming, mine, follow, limit=12, window=None):
         # 时间按来源消息而非入库编号。改期也可以由当日的原文找回同一待办。
         accounts = self._accounts(scopes)
         filters, args = "", []
@@ -179,6 +188,16 @@ class MailStore(TaskLedger):
             args.extend(interval)
         if incoming:
             filters += " AND direction='incoming'"
+        source_filters = filters
+        if window is not None:
+            last, pending_ids, until = window
+            # 新收件与启动前的积压编号互不重叠。先用主键定位新行，再按原文编号查待办事件。
+            ids = """SELECT id FROM mail WHERE id>? AND (coalesce(sent_stamp,stamp)<=?
+                     OR (channel='微信' AND sent_stamp IS NULL AND origin='history'))
+                     UNION ALL SELECT value FROM json_each(?)"""
+            filters += f" AND id IN ({ids})"
+            source_filters += f" AND e.mail_id IN ({ids})"
+            args.extend((last, until, json.dumps(pending_ids)))
         with self.db() as db:
             # 分开统计，让总量和积压量各用自己的索引，并与本页结果处于同一读事务。
             db.execute("BEGIN")
@@ -198,7 +217,7 @@ class MailStore(TaskLedger):
                 return total, pending, rows
 
             where, params = self.scope(accounts)
-            where += filters
+            where += source_filters
             params.extend(args)
             if follow:
                 where += " AND t.follow=?"
@@ -317,8 +336,11 @@ class MailStore(TaskLedger):
                         self.apply_followups(db, r, followups)
             db.executemany("UPDATE mail SET processed=1 WHERE id=?", ((r["id"],) for r in rows))
 
-    def tasks(self, scopes, limit=80, active=True, *, connection=None):
+    def tasks(self, scopes, limit=80, active=True, *, connection=None, ids=None):
         where, params = self.scope(scopes)
+        if ids is not None:
+            where += " AND t.id IN (SELECT value FROM json_each(?))"
+            params.append(json.dumps(list(ids)))
         # 主事项编号已在外层读取，只有归并成员需要再次查表。
         members = "SELECT t.id UNION ALL SELECT id FROM todos WHERE merged_into=t.id"
         with self.db(connection) as db:
