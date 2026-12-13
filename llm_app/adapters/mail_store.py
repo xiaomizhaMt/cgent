@@ -170,13 +170,15 @@ class MailStore(TaskLedger):
         with self.db(connection) as db:
             return self._latest(db, accounts, columns, 80)[::-1]
 
-    def review_window(self, scopes, until):
+    def review_window(self, scopes, until, *, retry=False):
         """保存启动前的收件边界，补收后仍能定位本次新增和上次未整理的原文。"""
         where, params = self.scope(scopes)
         with self.db() as db:
             db.execute("BEGIN")
             last = db.execute("SELECT coalesce(max(id), 0) FROM mail").fetchone()[0]
             pending = [r[0] for r in db.execute(f"SELECT id FROM mail WHERE {where} AND processed=0", params)]
+            if pending and retry:
+                self.retry_pending(scopes, connection=db)
         return last, pending, until
 
     def inbox_lookup(self, scopes, interval, *, tasks, incoming, mine, follow, limit=12, window=None):
@@ -281,9 +283,11 @@ class MailStore(TaskLedger):
             pending=db.execute(f"SELECT count(*) FROM mail WHERE {where} AND processed=0",params).fetchone()[0]
             return dict(removed=removed,pending=pending,since=cutoff)
 
-    def review_ids(self, scopes):
+    def review_ids(self, scopes, *, retry=False):
         where, params = self.scope(scopes)
         with self.db() as db:
+            if retry:
+                self.retry_pending(scopes, connection=db)
             return [r[0] for r in db.execute(f"SELECT id FROM mail WHERE {where} AND processed=0 ORDER BY stamp,id", params)]
 
     def pending(self, scopes, size=4, *, ids=None, connection=None):
@@ -310,9 +314,9 @@ class MailStore(TaskLedger):
             db.executemany("UPDATE mail SET retry_after=? WHERE id=? AND processed=0",
                            ((retry, rid) for rid in entry_ids))
 
-    def retry_pending(self, scopes):
+    def retry_pending(self, scopes, *, connection=None):
         where, params = self.scope(scopes)
-        with self.db() as db:
+        with self.db(connection) as db:
             db.execute(
                 f"UPDATE mail SET retry_after=0 WHERE {where} AND processed=0 AND retry_after>0", params
             )

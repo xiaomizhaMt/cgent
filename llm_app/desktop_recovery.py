@@ -3,9 +3,12 @@
 import asyncio
 import time
 from difflib import SequenceMatcher
-from collections import Counter
+from collections import Counter, deque
 from .adapters.mail_history import QQHistory, SyncProgress
 from .adapters.wechat_desktop import chat_title, WeChatDesktop
+
+QQ_SCAN_WORKERS = 3
+QQ_SCAN_SPACING = 0.07
 
 
 class MailRecovery:
@@ -44,11 +47,10 @@ class MailRecovery:
 
     def _begin(self):
         mail = self.app.mail
-        self._scopes = tuple(mail.scopes())
-        if self.window is None:
-            self.window = mail.db.review_window(self._scopes, self.started_at)
-        if mail.collect and mail.auto_tasks and self.window[1]:
-            mail.db.retry_pending(self._scopes)
+        scopes = tuple(mail.scopes())
+        if self.window is None or self._scopes != scopes:
+            self.window = mail.db.review_window(scopes, self.started_at, retry=mail.collect and mail.auto_tasks)
+        self._scopes = scopes
         self._before = {t["id"]: t for t in mail.todos}
         self._reported = False
         self.startup_pending = True
@@ -162,9 +164,10 @@ class MailRecovery:
                     r = a.session.qq
                     if a.mail.qq_connected() and not a.session.demo:
                         identity = (r, r.chat.self_id, r.chat.connection_epoch)
-                        if self._waiting_qq or initial and self._scopes != tuple(a.mail.scopes()):
+                        switched = self._scopes != tuple(a.mail.scopes())
+                        if self._waiting_qq or (initial and switched):
                             # 登录晚于启动或自动识别到了另一个账号，重新锁定范围。
-                            if not self.startup_pending or self._scopes != tuple(a.mail.scopes()):
+                            if not self.startup_pending or switched:
                                 self._begin()
                             initial = True
                             self.scanned = False
@@ -258,7 +261,6 @@ class MailRecovery:
 
     async def _fetch_qq(self, r, identity):
         a = self.app
-        count = 0
 
         def alive():
             return (
@@ -266,7 +268,7 @@ class MailRecovery:
                 and a.session.started
                 and not a.closing
                 and a.session.qq is r
-                and r.chat.connected
+                and a.mail.qq_connected()
                 and (r, r.chat.self_id, r.chat.connection_epoch) == identity
             )
 
@@ -274,29 +276,11 @@ class MailRecovery:
             return
         self.qq_note = "正在读取账号的会话历史"
         a.rev += 1
-        targets, issues = await self.reader.targets(r.gateway, r.chat.policy)
-        incomplete = 0
-        last_refresh = time.monotonic()
         try:
-            work = list(targets)
-            cycle_start = time.time()
-            for idx, (target, name) in enumerate(work):
-                if not alive():
-                    return
-                progress = SyncProgress(cycle_start)
-                added = await self.reader.sync(r.gateway, r.chat.self_id, target, name, alive, progress=progress)
-                if progress.again:
-                    work.append((target, name))
-                elif not progress.complete:
-                    incomplete += 1
-                count += added
-                self.qq_note = f"QQ 已核对 {idx + 1}/{len(work)} 批，补收 {count} 条"
-                if added:
-                    a.mail._signal.set()
-                if time.monotonic() - last_refresh >= 1:
-                    a.mail.refresh(tasks=False)
-                    last_refresh = time.monotonic()
-                await asyncio.sleep(0.07)
+            targets, issues = await self.reader.targets(r.gateway, r.chat.policy)
+            count, incomplete = await self._scan_qq(r, targets, alive)
+            if not alive():
+                return
             self.qq_incomplete = bool(incomplete or issues or not targets)
             self.qq_note = f"核对了 {len(targets)} 个 QQ 会话，"
             if self.qq_incomplete:
@@ -307,13 +291,62 @@ class MailRecovery:
                 self.qq_note += f"其中 {incomplete} 个会话的历史未完全核实。"
             if issues:
                 self.qq_note += "部分范围未核实。" + "、".join(issues)
-            if alive():
-                self.completed_epoch = identity
+            self.completed_epoch = identity
         finally:
             if not alive():
                 self.qq_incomplete = True
                 self.qq_note = "QQ 连接已变化，未核实的历史将在连接后继续补查。"
             a.mail.refresh(tasks=False)
+
+    async def _scan_qq(self, runtime, targets, alive):
+        """仅重叠不同会话的只读等待。同一会话落盘后才能再入队，保留批次启动间隔。"""
+        work = deque(targets)
+        total = len(work)
+        checked = added = incomplete = 0
+        cycle_start = time.time()
+        next_start = last_refresh = time.monotonic()
+        pacing = asyncio.Lock()
+        mail = self.app.mail
+
+        async def worker():
+            nonlocal total, checked, added, incomplete, next_start, last_refresh
+            while work and alive():
+                target, name = work.popleft()
+                async with pacing:
+                    delay = next_start - time.monotonic()
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    if not alive():
+                        return
+                    next_start = time.monotonic() + QQ_SCAN_SPACING
+                progress = SyncProgress(cycle_start)
+                n = await self.reader.sync(runtime.gateway, runtime.chat.self_id, target, name,
+                                           alive, progress=progress)
+                if not alive():
+                    return
+                if progress.again:
+                    work.append((target, name))
+                    total += 1
+                elif not progress.complete:
+                    incomplete += 1
+                checked += 1
+                added += n
+                self.qq_note = f"QQ 已核对 {checked}/{total} 批，补收 {added} 条"
+                if n:
+                    mail._signal.set()
+                if time.monotonic() - last_refresh >= 1:
+                    mail.refresh(tasks=False)
+                    last_refresh = time.monotonic()
+
+        workers = [asyncio.create_task(worker()) for _ in range(min(total, QQ_SCAN_WORKERS))]
+        try:
+            await asyncio.gather(*workers)
+        finally:
+            # 有一个读取异常、用户暂停或切换账号时，不留下仍能写入收件库的子任务。
+            for task in workers:
+                task.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+        return added, incomplete
 
     async def restore_wx(self, *, check_current=False):
         a = self.app

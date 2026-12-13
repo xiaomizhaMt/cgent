@@ -416,12 +416,17 @@ class MailDesk:
             try:
                 with step("整理收件") as report:
                     done = await self.process(self.scopes(), progress, report, background=True)
-                if not self.remaining or not done:
+                # 边补收边提取，启动扫描结束后再统一归并，避免每到一批就重扫全部会话。
+                if (not self.remaining or not done) and not (recovery.startup_pending and not recovery.scanned):
                     await self.consolidate(self.scopes(), background=True)
                     recovery.finish_startup()
                 if self.remaining:
                     if not done:
-                        await asyncio.sleep(15)
+                        # 有延后重试的旧原文时，新来信或扫描完成仍能立即唤醒整理。
+                        try:
+                            await asyncio.wait_for(self._signal.wait(), 15)
+                        except TimeoutError:
+                            pass
                     self._signal.set()
                 else:
                     progress = dict(done=0, deferred=0)
@@ -433,7 +438,7 @@ class MailDesk:
                 await asyncio.sleep(60)
                 self._signal.set()
 
-    async def review(self, channel=None, *, follow=None, query=None, cursor=None):
+    async def review(self, channel=None, *, query=None, cursor=None):
         if tuple(self.scopes()) != self._review_scopes:
             self.refresh()
         if cursor is None:
@@ -451,16 +456,15 @@ class MailDesk:
             elif recovery and channel != "微信":
                 await recovery.catch_up("QQ")
             scopes = [s for s in self.scopes() if not channel or s[0] == channel]
-            self.db.retry_pending(scopes)
-            cursor = ReviewCursor(scopes, self.db.review_ids(scopes), self._generation, query, receipt=receipt)
+            cursor = ReviewCursor(scopes, self.db.review_ids(scopes, retry=True), self._generation, query, receipt=receipt)
         if cursor.generation != self._generation or not all(s in self.scopes() for s in cursor.scopes):
             raise ValueError("收件范围已变化，本次整理已停止。")
         if asyncio.current_task() is not getattr(self.app, "active", None):
-            return await self._review_batches(cursor, follow)
+            return await self._review_batches(cursor)
         # 仅前台整理会被插入打断。补收、已提交的批次和其他工具都不重跑。
         queue = self.app.chat_queue
         if not queue.inserting():
-            self.review_task = asyncio.create_task(self._review_batches(cursor, follow))
+            self.review_task = asyncio.create_task(self._review_batches(cursor))
             try:
                 return await self.review_task
             except asyncio.CancelledError:
@@ -472,7 +476,7 @@ class MailDesk:
         self.status = f"已整理 {cursor.progress['done']} 条，插入消息处理后继续。"
         return {"note": self.status, "deferred": True}
 
-    async def _review_batches(self, cursor, follow):
+    async def _review_batches(self, cursor):
         scopes, ids, progress = cursor.scopes, cursor.ids, cursor.progress
         with step("整理收件", f"本次待核对 {len(ids)} 条 · 按会话分批") as report:
             if not ids:
@@ -483,17 +487,17 @@ class MailDesk:
                 await self.process(scopes, progress, report, ids=ids[cursor.offset:cursor.offset+32])
                 cursor.offset += 32
         merged = await self.consolidate(scopes)
-        tasks = self.db.tasks(scopes, limit=-1)
-        if follow:
-            tasks = [t for t in tasks if t["follow"] == follow]
         if not all(s in self.scopes() for s in scopes):
             raise ValueError("补查期间收件账号已切换，本次整理已停止。")
+        # 对话会按查询范围读取待办和未整理数，不再预读全部事项。
+        if cursor.query:
+            return {"receipt": cursor.receipt, "processed": progress["done"]}
+        tasks = self.db.tasks(scopes, limit=-1)
         pending = self.db.unprocessed_count(scopes)
         return {
             "receipt": cursor.receipt,
             "processed": progress["done"],
             "tasks": tasks,
-            "follow": follow,
             "pending": pending,
             "note": (f"已归并 {merged} 个重复或补充条目。" if merged else "") + f"当前有 {len(tasks)} 项未完成事项。"
             + (f"还有 {pending} 条消息待分析。" if pending else ""),

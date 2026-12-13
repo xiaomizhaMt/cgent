@@ -238,3 +238,68 @@ class CatchUp(IsolatedAsyncioTestCase):
                 await c.execute("turn", {"text": QUESTION})
         self.assertNotIn("其他账号", str(c.history))
         c.session.service.generate.assert_not_awaited()
+
+    async def test_parallel_history_is_bounded_and_each_page_finishes_before_its_successor(self):
+        c = self.c
+        recovery = c.recovery
+        qq = c.session.qq
+        qq.chat.policy.private_ids = list(range(42000, 42008))
+        entered, release = asyncio.Event(), asyncio.Event()
+        active, calls = set(), []
+
+        async def sync(gateway, account, peer, name, alive, *, progress):
+            self.assertTrue(alive())
+            self.assertNotIn(peer.number, active)
+            active.add(peer.number)
+            calls.append(peer.number)
+            if len(active) == 3:
+                entered.set()
+            self.assertLessEqual(len(active), 3)
+            try:
+                await release.wait()
+                progress.again = peer.number == 42000 and calls.count(42000) == 1
+                progress.complete = not progress.again
+                return 0
+            finally:
+                active.remove(peer.number)
+
+        with patch.object(recovery.reader, "sync", side_effect=sync):
+            task = asyncio.create_task(recovery.catch_up("QQ", force=True))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                self.assertEqual(len(calls), 3)
+            finally:
+                release.set()
+                await asyncio.wait_for(task, 4)
+        self.assertCountEqual(calls, [*qq.chat.policy.private_ids, 42000])
+        self.assertFalse(active)
+        self.assertFalse(recovery.qq_incomplete)
+        qq.gateway.send_text.assert_not_called()
+
+    async def test_cancel_joins_all_readers_and_late_results_cannot_commit(self):
+        c = self.c
+        qq = c.session.qq
+        qq.chat.policy.private_ids = list(range(42000, 42007))
+        active = set()
+        entered = asyncio.Event()
+
+        async def blocked(name, data=None):
+            if name != "get_friend_msg_history":
+                return []
+            active.add(data["user_id"])
+            if len(active) == 3:
+                entered.set()
+            try:
+                await asyncio.Future()
+            finally:
+                active.remove(data["user_id"])
+
+        qq.gateway.call_action.side_effect = blocked
+        task = asyncio.create_task(c.recovery.catch_up("QQ", force=True))
+        await asyncio.wait_for(entered.wait(), 2)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertFalse(active)
+        self.assertIsNone(c.recovery.completed_epoch)
+        self.assertFalse(c.mail.db.coverage(c.mail.scopes()))

@@ -90,6 +90,42 @@ class StateUpdates(unittest.TestCase):
 
 
 class StoreQueries(unittest.TestCase):
+    def test_offline_lookup_matches_only_pending_or_new_backfill_in_selected_accounts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = MailStore(tmp)
+            scopes = [("QQ","12"), ("微信","me")]
+
+            def message(name, stamp, channel="QQ", account="12", **kw):
+                return store.append(channel, account, "private", "20", "", "", name, name, stamp,
+                                    "incoming", True, **kw)
+
+            def create_task(mid):
+                row = store.source(scopes, mid)
+                store.commit([row], [dict(source=mid, title=row["text"], quote=row["text"], due="", ownership="mine")])
+                return store.tasks(scopes)[0]["id"]
+
+            create_task(message("已处理", 80))
+            backlog = message("上次未整理", 91)
+            store.defer(backlog)
+            window = store.review_window(scopes, 100, retry=True)
+            self.assertEqual([r["id"] for r in store.pending(scopes)], [backlog])
+            old = create_task(backlog)
+            new = create_task(message("补收", 96, origin="history"))
+            message("微信补收", 110, "微信", "me", sent_stamp=98, origin="history")
+            message("时间未知", 111, "微信", "me", origin="history", reviewable=False)
+            message("另一个账号", 99, account="other")
+            create_task(message("启动后新消息", 108))
+            opts = dict(incoming=True, mine=False, follow="", window=window)
+            total, pending, rows = store.inbox_lookup(scopes, None, tasks=False, **opts)
+            self.assertEqual((total, pending), (4, 1))
+            self.assertEqual([r["preview"] for r in rows], ["时间未知", "微信补收", "补收", "上次未整理"])
+            _, _, tasks = store.inbox_lookup(scopes, (90, 100), tasks=True, **opts)
+            self.assertEqual([t["id"] for t in tasks], [new, old])
+            store.complete(scopes, old)
+            closed = store.tasks(scopes, active=False, ids={old})
+            self.assertEqual([(t["id"], t["status"]) for t in closed], [(old, "done")])
+            self.assertEqual(store.tasks([("QQ","other")], active=False, ids={old}), [])
+
     def test_template_reads_across_blocks_and_invalidates_after_replacement(self):
         def string(data):
             return struct.pack("<Q", len(data)) + data

@@ -58,7 +58,8 @@ def inbox_query(text):
         if re.search(r"待我回复|还有什么要回复", s)
         else ""
     )
-    tasks = bool(mine or follow or re.search(r"待办|代办|待处理|任务|要我动手", s))
+    task_words = re.search(r"待办|代办|待处理|任务|要我动手", s)
+    tasks = bool(mine or follow or task_words)
     history = bool(re.search(r"消息|来信|聊天记录|聊天历史|历史记录|发来|谁.{0,6}发", s))
     offline = bool(re.search(
         r"(?:关闭|关机|离线|没开|没运行|未运行|退出|关掉|不在线|不在)(?:时|后|以来|的?期间|这段|那段)"
@@ -71,31 +72,23 @@ def inbox_query(text):
         and (re.search(action, s) or "补一下" in s or offline and re.search(r"查|看|整理|有没有|有无|哪些|有什么|收到了|漏了", s))
         and not re.search(r"只(?:查|看|用)(?:本地|本机|已收录)|是否支持|是什么|是什么意思|设置里|功能介绍|举例|不用补|无需补", s)
     ))
+    if mine and not (backfill or qq or wx or history or follow or task_words):
+        return None
     if backfill:
         # “补查一下”默认核对待办。明确只要消息原文时仍按消息列表返回。
         tasks = tasks or not history
-    if mine and not (backfill or qq or wx or history or follow or re.search(r"待办|代办|待处理|任务|要我动手", s)):
-        return None
-    request = bool(
-        re.search(
+    elif s != "/待办":
+        if not tasks and not (history and (qq or wx or "来信" in s)):
+            return None
+        if not re.search(
             r"^(?:请|帮我|替我|麻烦|能否|可以|能不能|我想)?(?:帮我)?(?:查|看|读|打开|列|整理|总结|显示|回顾)|"
             r"有没有|有哪些|有什么|有谁|谁.{0,6}发|我在等谁|还有什么|了吗|了什么|有.*吗",
             s,
-        )
-    )
-    named_history = bool(
-        re.fullmatch(
+        ) and not re.fullmatch(
             r"(?:我的)?(?:今天|昨天|最近)?(?:qq|微信)的?(?:今天|昨天|最近)?的?(?:历史消息|消息|聊天记录|聊天历史|历史记录)",
             s,
-        )
-    )
-    if (
-        not backfill
-        and s != "/待办"
-        and not named_history
-        and not (request and (tasks or (history and (qq or wx or "来信" in s))))
-    ):
-        return None
+        ):
+            return None
     period = next((p for p in ("今天", "昨天", "前天", "本周", "上周") if p in s), "")
     if not period and re.search(r"最近[7七]天|近[7七]天|过去[7七]天", s):
         period = "近七天"
